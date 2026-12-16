@@ -1,0 +1,30 @@
+[package]
+name = "az-cli"
+default-run = "az"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Operator-side AZ control plane for host and service migrations"
+
+[lib]
+name = "az_cli"
+
+[[bin]]
+name = "az"
+path = "src/main.rs"
+
+[dependencies]
+az-agent = { path = "../az-agent" }
+age = { workspace = true, features = ["armor", "ssh"] }
+anyhow = { workspace = true }
+base64 = { workspace = true }
+clap = { workspace = true }
+humantime = { workspace = true }
+libc = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+ssh-key = { workspace = true }
+tempfile = { workspace = true }
+uuid = { workspace = true, features = ["serde", "v4"] }
+zeroize = { workspace = true }

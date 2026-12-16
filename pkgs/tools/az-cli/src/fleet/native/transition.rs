@@ -1,0 +1,326 @@
+//! Inspect deployments and resume an existing writer without entering the build pipeline.
+
+use super::*;
+use crate::fleet::plan::{
+    BlockedPlan, HostPlan, Observation, Recovery, Transition, TransitionContract, assess_transition,
+};
+use crate::fleet::{build, deploy, health, health_runtime, inventory, signal, transport};
+
+impl NativeFleetEffects<'_> {
+    /// Query only selected contracts. Native plans are optional; a flake
+    /// without them still goes through exact, target-side admission.
+    fn transition_contracts(&mut self) -> Result<BTreeMap<String, Option<TransitionContract>>> {
+        let mut requested = String::new();
+        let mut names = BTreeSet::new();
+        for host in &self.selection.ordered {
+            let name = self.invocation.options.configuration_for(host);
+            inventory::validate_host_name(name)?;
+            if names.insert(name) {
+                requested.push_str(&format!("\"{name}\" = null;"));
+            }
+        }
+        let nix = self.nix_program.to_string_lossy();
+        let eval = [
+            "--option".into(),
+            "allow-import-from-derivation".into(),
+            "false".into(),
+        ];
+        // Select the optional output lazily. Only absence is compatible with
+        // older sources; a failed evaluation must not disable early admission.
+        let mut query = build::query::FlakeQuery::value(".").command(&nix, &eval, ".");
+        query.args.extend([
+            "--apply".into(),
+            format!(
+                "outputs: builtins.mapAttrs (_: plan: plan.transition or null) \
+                     (builtins.intersectAttrs {{ {requested} }} (outputs.nixbot.plans or {{}}))"
+            ),
+        ]);
+        let scope: Arc<dyn TaskScope> = self.progress.phase_scope();
+        run_step(&scope, PhaseStep::Transition, |task| {
+            let output =
+                self.host_runtime
+                    .execute_local_command(&query, EffectKind::ReadOnly, task)?;
+            if !output.succeeded() {
+                bail!(
+                    "cannot evaluate selected deployment contracts: {}",
+                    output.stderr.trim()
+                );
+            }
+            serde_json::from_str(&output.stdout).context("invalid deployment transition catalog")
+        })
+    }
+
+    // Unlike execution_target(), inspection must never provision transport.
+    fn inspection_target(&mut self, host: &str) -> Result<HostExecutionTarget> {
+        let resolved = resolve_host(self.inventory, host, &self.invocation.options)?;
+        self.execution_target_for_resolved(&resolved)
+    }
+
+    // Only a transport failure, not authentication or a bad record, can mean
+    // that a parent needs to provision its child.
+    fn observe_transition(&mut self, target: &HostExecutionTarget) -> Result<Option<Observation>> {
+        let host = &target.route.endpoint.node;
+        let scope: Arc<dyn TaskScope> = self.progress.host_scope(host);
+        run_step(&scope, SnapshotStep::Transition, |task| {
+            let output = self.host_runtime.execute_remote_root_command_bounded(
+                target,
+                &deploy::observation_command(),
+                EffectKind::ReadOnly,
+                task,
+            )?;
+            if output.status == ProcessStatus::Code(255)
+                && !transport::output_indicates_host_key_failure(&output.stderr)
+                && (output_indicates_transport_loss(&output.stderr)
+                    || output.stderr.contains("Connection refused"))
+            {
+                return Ok(None);
+            }
+            anyhow::ensure!(output.succeeded(), "target observation failed");
+            Observation::parse(host, &output.stdout).map(Some)
+        })
+    }
+
+    pub(in crate::fleet) fn inspect_transitions(
+        &mut self,
+        identity: Option<(&str, &str)>,
+    ) -> Result<Option<serde_json::Value>> {
+        let status = self.invocation.action == Action::Status;
+        let explicit = identity.is_some();
+        let report = identity.filter(|_| crate::progress::json_output());
+        let contracts = if status {
+            BTreeMap::new()
+        } else {
+            self.transition_contracts()?
+        };
+        let desired_for = |host: &str| {
+            let configuration = self.invocation.options.configuration_for(host);
+            contracts.get(configuration).and_then(Option::as_ref)
+        };
+        // The same admission limits as snapshots, without provisioning or
+        // waiting for a parent wave. Render in roster order, not finish order.
+        let context = self.worker_context();
+        let control = self.admission_control(self.invocation.options.deploy_jobs, true)?;
+        let targets = self.selection.ordered.iter().map(String::as_str).collect();
+        let inventory = self.inventory;
+        let inspections = scheduling::dispatch(
+            self.domain_tasks(targets, |host| *host)?,
+            &control,
+            &self.progress,
+            |host| {
+                let entry = &inventory.hosts[host];
+                let desired = desired_for(host);
+                if !status && entry.deploy == DeployMode::Skip {
+                    return (Transition::Skipped, None);
+                }
+                if !explicit && desired.is_none() {
+                    return (Transition::NotAssessed, None);
+                }
+                match context.create().and_then(|mut worker| {
+                    let target = worker.inspection_target(host)?;
+                    worker.observe_transition(&target)
+                }) {
+                    Ok(Some(facts)) => {
+                        let transition = match desired {
+                            Some(contract) => assess_transition(&facts, contract),
+                            None if status => Transition::Observed,
+                            None => Transition::NotAssessed,
+                        };
+                        (transition, Some(facts))
+                    }
+                    Ok(None)
+                        if !status
+                            && entry.parent.is_some()
+                            && entry.parent_reconcile_command.is_some() =>
+                    {
+                        (Transition::ProvisionParent, None)
+                    }
+                    _ => (Transition::Unavailable, None),
+                }
+            },
+            |_| context.stopped(),
+            |_, _| {},
+        )?;
+        self.check_forward_work()?;
+        signal::check_interrupted()?;
+        let mut hosts = Vec::new();
+        let mut blockers = Vec::new();
+        for (host, inspection) in self.selection.ordered.iter().zip(inspections) {
+            let entry = &self.inventory.hosts[host];
+            let (transition, observed) = inspection.context("deployment inspection interrupted")?;
+            let required = entry.deploy == DeployMode::Strict;
+            let blocker =
+                transition.blocks() || (explicit && transition == Transition::NotAssessed);
+            let detail = transition.reason();
+            if required && blocker {
+                blockers.push(format!("{host}: {detail}"));
+            }
+            if report.is_none() {
+                if explicit || blocker || transition == Transition::NotAssessed {
+                    eprintln!("{host} ({:?}): {detail}", entry.deploy);
+                    if let Some(facts) = &observed {
+                        eprintln!("  {facts}");
+                    }
+                }
+                continue;
+            }
+            hosts.push(HostPlan {
+                host,
+                configuration: self.invocation.options.configuration_for(host),
+                deploy: entry.deploy,
+                dependencies: &entry.deps,
+                parent: entry.parent.as_deref(),
+                desired: desired_for(host),
+                observed,
+                transition,
+                detail,
+            });
+        }
+        if let Some((revision, source)) = report {
+            let result = serde_json::json!({
+                "revision": revision, "source": source, "goal": deploy_goal(self.invocation.options.goal).as_str(),
+                "levels": self.selection.levels, "hosts": hosts, "summary": {"required_blockers": blockers.len()}
+            });
+            if !blockers.is_empty() {
+                return Err(BlockedPlan(result).into());
+            }
+            return Ok(Some(result));
+        }
+        anyhow::ensure!(
+            blockers.is_empty(),
+            "required deployment transitions blocked: {}",
+            blockers.join("; ")
+        );
+        Ok(None)
+    }
+
+    pub(in crate::fleet) fn resume_activation(
+        &mut self,
+        host: &str,
+        attempt: &str,
+    ) -> Result<Option<serde_json::Value>> {
+        anyhow::ensure!(
+            self.selection.ordered.iter().any(|name| name == host)
+                && self.inventory.hosts[host].deploy != DeployMode::Skip,
+            "retained target not in the effective deployment roster"
+        );
+        let id = format!("{host}:{attempt}");
+        let deadline = Instant::now()
+            + Duration::from_secs(
+                self.settings.remote_activation_runtime_max_seconds
+                    + self.settings.remote_activation_stop_timeout_seconds,
+            );
+        let mut promoted = false;
+        let mut verified = None;
+        let target = self.inspection_target(host)?;
+        loop {
+            self.check_forward_work()?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            anyhow::ensure!(
+                !remaining.is_zero(),
+                "{id}: observation deadline reached; writer settlement is unknown"
+            );
+            let receipt = self
+                .observe_transition(&target)?
+                .context("target unreachable; activation outcome unknown")?
+                .attempt
+                .context("no retained deployment on target")?;
+            anyhow::ensure!(receipt.id == id, "{id} superseded by {}", receipt.id);
+            anyhow::ensure!(
+                !receipt.rollback,
+                "{id}: superseded by rollback; inspect fleet status"
+            );
+            if let Some(verified_generation) = &verified {
+                anyhow::ensure!(
+                    receipt.recovery == Recovery::Verify
+                        && verified_generation == &receipt.requested,
+                    "{id}: generation changed during verification"
+                );
+                // The original controller may have left this exact candidate
+                // rooted when it lost the observer. Never remove a foreign pin.
+                let release =
+                    deploy::release_candidate_lease_command(attempt, host, &receipt.requested);
+                if !self
+                    .host_runtime
+                    .execute_remote_root_command_bounded(
+                        &target,
+                        &release,
+                        EffectKind::Mutation,
+                        InternalTask::new(format!("resume-release-{host}")),
+                    )
+                    .is_ok_and(|output| output.succeeded())
+                {
+                    eprintln!("{id}: candidate lease cleanup deferred");
+                }
+                if !crate::progress::json_output() {
+                    eprintln!("{id}: verified {}", receipt.requested.as_str());
+                    return Ok(None);
+                }
+                return Ok(Some(serde_json::json!({
+                    "deployment_id":id, "generation":receipt.requested, "health":"verified"
+                })));
+            }
+            match receipt.recovery {
+                Recovery::Reattach => {
+                    self.progress.detail(format!(
+                        "{id}: {} phase={} remaining={}s",
+                        receipt.unit,
+                        receipt.phase,
+                        remaining.as_secs()
+                    ));
+                    self.host_runtime
+                        .wait(remaining.min(Duration::from_secs(2)));
+                }
+                Recovery::ResumePromotion if !promoted => {
+                    let command = deploy::resume_promotion_command(
+                        &receipt.unit,
+                        &receipt.requested,
+                        &receipt.previous,
+                        receipt
+                            .previous_profile
+                            .as_ref()
+                            .context("missing previous profile")?,
+                        remaining.min(Duration::from_secs(
+                            self.settings.state_lock_timeout_seconds,
+                        )),
+                    )?;
+                    let output = self.host_runtime.execute_remote_root_command_bounded(
+                        &target,
+                        &command,
+                        EffectKind::Mutation,
+                        InternalTask::new(format!("resume-promotion-{host}")),
+                    )?;
+                    anyhow::ensure!(
+                        output.succeeded(),
+                        "{id}: profile promotion unconfirmed; inspect fleet status"
+                    );
+                    promoted = true;
+                }
+                Recovery::Verify => {
+                    let ignored = self.inventory.hosts[host]
+                        .health_check
+                        .ignore
+                        .iter()
+                        .cloned()
+                        .collect();
+                    let report = health_runtime::check_managed_health_with_ignored_system_units(
+                        &mut self.host_runtime,
+                        &target,
+                        &ignored,
+                    )?;
+                    anyhow::ensure!(
+                        matches!(report.decision, health::HealthDecision::Healthy { .. }),
+                        "{id}: post-switch health failed; no speculative rollback"
+                    );
+                    verified = Some(receipt.requested);
+                }
+                Recovery::RetryPreparation => {
+                    bail!("{id}: preparation never switched; request a new admitted deployment")
+                }
+                _ => bail!(
+                    "{id}: unsafe to resume phase {}; no activation replayed",
+                    receipt.phase
+                ),
+            }
+        }
+    }
+}

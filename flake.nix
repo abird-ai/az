@@ -1,0 +1,55 @@
+{
+  description = "AZ infrastructure tools and the ab framework";
+
+  inputs = {
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-26.05";
+    crane.url = "github:ipetkov/crane/v0.24.0";
+    systems.url = "github:nix-systems/default";
+    flake-utils = {
+      url = "github:numtide/flake-utils";
+      inputs.systems.follows = "systems";
+    };
+  };
+
+  outputs = inputs @ {nixpkgs, ...}: let
+    system = "x86_64-linux";
+    ab = import ./ab;
+    pkgs = import nixpkgs {
+      inherit system;
+      config = {};
+      overlays =
+        ab.core.toolchainOverlays {inherit inputs;}
+        ++ [
+          (_final: _prev: {rustWorkspaceDeps = false;})
+        ];
+    };
+    repository = ab.withRepository {
+      root = ./.;
+      manifest = import ./pkgs/manifest.nix;
+    };
+    products = repository.repo.packagesFor pkgs;
+    tools = import ./lib/tools.nix {pkgs = pkgs;};
+  in {
+    lib = ab;
+    devShells.${system} = {
+      inherit (tools) default rust;
+    };
+    packages.${system} =
+      products.packages
+      // {
+        inherit (tools) update worktree;
+      };
+    apps.${system} = ab.core.flake.apps {
+      rootApps = products.rootApps // {inherit (tools) update;};
+    };
+    nixosModules = {
+      az-agent = import ab.services.modules.azAgent;
+      nixbot = products.packages.nixbot.flakeExtraNixosModules.nixbot;
+    };
+    checks.${system} = import ./lib/tests {
+      inherit ab pkgs;
+      inherit (products) packages;
+    };
+    formatter.${system} = pkgs.alejandra;
+  };
+}

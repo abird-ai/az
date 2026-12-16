@@ -1,0 +1,8 @@
+/.cache/
+/.direnv/
+/result
+/result-*
+/target/
+/pkgs/**/flake.lock
+__pycache__/
+*.py[cod]

@@ -1,0 +1,517 @@
+use anyhow::{Context, Result, ensure};
+use serde::{Deserialize, Serialize};
+
+use super::cli::Action;
+use super::deploy::{ActivationSample, SystemGeneration, deployment_identity};
+use super::inventory::DeployMode;
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Phase {
+    TerraformDns,
+    TerraformPlatform,
+    Build,
+    Snapshot,
+    Acquire,
+    Deploy,
+    Health,
+    TerraformApps,
+    DevelopmentBuild,
+    BootstrapCheck,
+    Clean,
+    RepositorySync,
+    DependencyCheck,
+    Tofu,
+}
+
+impl Phase {
+    pub fn uses_hosts(self) -> bool {
+        matches!(
+            self,
+            Self::Build
+                | Self::Snapshot
+                | Self::Acquire
+                | Self::Deploy
+                | Self::Health
+                | Self::DevelopmentBuild
+                | Self::BootstrapCheck
+        )
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WorkflowPlan {
+    pub phases: Vec<Phase>,
+}
+
+impl WorkflowPlan {
+    pub fn for_action(action: &Action) -> Self {
+        let phases = match action {
+            Action::Run => vec![
+                Phase::TerraformDns,
+                Phase::TerraformPlatform,
+                Phase::Build,
+                Phase::Snapshot,
+                Phase::Acquire,
+                Phase::Deploy,
+                Phase::Health,
+                Phase::TerraformApps,
+            ],
+            Action::Deploy => vec![
+                Phase::Build,
+                Phase::Snapshot,
+                Phase::Acquire,
+                Phase::Deploy,
+                Phase::Health,
+            ],
+            Action::Prepare => vec![Phase::Build, Phase::Acquire],
+            Action::Build => vec![Phase::Build],
+            Action::DevBuild => vec![Phase::DevelopmentBuild],
+            Action::TerraformAll => vec![
+                Phase::TerraformDns,
+                Phase::TerraformPlatform,
+                Phase::TerraformApps,
+            ],
+            Action::TerraformDns => vec![Phase::TerraformDns],
+            Action::TerraformPlatform => vec![Phase::TerraformPlatform],
+            Action::TerraformApps => vec![Phase::TerraformApps],
+            Action::TerraformProject(_) => vec![Phase::Tofu],
+            Action::CheckBootstrap => vec![Phase::BootstrapCheck],
+            Action::Clean(_) => vec![Phase::Clean],
+            Action::RepoSync => vec![Phase::RepositorySync],
+            Action::Deps | Action::CheckDeps => vec![Phase::DependencyCheck],
+            Action::Tofu(_) => vec![Phase::Tofu],
+            Action::Resume { .. }
+            | Action::Plan
+            | Action::Status
+            | Action::Help
+            | Action::Version
+            | Action::ListHosts
+            | Action::ListGroups => Vec::new(),
+        };
+        Self { phases }
+    }
+}
+
+/// Optional, lazy facts supplied by the same flake output as `drvPath`.
+/// Fingerprints deliberately exclude the package and configuration revision.
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct TransitionContract {
+    schema_version: u32,
+    // An explicitly absent owner is null. A missing field is a broken contract.
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    agent: Option<String>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    controller: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct Observation {
+    current: SystemGeneration,
+    profile: Option<SystemGeneration>,
+    agent: Option<String>,
+    controller: Option<String>,
+    polling: bool,
+    missing_dispatcher: bool,
+    pub attempt: Option<Attempt>,
+}
+
+impl Observation {
+    pub(super) fn parse(host: &str, output: &str) -> Result<Self> {
+        let mut fields = output
+            .lines()
+            .filter_map(|line| line.strip_prefix("AZ-OBSERVE "));
+        let mut next = || fields.next().context("incomplete target observation");
+        let current = SystemGeneration::parse(next()?)?;
+        let profile = match next()? {
+            "-" => None,
+            path => Some(SystemGeneration::parse(path)?),
+        };
+        let binding = |value: &str| -> Result<_> {
+            if value == "-" {
+                return Ok(None);
+            }
+            ensure!(
+                value == "legacy" || valid_digest(value),
+                "invalid target authority"
+            );
+            Ok(Some(value.to_owned()))
+        };
+        let agent = binding(next()?)?;
+        let controller = binding(next()?)?;
+        let polling = next()?.parse()?;
+        let missing_dispatcher = next()?.parse()?;
+        ensure!(fields.next().is_none(), "ambiguous target observation");
+        let attempt = Attempt::parse(
+            host,
+            output,
+            current.as_str(),
+            profile.as_ref().map(SystemGeneration::as_str),
+        )?;
+        Ok(Self {
+            attempt,
+            current,
+            profile,
+            agent,
+            controller,
+            polling,
+            missing_dispatcher,
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Recovery {
+    Reattach,
+    RetryPreparation,
+    ResumePromotion,
+    Verify,
+    Blocked,
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct Attempt {
+    pub id: String,
+    pub unit: String,
+    pub goal: String,
+    pub phase: String,
+    pub result: String,
+    pub writer: String,
+    pub rollback: bool,
+    pub requested: SystemGeneration,
+    pub previous: SystemGeneration,
+    pub previous_profile: Option<SystemGeneration>,
+    pub recovery: Recovery,
+}
+
+impl Attempt {
+    fn parse(
+        host: &str,
+        output: &str,
+        current: &str,
+        profile: Option<&str>,
+    ) -> Result<Option<Self>> {
+        let mut record = std::collections::BTreeMap::new();
+        for line in output.lines().filter_map(|l| l.strip_prefix("AZ-RESULT ")) {
+            let (key, value) = line.split_once('=').context("invalid activation result")?;
+            ensure!(
+                record.insert(key, value).is_none(),
+                "ambiguous activation result"
+            );
+        }
+        if record.is_empty() {
+            return Ok(None);
+        }
+        let field = |key| -> Result<&str> {
+            record
+                .get(key)
+                .copied()
+                .context("incomplete activation result")
+        };
+        ensure!(
+            field("SchemaVersion")? == "2",
+            "unsupported activation result"
+        );
+        let unit = field("DeploymentUnit")?;
+        let (id, rollback) = deployment_identity(unit, host)?;
+        let requested = SystemGeneration::parse(field("RequestedSystemPath")?)?;
+        let previous = SystemGeneration::parse(field("PreviousSystemPath")?)?;
+        let previous_profile = match field("PreviousProfilePath")? {
+            "" => None,
+            path => Some(SystemGeneration::parse(path)?),
+        };
+        let sample = ActivationSample::parse_fields(record.iter().map(|(&k, &v)| (k, v)))?;
+        ensure!(
+            sample.authoritative(),
+            "missing activation outcome authority"
+        );
+        let phase = field("Phase")?;
+        let goal = field("Goal")?;
+        let result = field("Result")?;
+        let active = field("ActiveState")?;
+        let promotion = field("Promotion")?;
+        ensure!(
+            matches!(goal, "switch" | "test" | "boot" | "dry-activate")
+                && matches!(promotion, "supervisor" | "profile-only")
+                && matches!(
+                    phase,
+                    "preparation"
+                        | "switching"
+                        | "promotion"
+                        | "bootloader"
+                        | "managed"
+                        | "complete"
+                )
+                && sample.admitted == Some(phase != "preparation")
+                && sample.successful() == (phase == "complete")
+                && (sample.settled()
+                    || (result == "running" && sample.exec_main_status == Some(255))),
+            "inconsistent activation result"
+        );
+        let original_profile = previous_profile.as_ref().map(SystemGeneration::as_str);
+        let recovery = if matches!(active, "activating" | "active" | "deactivating") {
+            Recovery::Reattach
+        } else if !matches!(active, "inactive" | "failed") {
+            Recovery::Blocked
+        } else if phase == "preparation"
+            && !rollback
+            && current == previous.as_str()
+            && profile == original_profile
+        {
+            Recovery::RetryPreparation
+        } else if current != requested.as_str() || goal != "switch" {
+            Recovery::Blocked
+        } else if phase == "complete" && profile == Some(requested.as_str()) {
+            Recovery::Verify
+        } else if !rollback
+            && phase == "promotion"
+            && promotion == "profile-only"
+            && original_profile.is_some()
+            && (profile == original_profile || profile == Some(requested.as_str()))
+        {
+            Recovery::ResumePromotion
+        } else {
+            Recovery::Blocked
+        };
+        Ok(Some(Self {
+            id: format!("{host}:{id}"),
+            unit: unit.into(),
+            requested,
+            previous,
+            previous_profile,
+            goal: goal.into(),
+            phase: phase.into(),
+            result: result.into(),
+            writer: active.into(),
+            rollback,
+            recovery,
+        }))
+    }
+}
+
+fn valid_digest(value: &str) -> bool {
+    value.len() == 64
+        && value
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Transition {
+    Observed,
+    Skipped,
+    Unavailable,
+    NotAssessed,
+    ProvisionParent,
+    Compatible,
+    FirstInstall,
+    PollingPredecessor,
+    MissingDispatcher,
+    AgentBindingChanged,
+    ControllerBindingChanged,
+    UnsupportedContract,
+    UnsettledAttempt,
+}
+
+impl Transition {
+    pub(super) fn reason(self) -> &'static str {
+        match self {
+            Self::Observed => "observed",
+            Self::Skipped => "deployment disabled",
+            Self::Unavailable => "target not observed; verify reachability and read authority",
+            Self::NotAssessed => {
+                "source has no transition contract; exact admission still required"
+            }
+            Self::ProvisionParent => "parent must provision the target before exact admission",
+            Self::Compatible => "compatible ownership; exact admission still required",
+            Self::FirstInstall => "first installation; verify retained state during admission",
+            Self::PollingPredecessor => {
+                "polling readiness predecessor; qualified bridge or offline maintenance required"
+            }
+            Self::MissingDispatcher => "current agent authority has no executable dispatcher",
+            Self::AgentBindingChanged => "agent state binding changes; qualify a fenced transition",
+            Self::ControllerBindingChanged => {
+                "controller authority changes; qualify a fenced transition"
+            }
+            Self::UnsettledAttempt => "unsettled activation; inspect fleet status before retrying",
+            Self::UnsupportedContract => "unsupported transition contract",
+        }
+    }
+    pub(super) fn blocks(self) -> bool {
+        matches!(
+            self,
+            Self::Unavailable
+                | Self::PollingPredecessor
+                | Self::MissingDispatcher
+                | Self::AgentBindingChanged
+                | Self::ControllerBindingChanged
+                | Self::UnsupportedContract
+                | Self::UnsettledAttempt
+        )
+    }
+}
+
+pub(super) fn assess_transition(current: &Observation, desired: &TransitionContract) -> Transition {
+    if desired.schema_version != 1
+        || [&desired.agent, &desired.controller]
+            .into_iter()
+            .flatten()
+            .any(|v| !valid_digest(v))
+    {
+        return Transition::UnsupportedContract;
+    }
+    // A completed attempt can be superseded by later drift. It is not
+    // resumable then, but a fresh deployment may take a new snapshot.
+    if current.attempt.as_ref().is_some_and(|a| {
+        !matches!(a.writer.as_str(), "inactive" | "failed")
+            || (a.phase != "complete" && a.recovery != Recovery::RetryPreparation)
+    }) {
+        return Transition::UnsettledAttempt;
+    }
+    if current.polling {
+        return Transition::PollingPredecessor;
+    }
+    if current.missing_dispatcher {
+        return Transition::MissingDispatcher;
+    }
+    if current.agent.is_some() && current.agent != desired.agent {
+        return Transition::AgentBindingChanged;
+    }
+    if current.controller.is_some() && current.controller != desired.controller {
+        return Transition::ControllerBindingChanged;
+    }
+    if current.agent != desired.agent || current.controller != desired.controller {
+        return Transition::FirstInstall;
+    }
+    Transition::Compatible
+}
+
+#[derive(Debug, Serialize)]
+pub(super) struct HostPlan<'a> {
+    pub host: &'a str,
+    pub configuration: &'a str,
+    pub deploy: DeployMode,
+    pub dependencies: &'a [String],
+    pub parent: Option<&'a str>,
+    pub desired: Option<&'a TransitionContract>,
+    pub observed: Option<Observation>,
+    pub transition: Transition,
+    pub detail: &'static str,
+}
+
+#[derive(Debug)]
+pub struct BlockedPlan(pub serde_json::Value);
+
+impl std::fmt::Display for BlockedPlan {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("required deployment transitions are blocked or unassessed")
+    }
+}
+impl std::error::Error for BlockedPlan {}
+
+impl std::fmt::Display for Observation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "running={} profile={}",
+            self.current.as_str(),
+            self.profile
+                .as_ref()
+                .map_or("unavailable", SystemGeneration::as_str)
+        )?;
+        if let Some(attempt) = &self.attempt {
+            write!(
+                f,
+                " attempt={} unit={} phase={} writer={} result={} recovery={:?}",
+                attempt.id,
+                attempt.unit,
+                attempt.phase,
+                attempt.writer,
+                attempt.result,
+                attempt.recovery
+            )?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fleet::deploy::{deploy_unit_name, rollback_unit_name};
+    const OLD: &str = "/nix/store/aaaa-nixos-system-old";
+    const NEW: &str = "/nix/store/bbbb-nixos-system-new";
+    const ID: &str = "abcdef0123456789abcdef0123456789";
+
+    #[test]
+    fn recovery_requires_a_consistent_record_and_the_exact_target() {
+        let unit = deploy_unit_name(ID, "app", 1);
+        let record = format!(
+            "AZ-RESULT SchemaVersion=2\nAZ-RESULT OutcomeSource=marker\nAZ-RESULT DeploymentUnit={unit}\nAZ-RESULT Goal=switch\nAZ-RESULT RequestedSystemPath={NEW}\nAZ-RESULT PreviousSystemPath={OLD}\nAZ-RESULT PreviousProfilePath={OLD}\nAZ-RESULT Phase=promotion\nAZ-RESULT Promotion=profile-only\nAZ-RESULT Admitted=1\nAZ-RESULT ActiveState=inactive\nAZ-RESULT Result=running\nAZ-RESULT ExecMainStatus=255"
+        );
+        let recover = |raw: &str, current, profile| {
+            Attempt::parse("app", raw, current, profile)
+                .unwrap()
+                .unwrap()
+                .recovery
+        };
+        assert_eq!(recover(&record, NEW, Some(OLD)), Recovery::ResumePromotion);
+        assert_eq!(recover(&record, NEW, Some(NEW)), Recovery::ResumePromotion);
+        assert_eq!(recover(&record, OLD, Some(OLD)), Recovery::Blocked);
+        assert_eq!(recover(&record, NEW, None), Recovery::Blocked);
+        assert_eq!(
+            recover(&record.replace("inactive", "active"), NEW, Some(OLD)),
+            Recovery::Reattach
+        );
+        for raw in [
+            record.replace("promotion", "switching"),
+            record.replace("profile-only", "supervisor"),
+            record.replace(&unit, &rollback_unit_name(ID, "app")),
+            record.replace("Goal=switch", "Goal=boot"),
+        ] {
+            assert_eq!(recover(&raw, NEW, Some(OLD)), Recovery::Blocked);
+        }
+        // A settled receipt is history, not authority to resume after drift.
+        let completed = record
+            .replace("Phase=promotion", "Phase=complete")
+            .replace("Result=running", "Result=success")
+            .replace("Status=255", "Status=0");
+        let desired = TransitionContract {
+            schema_version: 1,
+            agent: None,
+            controller: None,
+        };
+        for (writer, expected) in [
+            ("inactive", Transition::Compatible),
+            ("active", Transition::UnsettledAttempt),
+            ("unknown", Transition::UnsettledAttempt),
+        ] {
+            let observation = Observation::parse("app", &format!("AZ-OBSERVE {NEW}\nAZ-OBSERVE {OLD}\nAZ-OBSERVE -\nAZ-OBSERVE -\nAZ-OBSERVE false\nAZ-OBSERVE false\n{}", completed.replace("inactive", writer))).unwrap();
+            assert_eq!(assess_transition(&observation, &desired), expected);
+        }
+        assert_eq!(recover(&completed, NEW, Some(OLD)), Recovery::Blocked);
+        let prepared = record
+            .replace("promotion", "preparation")
+            .replace("Admitted=1", "Admitted=0");
+        assert_eq!(
+            recover(&prepared, OLD, Some(OLD)),
+            Recovery::RetryPreparation
+        );
+        assert_eq!(recover(&prepared, NEW, Some(OLD)), Recovery::Blocked);
+        for raw in [
+            record.replace("SchemaVersion=2", "SchemaVersion=3"),
+            record.replace(&unit, &deploy_unit_name(ID, "other", 1)),
+            record.replace(ID, "short"),
+            record.replace(NEW, "/tmp/new"),
+            record.replace("Status=255", "Status=0"),
+            record.replace("Admitted=1", "Admitted=0"),
+            record.replace("Phase=promotion", "Phase=complete"),
+            format!("{record}\nAZ-RESULT Admitted=1"),
+        ] {
+            assert!(Attempt::parse("app", &raw, NEW, Some(OLD)).is_err());
+        }
+    }
+}

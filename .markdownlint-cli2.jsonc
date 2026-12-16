@@ -1,0 +1,12 @@
+{
+  // Deno owns Markdown formatting in this repo. Disable line-length
+  // linting so markdownlint enforces structure/content rules without fighting
+  // the formatter over prose wrapping.
+  "config": {
+    "default": true,
+    "MD013": false,
+    "MD024": {
+      "siblings_only": true
+    }
+  }
+}
