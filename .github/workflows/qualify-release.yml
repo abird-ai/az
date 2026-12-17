@@ -89,9 +89,16 @@ jobs:
           curl -fsS --retry 3 "https://releases.nixos.org/nix/nix-2.34.9/$archive.tar.xz" -o nix.tar.xz
           echo 'e8912e087582b3799e0e5a6b06f9d63386c54821f77ad4de3b9b748736ad364e  nix.tar.xz' | sha256sum -c -
           tar -xf nix.tar.xz
+          # Register the pinned store directly. The installer builds a user profile.
+          test ! -e /nix
           sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" /nix
-          "$archive/install" --no-daemon --no-channel-add --no-modify-profile --yes
-          echo "$HOME/.nix-profile/bin" >> "$GITHUB_PATH"
+          mkdir -p /nix/var/nix
+          cp -a "$archive/store" /nix/
+          chmod -R a-w /nix/store/*
+          bins=(/nix/store/*-nix-2.34.9/bin)
+          [[ ${#bins[@]} == 1 ]]
+          "${bins[0]}/nix-store" --load-db < "$archive/.reginfo"
+          echo "${bins[0]}" >> "$GITHUB_PATH"
 
       - name: Check signed cold substitution, refusals and inert CI requests
         run: |
