@@ -2,15 +2,30 @@
 
 import argparse
 import base64
+import gzip
 import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
-SYSTEM = "x86_64-linux"
-PRODUCTS = ("az-cli", "az-agent", "nixbot")
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from distribution import (
+    BINARY,
+    INDEX,
+    NO_BUILD,
+    PRODUCTS,
+    SYSTEM,
+    describe,
+    fetch,
+    info_name,
+    nix,
+    pack,
+    run,
+)
+
 REVISION = "0123456789abcdef" * 2 + "01234567"
 VERSION = (".#az", "--", "fleet", "version")
 # fmt: off
@@ -19,55 +34,100 @@ TRIGGER = (
     "--ci-host", "demo", "--sha", REVISION, "--host", "demo",
     "--no-override", "--route", "default",
 )
-NO_BUILD = [
-    "--max-jobs", "0", "--option", "builders", "",
-    "--option", "allow-import-from-derivation", "false",
-    "--no-write-lock-file", "--no-update-lock-file",
-]
 # fmt: on
 
 
-def run(*args, cwd=None):
-    result = subprocess.run(args, cwd=cwd, check=False, capture_output=True, text=True)
-    if result.returncode:
-        raise SystemExit(f"{args[0]} {args[1]} failed:\n{result.stderr}")
-    return result.stdout.strip()
-
-
-def nix(command, *args):
-    return run("nix", command, "--offline", *NO_BUILD, *args)
-
-
-def export_cache(work, outputs):
-    cache = work / "cache"
+def deliver(work, products, previous=None):
+    stage, assets, received = (work / name for name in ("stage", "assets", "received"))
     secret, public = work / "signer", work / "public"
     run("nix-store", "--generate-binary-cache-key", "az-test-1", secret, public)
+    key = public.read_text().strip()
+    revision = ("b" if previous else "a") * 40
     try:
-        destination = f"{cache.as_uri()}?compression=zstd&secret-key={secret}"
-        nix("copy", "--to", destination, *outputs)
+        digest = pack(products, revision, stage, secret, key, assets)
     finally:
         secret.unlink()
-    key = public.read_text().strip()
-    trust = ["--option", "trusted-public-keys", key, "--option", "require-sigs", "true"]
-    # Start with no bootstrap paths. Check the entire runtime, not only the roots.
-    store = f"local?root={work}/empty"
-    nix("copy", *trust, "--from", cache.as_uri(), "--to", store, *outputs)
-    verify = ["--offline", "--recursive", "--sigs-needed", "1", "--store", store]
-    run("nix", "store", "verify", *verify, *trust, *outputs)
-    count = len(
-        nix("path-info", "--store", store, "--recursive", *outputs).splitlines()
-    )
+
+    transfers = {}
+
+    def download(name, dest):
+        transfers[name] = (assets / name).stat().st_size
+        shutil.copyfile(assets / name, dest)
+
+    standalone = work / "standalone"
+    fetch(revision, digest, "standalone", standalone, download)
+    raw = Path(products["standalone"]) / "bin/az"
+    if (
+        set(transfers) != {BINARY, INDEX}
+        or gzip.decompress((standalone / BINARY).read_bytes()) != raw.read_bytes()
+    ):
+        raise SystemExit("Standalone download differs from the single released CLI")
     print(
-        f"Verified three signed closures ({count} paths) in an empty store.", flush=True
+        f"Standalone: {transfers[BINARY]} bytes + {transfers[INDEX]} index.", flush=True
     )
-    return key
+    transfers.clear()
+    reuse = previous / "received" if previous else None
+    index = fetch(revision, digest, "nix", received, download, reuse)
+    print(
+        f"Nix: {len(transfers) - 1} objects + index, {sum(transfers.values())} bytes.",
+        flush=True,
+    )
+    if previous:
+        old = {f.name for f in (reuse / "cache/nar").iterdir()}
+        if old.intersection(transfers) or len(transfers) - 1 == len(index["paths"]):
+            raise SystemExit("Expected reuse across a CLI-only change")
+
+    # Treat local cache hits as untrusted until rechecked against the new pin.
+    blob = next((received / "cache/nar").iterdir())
+    blob.rename(work / "original")
+    blob.write_bytes(b"damaged")
+    try:
+        fetch(revision, digest, "nix", work / "corrupt", download, received)
+    except SystemExit as error:
+        if str(error) != f"Digest mismatch: {blob.name}":
+            raise
+    else:
+        raise SystemExit("Accepted a damaged cached download")
+    (work / "original").replace(blob)
+
+    # Independent complete store verification, then expose only public deps in stage.
+    upstream = run("nix", "config", "show", "trusted-public-keys")
+    trust = [
+        "--option",
+        "trusted-public-keys",
+        f"{upstream} {key}",
+        "--option",
+        "require-sigs",
+        "true",
+    ]
+    store = f"local?root={work}/empty"
+    paths = list(index["paths"])
+    nix("copy", *trust, "--from", stage.as_uri(), "--to", store, *paths)
+    run(
+        "nix",
+        "store",
+        "verify",
+        "--offline",
+        "--recursive",
+        "--sigs-needed",
+        "1",
+        "--store",
+        store,
+        *trust,
+        *paths,
+    )
+    for path in paths:
+        (stage / info_name(path)).unlink()
+    print("Verified signed runtime and private source in an empty store.", flush=True)
+    return key, upstream, index
 
 
 def inventory(repo, target):
     (repo / "hosts/nixbot.nix").write_text(f'{{ hosts.demo.target = "{target}"; }}\n')
 
 
-def consumer(work, source):
+def consumer(work, index):
+    source = index["source"]
     repo = work / "consumer"
     repo.mkdir()
     (repo / "flake.nix").write_text(
@@ -89,7 +149,20 @@ def consumer(work, source):
     run("git", "init", "--quiet", "--template=", cwd=repo)
     run("git", "add", "flake.nix", "hosts/nixbot.nix", cwd=repo)
     run("nix", "flake", "lock", "--offline", cwd=repo)
-    run("git", "add", "flake.lock", cwd=repo)
+    # Model a locked Git input without publishing the prepared fixture. A local
+    # path input would require the source to exist before substitution.
+    url = "ssh://git@az.invalid/az"
+    rev = index["revision"]
+    ref = f"git+{url}?ref=main&rev={rev}"
+    flake = repo / "flake.nix"
+    flake.write_text(flake.read_text().replace(source, ref))
+    lock = repo / "flake.lock"
+    data = json.loads(lock.read_text())
+    node = data["nodes"]["ab"]
+    node["original"] = {"type": "git", "url": url, "ref": "main", "rev": rev}
+    node["locked"] = {**node["original"], "narHash": index["narHash"]}
+    lock.write_text(json.dumps(data))
+    run("git", "add", "flake.nix", "flake.lock", cwd=repo)
 
     # Model only the synthetic infrastructure revision. No commits or remote.
     for name, body in {
@@ -129,21 +202,22 @@ def activities(stderr, cli):
     return substituted, refused, "\n".join(messages[:6] + messages[-2:])
 
 
-def rehearse(work, source, outputs, tools, key):
-    repo = consumer(work, source)
-    # Seed runner tools and locked sources, never AZ or its native adapter.
+def rehearse(work, products, previous=None):
+    key, upstream, index = deliver(work, products, previous)
+    source, tools = products["source"], products["tools"]
+    outputs = [products["outputs"][name] for name in PRODUCTS]
+    repo = consumer(work, index)
+    # Only the public flake inputs and bootstrap tools are preinstalled.
     shell = Path(shutil.which("bash")).resolve()
     if shell.parent.parent.parent != Path("/nix/store"):
         raise SystemExit("Run in a Nix shell with Bash in the store")
     # A missing root can still warm dependencies. Keep the positive run independent.
-    cold = work / "cold"
+    cold = (previous or work) / "cold"
     negative = work / "negative"
     bootstrap = [tools["nix"], tools["git"], tools["openssh"], shell.parent.parent]
-    for runner in (cold, negative):
-        store = f"local?root={runner}"
-        nix("copy", "--to", store, *bootstrap)
-        run("nix", "flake", "archive", "--offline", *NO_BUILD, "--to", store, source)
-    cache = work / "cache"
+    for runner in [negative] if previous else [cold, negative]:
+        nix("copy", "--to", f"local?root={runner}", *bootstrap, *products["inputs"])
+    cache = work / "received/cache"
     request = work / "request"
     request.touch()
     (work / "passwd").write_text(
@@ -167,8 +241,14 @@ def rehearse(work, source, outputs, tools, key):
     # fmt: on
 
     def client(command, *args, mode="trusted"):
-        trusted_key = "" if mode == "untrusted" else key
+        trusted_key = upstream if mode == "untrusted" else f"{upstream} {key}"
         runner = cold if mode == "trusted" else negative
+        # No public cache at all for the warm upgrade.
+        base = (
+            []
+            if previous and runner == cold
+            else ["--ro-bind", work / "stage", "/base"]
+        )
         config = f"""experimental-features = nix-command flakes
 build-users-group =
 builders =
@@ -177,11 +257,11 @@ allow-import-from-derivation = false
 accept-flake-config = false
 require-sigs = true
 trusted-public-keys = {trusted_key}
-substituters = file:///cache
+substituters = file:///cache{" file:///base" if base else ""}
 substitute = true"""
         # fmt: off
         cmd = [
-            *box, "--bind", runner / "nix", "/nix",
+            *box, *base, "--bind", runner / "nix", "/nix",
             "--ro-bind", work / "receiver", tools["openssh"] + "/bin/ssh",
             "--setenv", "NIX_CONFIG", config,
             "nix", command, *NO_BUILD, "--log-format", "internal-json", *args,
@@ -205,17 +285,20 @@ substitute = true"""
             raise SystemExit("Expected cold substitution")
         return proc.stdout.strip()
 
-    check_consumer(client, repo, request, cold, cache, outputs)
+    if (cold / source.lstrip("/")).exists():
+        raise SystemExit("Runner already has the private source")
+    check_consumer(client, repo, request, cold, cache, outputs, previous)
 
 
-def check_consumer(client, repo, request, cold, cache, outputs):
+def check_consumer(client, repo, request, cold, cache, outputs, previous):
     # Withhold only the AZ root. Nixbot and all dependencies remain available.
-    info = cache / (Path(outputs[0]).name.split("-")[0] + ".narinfo")
+    info = cache / info_name(outputs[0])
     held = info.rename(info.with_suffix(".withheld"))
     client("run", *TRIGGER, mode="absent")
     held.rename(info)
     client("run", *TRIGGER, mode="untrusted")
-    if any((cold / path.lstrip("/")).exists() for path in outputs):
+    missing = [outputs[0], outputs[2]] if previous else outputs
+    if any((cold / path.lstrip("/")).exists() for path in missing):
         raise SystemExit("Consumer already has a release root")
     version = client("run", *VERSION)
     if version != run(outputs[0] + "/bin/az", "fleet", "version"):
@@ -256,8 +339,10 @@ def check_consumer(client, repo, request, cold, cache, outputs):
         ]
         if argv[: len(expected)] != expected or argv[-1] != "":
             raise SystemExit(f"Unexpected CI request: {argv}")
+    mode = "Warm upgrade without public cache" if previous else "Cold"
     print(
-        f"Cold AZ {version}: exact products, zero builds, two inventories, CI SHA {REVISION}."
+        f"{mode} AZ {version}: exact products, zero builds, two inventories, CI SHA {REVISION}.",
+        flush=True,
     )
 
 
@@ -266,7 +351,11 @@ def main():
     parser.add_argument(
         "--source", default=".", help="Git root (.) or prepared store source"
     )
-    source = parser.parse_args().source
+    parser.add_argument(
+        "--upgrade-source", help="second prepared store source with a CLI-only change"
+    )
+    args = parser.parse_args()
+    source = args.source
     if source != "." and (
         Path(source).parent != Path("/nix/store")
         or str(Path(source).resolve()) != source
@@ -282,28 +371,20 @@ def main():
         parser.error("Use a clean Git checkout or specify a prepared store source")
     if not shutil.which("bwrap"):
         parser.error("Bubblewrap is required")
-    query = """p: {
-      outputs = builtins.mapAttrs (_: v: v.outPath) { inherit (p) az-cli az-agent nixbot; };
-      tools = builtins.listToAttrs (map (tool: {
-        name = tool.pname;
-        value = tool.outPath;
-      }) p.az-cli.fleetRuntimeInputs);
-    }"""
-    products = json.loads(
-        nix("eval", "--json", f"{source}#packages.{SYSTEM}", "--apply", query)
-    )
-    outputs = [products["outputs"][name] for name in PRODUCTS]
-    inputs = json.loads(
-        run("nix", "flake", "archive", "--offline", *NO_BUILD, "--json", source)
-    )
     scratch = root / ".cache/runs"
     scratch.mkdir(parents=True, exist_ok=True)
     if scratch.resolve() != scratch or scratch.stat().st_uid != os.getuid():
         parser.error("Expected an owned .cache/runs directory without symlinks")
     with tempfile.TemporaryDirectory(dir=scratch, prefix="release-") as tmp:
         work = Path(tmp)
-        key = export_cache(work, outputs)
-        rehearse(work, inputs["path"], outputs, products["tools"], key)
+        rehearse(work, describe(source))
+        if args.upgrade_source:
+            second = Path(args.upgrade_source)
+            if second.parent != Path("/nix/store") or second.resolve() != second:
+                parser.error("Use a prepared store source for the upgrade")
+            upgrade = work / "upgrade"
+            upgrade.mkdir()
+            rehearse(upgrade, describe(args.upgrade_source), previous=work)
 
 
 if __name__ == "__main__":

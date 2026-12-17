@@ -38,6 +38,10 @@
       products.packages
       // {
         inherit (tools) update worktree;
+        az-standalone = import ./lib/standalone.nix {
+          pkgs = pkgs;
+          cli = products.packages.az-cli;
+        };
       };
     apps.${system} = ab.core.flake.apps {
       rootApps = products.rootApps // {inherit (tools) update;};

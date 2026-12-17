@@ -6,10 +6,11 @@
 ab.package.withDeps {
   inherit buildController;
 } ({buildController}: let
+  admission = "${../az-cli/src/fleet/generation-admission.bash}";
   script = pkgs.replaceVars ./nixbot.sh {
     azFleetDelegate = "${buildController}/bin/az";
     # Interpolate the file: replaceVars stringifies bare paths without retaining them.
-    azGenerationAdmission = "${../az-cli/src/fleet/generation-admission.bash}";
+    azGenerationAdmission = admission;
   };
   app = pkgs.writeShellApplication {
     name = "nixbot";
@@ -61,6 +62,7 @@ ab.package.withDeps {
       meta = app.meta;
     };
     extraPassthru = {
+      releasePaths = [app script admission];
       tests = tests;
       flakeExtraNixosModules.nixbot = import ./nixos-module.nix;
     };

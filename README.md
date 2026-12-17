@@ -98,20 +98,65 @@ defaults, not downstream release pins or deployed images. Reporting image
 versions with `nix run .#update -- --report` contacts registries; the checks use
 fixtures.
 
+## Release downloads
+
+[Release tooling](lib/distribution.py) targets private GitHub Releases tagged
+`az-<full Git revision>`. No release is published yet. Use **one** download
+mode, not an offline bundle on every upgrade:
+
+- **Standalone** (default for ordinary Linux CLI users): one gzipped
+  [executable](lib/standalone.nix) for x86-64 Linux with the conventional glibc
+  2.39 loader and libgcc. No Nix store at startup. It's the same Rust CLI
+  without the Nix wrapper or owned Nix adapter. It doesn't install tools: Nix
+  inventory operations still need Nix and a checkout, Terraform actions need
+  OpenTofu, and managed native acquisition needs the matched Nix package.
+- **Nix** (including `nix run .#az`): individual signed cache objects for the
+  private source, three products and their private support paths. Unchanged
+  objects are reusable by digest even across tags. Get public flake inputs
+  through the lock and standard dependencies from the trusted Nix cache. A new
+  empty store still has a first-download cost.
+- **Offline recovery**: when required, retain the full verified closure and all
+  locked sources separately. Not a bootstrap dependency of either mode.
+
+A trusted bootstrap needs Python 3.11+, `gh` with read-only access to this
+repository, and a reviewed copy of the script. Supply the revision and SHA-256
+of `az-x86_64-linux.json` from protected policy **outside** the candidate
+checkout. The index binds the revision, system, source NAR, expected packages,
+signed cache metadata and compressed file digests. Never obtain the trusted
+digest from the same download or select a floating tag.
+
+```bash
+python3 lib/distribution.py fetch standalone "$rev" --index-sha256 "$digest" --output "$fresh"
+# Or, for a Nix bootstrap (omit --reuse on the first download):
+python3 lib/distribution.py fetch nix "$rev" --index-sha256 "$digest" \
+  --output "$fresh" --reuse "$previous"
+```
+
+Use a new private output directory under an existing trusted parent. End the
+credentialed step before execution. For standalone, decompress
+`az-x86_64-linux-gnu.gz` to a fresh executable named `az`. For Nix, expose
+`$fresh/cache` read-only as a `file://` substituter alongside the approved
+public cache. Require signatures and separately provision the AZ public key.
+Keep a trusted store or cache of public dependencies across CI runs, keyed on
+their inputs, not the AZ revision. Do not share private caches with untrusted
+jobs. `--reuse` rechecks previous compressed files; it is not a Nix store
+backup.
+
 ## Rehearse a compatibility release
 
 After the checks above, from a clean Git checkout on Linux with unprivileged
 user namespaces:
 
 ```bash
-nix develop --offline -f dev.nix default --command python3 lib/tests/release.py
+nix build --offline .#az-standalone --no-link
+nix develop --offline -f dev.nix default --command python3 -B lib/tests/release.py
 ```
 
-The [local rehearsal](lib/tests/release.py) exports the three already-built
-runtime closures to a temporary signed file cache. It verifies the signatures
-and contents recursively in an empty store. Separate networkless consumers start
-with Nix, Git, SSH, Bash and the locked sources, but no AZ products. They cannot
-see the host store, daemon or signer. The test checks:
+The [local rehearsal](lib/tests/release.py) runs both download modes against
+local assets with a disposable signer. It verifies the full closure in an empty
+store. Networkless consumers start with bootstrap tools and public inputs, but
+no private source or products. A synthetic Git lock selects the actual source
+NAR. The test checks:
 
 - Cold substitution of the exact CLI, agent and Bash package and app paths. The
   final Nixbot join must allow substitution even with zero builders.
@@ -122,22 +167,34 @@ see the host store, daemon or signer. The test checks:
 
 The test uses disposable keys and stores under `.cache/runs/`. It changes no
 machine trust and publishes nothing. `--source /nix/store/…-source` accepts a
-prepared source for development, not proof of a clean Git release.
+prepared source for development, not proof of a clean Git release. Add
+`--upgrade-source /nix/store/…-source` for a second already-built revision with
+a CLI-only change. It must reuse unchanged private blobs and run against the
+first consumer's store **with the public cache removed**.
 
-## Distribute the three tools together
+## Prepare and qualify a release
 
-1. Qualify the reviewed source revision and its own locks. Use an isolated
-   release builder. Keep the signing key and cache write access out of builds,
-   pull requests and consumer jobs.
-2. Only after release approval, copy the full runtime closures of `az-cli`,
-   `az-agent` and `nixbot` to the approved signed cache. Use recursive Nix
-   copies, not individual executables. Verify retrieval, contents and signatures
-   from an independent empty store before changing a consumer pin. Keep the
-   previous supported revision, locked inputs and closures available for
-   rollback.
-3. Provision read-only private source access, the cache and its public key
-   outside the infrastructure checkout. With no warm AZ paths, run from the
-   consumer root with local and remote builders disabled:
+1. Build and qualify the reviewed upstream revision, including `az-standalone`,
+   using its own locks. Do not expose release credentials to builds or pull
+   requests. On an isolated signing host with the same already-verified paths
+   and clean signed checkout, run:
+
+   ```bash
+   python3 lib/distribution.py pack "$rev" --key-file "$keyfile" \
+     --public-key "$verifier" --output "$new_assets"
+   ```
+
+   Use a dedicated private Nix cache key outside the repository and store. This
+   command checks the Git signature, disables builds and signs only AZ paths. It
+   prints the index digest; it does not tag, upload or configure trust. Check
+   the exact outputs and digest independently before approval.
+2. Only an approved publisher uploads the resulting files to the matching
+   private release. Don't overwrite a tag or asset. Retain current, previous and
+   all supported rollback pins, their locks, verifiers and recoverable
+   dependencies. Verify retrieval before retiring a supported route.
+3. Test the [read-only bootstrap](#release-downloads) on a fresh runner. From a
+   separate locked consumer with no warm AZ paths, use its enforced substituter
+   and signature policy and disable local and remote builds:
 
    ```bash
    export AZ_NIX="$(command -v nix)"
