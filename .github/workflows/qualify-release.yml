@@ -26,7 +26,8 @@ defaults:
 jobs:
   cold:
     if: github.repository == 'abird-ai/az' && github.event.repository.private && github.ref == 'refs/heads/main'
-    runs-on: ubuntu-24.04
+    # Ubuntu 26.04 ships an AppArmor profile for Bubblewrap namespace setup.
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     env:
       AZ_REV: ${{ inputs.revision }}

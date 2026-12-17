@@ -215,7 +215,13 @@ def publish(revision, digest, public, files):
             "--latest=false",
             "--title",
             f"AZ {revision[:12]}",
-            "--notes-from-tag",
+            "--notes",
+            run(
+                "git",
+                "for-each-ref",
+                "--format=%(contents:subject)%0a%0a%(contents:body)",
+                ref,
+            ),
             *files,
         )
     )
