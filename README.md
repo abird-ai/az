@@ -21,7 +21,7 @@ in {
 Use `inputs.ab.lib.core.mk` for the portable package-author surface or
 `inputs.ab.lib.withRepository` for explicit repository bindings. Inventory,
 deployment authority and package overlays belong to the consumer. A sibling
-checkout is not required. No release tag is available yet.
+checkout is not required. Pin a reviewed release by its full revision.
 
 ## Use the products
 
@@ -101,8 +101,8 @@ fixtures.
 ## Release downloads
 
 [Release tooling](lib/distribution.py) targets private GitHub Releases tagged
-`az-<full Git revision>`. No release is published yet. Use **one** download
-mode, not an offline bundle on every upgrade:
+`az-<full Git revision>`. Use **one** download mode, not an offline bundle on
+every upgrade:
 
 - **Standalone** (default for ordinary Linux CLI users): one gzipped
   [executable](lib/standalone.nix) for x86-64 Linux with the conventional glibc
@@ -174,6 +174,12 @@ first consumer's store **with the public cache removed**.
 
 ## Prepare and qualify a release
 
+Keep the cache key and release writer **outside Actions**. A private repository
+on GitHub Free has no protected environment reviewers. The
+[qualification workflow](.github/workflows/qualify-release.yml) is manual,
+read-only and never publishes. Signing, tag approval, publication and consumer
+trust are separate decisions.
+
 1. Build and qualify the reviewed upstream revision, including `az-standalone`,
    using its own locks. Do not expose release credentials to builds or pull
    requests. On an isolated signing host with the same already-verified paths
@@ -184,15 +190,52 @@ first consumer's store **with the public cache removed**.
      --public-key "$verifier" --output "$new_assets"
    ```
 
-   Use a dedicated private Nix cache key outside the repository and store. This
-   command checks the Git signature, disables builds and signs only AZ paths. It
-   prints the index digest; it does not tag, upload or configure trust. Check
-   the exact outputs and digest independently before approval.
-2. Only an approved publisher uploads the resulting files to the matching
-   private release. Don't overwrite a tag or asset. Retain current, previous and
-   all supported rollback pins, their locks, verifiers and recoverable
-   dependencies. Verify retrieval before retiring a supported route.
-3. Test the [read-only bootstrap](#release-downloads) on a fresh runner. From a
+   Use a dedicated Nix key named `az-release-<revision prefix>`. Generate a
+   fresh key for each release on private temporary storage. Discard the signing
+   key after packing; retain the public verifier with the approval. No secret in
+   source, build inputs, GitHub secrets or logs. Do not reuse the Git identity,
+   a fleet key or the rehearsal key. The packer checks the signed commit,
+   disables builds and signs only AZ paths. It prints the index digest and does
+   not tag, upload or configure trust.
+2. Transfer only the assets to the publisher. Use a reviewed verifier and Git
+   signer policy, not a trust file supplied by the release. Compare the source,
+   expected outputs, index digest and verifier with the independently approved
+   values. Verify locally before authorizing a tag:
+
+   ```bash
+   check=(python3 lib/distribution.py verify "$rev" --assets "$new_assets"
+     --index-sha256 "$digest" --public-key "$verifier")
+   "${check[@]}"
+   ```
+
+3. Use private `abird-ai/az`. GitHub release immutability is not required. After
+   approval, create and push only the signed annotated tag `az-$rev` at that
+   exact commit. Its subject must be `AZ $rev $digest`; include
+   `Nix-Public-Key: $verifier` on its own line in the body. Expand the full
+   values. Verify the tag with trusted Git signer policy before using those
+   values, never just the release notes. With explicit publication approval, use
+   `"${check[@]}" --publish` from a trusted checkout containing the tag. It
+   verifies both Git signatures and the remote tag object, rechecks the approved
+   payloads and passes only the verified files to
+   `gh release create --verify-tag`. If interrupted, inspect any remote draft or
+   release before proceeding. Never overwrite a tag or asset.
+4. Dispatch the [cold qualification](lib/tests/published.py) from reviewed
+   `main` with the separate approval values (all public metadata):
+
+   ```bash
+   gh workflow run qualify-release.yml --repo abird-ai/az --ref main \
+     -f revision="$rev" -f index_sha256="$digest" -f cache_public_key="$verifier"
+   ```
+
+   Inspect the completed run and workflow SHA. It checks the published tag and
+   non-draft release, then downloads both modes with `contents: read`. It runs
+   standalone before Nix, installs the pinned official Nix bootstrap, verifies
+   the signed cache and runs the locked consumer in separate stores. This is not
+   a cross-repository grant or authority to update a consumer. Retain current,
+   previous and all supported rollback releases, their locks, verifiers and
+   recoverable dependencies. Recheck a previous pin before retiring a supported
+   route.
+5. Test the [read-only bootstrap](#release-downloads) on a fresh runner. From a
    separate locked consumer with no warm AZ paths, use its enforced substituter
    and signature policy and disable local and remote builds:
 

@@ -1,4 +1,4 @@
-"""Prepare or fetch AZ release assets. Publication and trust provisioning are separate."""
+"""Prepare, verify and fetch AZ assets. Only verify --publish writes to GitHub."""
 
 import argparse
 import gzip
@@ -72,16 +72,9 @@ def blob_name(info):
     return match[1]
 
 
-def pack(products, revision, cache, secret, public, output):
-    """Only sign the explicit private subset; never re-sign public dependencies."""
-    roots = list(products["outputs"].values())
-    owned = sorted([*roots, *products["support"], products["source"]])
-    # A binary cache refuses dangling references, even for --no-recursive.
-    # Prime it locally; none of these paths become release assets.
-    deps = set(nix("path-info", "--recursive", *roots).splitlines()).difference(owned)
-    nix("copy", "--to", cache.as_uri() + "?compression=zstd", *sorted(deps))
-    options = urlencode({"compression": "zstd", "secret-key": str(secret)})
-    nix("copy", "--no-recursive", "--to", f"{cache.as_uri()}?{options}", *owned)
+def verify_cache(cache, public, paths):
+    if not re.fullmatch(r"az-[a-zA-Z0-9.-]+:[A-Za-z0-9+/]{43}=", public):
+        raise SystemExit("Expected one AZ cache public key")
     run(
         "nix",
         "store",
@@ -94,8 +87,21 @@ def pack(products, revision, cache, secret, public, output):
         public,
         "--sigs-needed",
         "1",
-        *owned,
+        *paths,
     )
+
+
+def pack(products, revision, cache, secret, public, output):
+    """Only sign the explicit private subset; never re-sign public dependencies."""
+    roots = list(products["outputs"].values())
+    owned = sorted([*roots, *products["support"], products["source"]])
+    # A binary cache refuses dangling references, even for --no-recursive.
+    # Prime it locally; none of these paths become release assets.
+    deps = set(nix("path-info", "--recursive", *roots).splitlines()).difference(owned)
+    nix("copy", "--to", cache.as_uri() + "?compression=zstd", *sorted(deps))
+    options = urlencode({"compression": "zstd", "secret-key": str(secret)})
+    nix("copy", "--no-recursive", "--to", f"{cache.as_uri()}?{options}", *owned)
+    verify_cache(cache, public, owned)
 
     output.mkdir(mode=0o700)
     binary = output / BINARY
@@ -149,9 +155,9 @@ def fetch(revision, digest, kind, output, download, reuse=None):
             revision,
         ):
             raise SystemExit("Unexpected AZ release identity")
-        if kind == "standalone":
-            checked(BINARY, index["standalone"], BINARY).rename(output / BINARY)
-        else:
+        if kind in ("standalone", "both"):
+            checked(BINARY, index["standalone"], BINARY)
+        if kind in ("nix", "both"):
             cache = work / "cache"
             (cache / "nar").mkdir(parents=True)
             (cache / "realisations").mkdir()
@@ -162,8 +168,77 @@ def fetch(revision, digest, kind, output, download, reuse=None):
                 checked(name, entry["sha256"], Path("cache/nar") / name)
                 (cache / info_name(path)).write_text(entry["info"])
             cache.rename(output / "cache")
+        if kind in ("standalone", "both"):
+            (work / BINARY).rename(output / BINARY)
         (work / INDEX).rename(output / INDEX)
     return index
+
+
+def publish(revision, digest, public, files):
+    # A separate operator approves the exact index in a signed tag. Never
+    # create a tag, overwrite a release or enable repository settings here.
+    repo = "abird-ai/az"
+    tag = f"az-{revision}"
+    ref = f"refs/tags/{tag}"
+    run("git", "verify-commit", revision)
+    run("git", "verify-tag", ref)
+    if (
+        run("git", "rev-parse", f"{ref}^{{commit}}") != revision
+        or run("git", "for-each-ref", "--format=%(contents:subject)", ref)
+        != f"AZ {revision} {digest}"
+        or f"Nix-Public-Key: {public}"
+        not in run("git", "for-each-ref", "--format=%(contents:body)", ref).splitlines()
+    ):
+        raise SystemExit(
+            "Signed tag does not approve this revision, index and verifier"
+        )
+
+    def api(path):
+        return json.loads(
+            run("gh", "api", "--hostname", "github.com", f"repos/{repo}{path}")
+        )
+
+    target = api("")
+    if target["full_name"] != repo or not target["private"]:
+        raise SystemExit("Require private abird-ai/az")
+    if api(f"/git/ref/tags/{tag}")["object"]["sha"] != run("git", "rev-parse", ref):
+        raise SystemExit("Published tag differs from the approved local tag")
+    print(
+        run(
+            "gh",
+            "release",
+            "create",
+            tag,
+            "--repo",
+            f"github.com/{repo}",
+            "--verify-tag",
+            "--latest=false",
+            "--title",
+            f"AZ {revision[:12]}",
+            "--notes-from-tag",
+            *files,
+        )
+    )
+
+
+def approve(args):
+    # Upload only the verified copies. Never glob the signing host's output.
+    with tempfile.TemporaryDirectory(dir=args.assets.resolve().parent) as tmp:
+        checked = Path(tmp) / "verified"
+        index = fetch(
+            args.revision,
+            args.index_sha256,
+            "both",
+            checked,
+            lambda name, dest: shutil.copyfile(args.assets / name, dest),
+        )
+        cache = checked / "cache"
+        verify_cache(cache, args.public_key, index["paths"])
+        files = [checked / INDEX, checked / BINARY]
+        files.extend(sorted((cache / "nar").iterdir()))
+        print(f"Verified {len(files)} assets for {args.revision} ({args.index_sha256})")
+        if args.publish:
+            publish(args.revision, args.index_sha256, args.public_key, files)
 
 
 def main():
@@ -177,13 +252,25 @@ def main():
     consumer = commands.add_parser(
         "fetch", help="download from a private release with read-only gh access"
     )
-    consumer.add_argument("kind", choices=("standalone", "nix"))
-    consumer.add_argument("--index-sha256", required=True)
+    consumer.add_argument("kind", choices=("standalone", "nix", "both"))
+    approval = commands.add_parser(
+        "verify", help="check a local release before separate publication"
+    )
+    approval.add_argument("--assets", type=Path, required=True)
+    approval.add_argument("--public-key", required=True)
+    approval.add_argument(
+        "--publish",
+        action="store_true",
+        help="publish approved files under the existing signed tag",
+    )
+    for sub in [approval, consumer]:
+        sub.add_argument("--index-sha256", required=True)
     consumer.add_argument(
         "--reuse", type=Path, help="previous verified Nix download directory"
     )
-    for sub in [producer, consumer]:
+    for sub in [producer, consumer, approval]:
         sub.add_argument("revision", help="reviewed full Git commit")
+    for sub in [producer, consumer]:
         sub.add_argument(
             "--output", type=Path, required=True, help="new private directory"
         )
@@ -191,6 +278,11 @@ def main():
     rev = args.revision
     if not re.fullmatch("[0-9a-f]{40}", rev):
         parser.error("Expected the complete lowercase Git revision")
+    if args.action != "pack" and not re.fullmatch("[0-9a-f]{64}", args.index_sha256):
+        parser.error("Expected the approved index SHA-256")
+    if args.action == "verify":
+        approve(args)
+        return
     if args.action == "fetch":
 
         def download(name, dest):

@@ -11,8 +11,9 @@ import sys
 import tempfile
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from distribution import (
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from lib.distribution import (
     BINARY,
     INDEX,
     NO_BUILD,
@@ -151,7 +152,7 @@ def consumer(work, index):
     run("nix", "flake", "lock", "--offline", cwd=repo)
     # Model a locked Git input without publishing the prepared fixture. A local
     # path input would require the source to exist before substitution.
-    url = "ssh://git@az.invalid/az"
+    url = "ssh://git@github.com/abird-ai/az"
     rev = index["revision"]
     ref = f"git+{url}?ref=main&rev={rev}"
     flake = repo / "flake.nix"
@@ -204,11 +205,16 @@ def activities(stderr, cli):
 
 def rehearse(work, products, previous=None):
     key, upstream, index = deliver(work, products, previous)
+    expected = run(products["outputs"]["az-cli"] + "/bin/az", "fleet", "version")
+    exercise(work, products, key, upstream, index, expected, previous)
+
+
+def exercise(work, products, key, upstream, index, expected, previous=None):
     source, tools = products["source"], products["tools"]
     outputs = [products["outputs"][name] for name in PRODUCTS]
     repo = consumer(work, index)
     # Only the public flake inputs and bootstrap tools are preinstalled.
-    shell = Path(shutil.which("bash")).resolve()
+    shell = Path(tools.get("bash") or shutil.which("bash")).resolve()
     if shell.parent.parent.parent != Path("/nix/store"):
         raise SystemExit("Run in a Nix shell with Bash in the store")
     # A missing root can still warm dependencies. Keep the positive run independent.
@@ -216,7 +222,19 @@ def rehearse(work, products, previous=None):
     negative = work / "negative"
     bootstrap = [tools["nix"], tools["git"], tools["openssh"], shell.parent.parent]
     for runner in [negative] if previous else [cold, negative]:
-        nix("copy", "--to", f"local?root={runner}", *bootstrap, *products["inputs"])
+        store = f"local?root={runner}"
+        nix("copy", "--to", store, *products["inputs"])
+        nix(
+            "copy",
+            "--from",
+            (work / "stage").as_uri(),
+            "--to",
+            store,
+            "--option",
+            "trusted-public-keys",
+            upstream,
+            *bootstrap,
+        )
     cache = work / "received/cache"
     request = work / "request"
     request.touch()
@@ -287,10 +305,10 @@ substitute = true"""
 
     if (cold / source.lstrip("/")).exists():
         raise SystemExit("Runner already has the private source")
-    check_consumer(client, repo, request, cold, cache, outputs, previous)
+    check_consumer(client, repo, request, cold, cache, outputs, expected, previous)
 
 
-def check_consumer(client, repo, request, cold, cache, outputs, previous):
+def check_consumer(client, repo, request, cold, cache, outputs, expected, previous):
     # Withhold only the AZ root. Nixbot and all dependencies remain available.
     info = cache / info_name(outputs[0])
     held = info.rename(info.with_suffix(".withheld"))
@@ -301,7 +319,7 @@ def check_consumer(client, repo, request, cold, cache, outputs, previous):
     if any((cold / path.lstrip("/")).exists() for path in missing):
         raise SystemExit("Consumer already has a release root")
     version = client("run", *VERSION)
-    if version != run(outputs[0] + "/bin/az", "fleet", "version"):
+    if not expected or version != expected:
         raise SystemExit("Consumer version differs")
     if client("run", ".#nixbot", "--", "version") != version:
         raise SystemExit("Bash version differs")

@@ -1,0 +1,99 @@
+name: Qualify private AZ release
+
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: Approved full release commit
+        type: string
+        required: true
+      index_sha256:
+        description: Index SHA-256 from the independent release approval
+        type: string
+        required: true
+      cache_public_key:
+        description: Approved AZ Nix public key (name:base64)
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  cold:
+    if: github.repository == 'abird-ai/az' && github.event.repository.private && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      AZ_REV: ${{ inputs.revision }}
+      AZ_DIGEST: ${{ inputs.index_sha256 }}
+      AZ_PUBLIC: ${{ inputs.cache_public_key }}
+      NIX_CONFIG: |
+        experimental-features = nix-command flakes
+        accept-flake-config = false
+        allow-import-from-derivation = false
+        require-sigs = true
+        max-jobs = 0
+        builders =
+        substituters = https://cache.nixos.org
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /lib/distribution.py
+            /lib/tests/release.py
+            /lib/tests/published.py
+
+      - name: Download exact private assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ $AZ_REV =~ ^[0-9a-f]{40}$ ]]
+          tag="az-$AZ_REV"
+          gh api "repos/abird-ai/az/commits/$tag" |
+            jq -e --arg rev "$AZ_REV" '.sha == $rev and .commit.verification.verified'
+          gh api "repos/abird-ai/az/releases/tags/$tag" |
+            jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false'
+          python3 -B lib/distribution.py fetch both "$AZ_REV" \
+            --index-sha256 "$AZ_DIGEST" --output "$RUNNER_TEMP/release"
+
+      - name: Run standalone before installing Nix
+        working-directory: ${{ runner.temp }}
+        run: |
+          test ! -e /nix
+          if ! command -v bwrap >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends bubblewrap
+          fi
+          gzip -dc release/az-x86_64-linux-gnu.gz > az
+          chmod 500 az
+          box=(bwrap --unshare-all --die-with-parent --clearenv --proc /proc --dev /dev
+               --ro-bind "$PWD/az" /az)
+          for lib in /lib64/ld-linux-x86-64.so.2 /lib/x86_64-linux-gnu/{libc.so.6,libgcc_s.so.1}; do
+            box+=(--ro-bind "$lib" "$lib")
+          done
+          "${box[@]}" /az --version
+          "${box[@]}" /az fleet version | tee standalone-version
+
+      - name: Bootstrap single-user Nix
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=nix-2.34.9-x86_64-linux
+          curl -fsS --retry 3 "https://releases.nixos.org/nix/nix-2.34.9/$archive.tar.xz" -o nix.tar.xz
+          echo 'e8912e087582b3799e0e5a6b06f9d63386c54821f77ad4de3b9b748736ad364e  nix.tar.xz' | sha256sum -c -
+          tar -xf nix.tar.xz
+          sudo install -d -m 0755 -o "$(id -u)" -g "$(id -g)" /nix
+          "$archive/install" --no-daemon --no-channel-add --no-modify-profile --yes
+          echo "$HOME/.nix-profile/bin" >> "$GITHUB_PATH"
+
+      - name: Check signed cold substitution, refusals and inert CI requests
+        run: |
+          python3 -B -m lib.tests.published "$RUNNER_TEMP/release" "$AZ_REV" \
+            --index-sha256 "$AZ_DIGEST" --public-key "$AZ_PUBLIC" \
+            --standalone-version "$(<"$RUNNER_TEMP/standalone-version")"
