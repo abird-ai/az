@@ -91,17 +91,20 @@ def verify_cache(cache, public, paths):
     )
 
 
-def pack(products, revision, cache, secret, public, output):
-    """Only sign the explicit private subset; never re-sign public dependencies."""
-    roots = list(products["outputs"].values())
-    owned = sorted([*roots, *products["support"], products["source"]])
+def signed_cache(cache, roots, owned, secret, public):
+    """Seed dependencies first; sign only the explicit product-owned paths."""
     # A binary cache refuses dangling references, even for --no-recursive.
-    # Prime it locally; none of these paths become release assets.
     deps = set(nix("path-info", "--recursive", *roots).splitlines()).difference(owned)
     nix("copy", "--to", cache.as_uri() + "?compression=zstd", *sorted(deps))
     options = urlencode({"compression": "zstd", "secret-key": str(secret)})
     nix("copy", "--no-recursive", "--to", f"{cache.as_uri()}?{options}", *owned)
     verify_cache(cache, public, owned)
+
+
+def pack(products, revision, cache, secret, public, output):
+    roots = list(products["outputs"].values())
+    owned = sorted([*roots, *products["support"], products["source"]])
+    signed_cache(cache, roots, owned, secret, public)
 
     output.mkdir(mode=0o700)
     binary = output / BINARY
@@ -174,18 +177,19 @@ def fetch(revision, digest, kind, output, download, reuse=None):
     return index
 
 
-def publish(revision, digest, public, files):
+def publish(
+    revision, digest, public, files, *, repo="abird-ai/az", tag_prefix="az", label="AZ"
+):
     # A separate operator approves the exact index in a signed tag. Never
     # create a tag, overwrite a release or enable repository settings here.
-    repo = "abird-ai/az"
-    tag = f"az-{revision}"
+    tag = f"{tag_prefix}-{revision}"
     ref = f"refs/tags/{tag}"
     run("git", "verify-commit", revision)
     run("git", "verify-tag", ref)
     if (
         run("git", "rev-parse", f"{ref}^{{commit}}") != revision
         or run("git", "for-each-ref", "--format=%(contents:subject)", ref)
-        != f"AZ {revision} {digest}"
+        != f"{label} {revision} {digest}"
         or f"Nix-Public-Key: {public}"
         not in run("git", "for-each-ref", "--format=%(contents:body)", ref).splitlines()
     ):
@@ -200,7 +204,7 @@ def publish(revision, digest, public, files):
 
     target = api("")
     if target["full_name"] != repo or not target["private"]:
-        raise SystemExit("Require private abird-ai/az")
+        raise SystemExit(f"Require private {repo}")
     if api(f"/git/ref/tags/{tag}")["object"]["sha"] != run("git", "rev-parse", ref):
         raise SystemExit("Published tag differs from the approved local tag")
     print(
@@ -214,7 +218,7 @@ def publish(revision, digest, public, files):
             "--verify-tag",
             "--latest=false",
             "--title",
-            f"AZ {revision[:12]}",
+            f"{label} {revision[:12]}",
             "--notes",
             run(
                 "git",

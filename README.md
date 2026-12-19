@@ -115,8 +115,9 @@ every upgrade:
   objects are reusable by digest even across tags. Get public flake inputs
   through the lock and standard dependencies from the trusted Nix cache. A new
   empty store still has a first-download cost.
-- **Offline recovery**: when required, retain the full verified closure and all
-  locked sources separately. Not a bootstrap dependency of either mode.
+- **Offline recovery:** [retain the runtime](#retain-a-runtime-for-recovery)
+  separately from any locked source archive. Neither is a bootstrap dependency
+  of the ordinary downloads.
 
 A trusted bootstrap needs Python 3.11+, `gh` with read-only access to this
 repository, and a reviewed copy of the script. Supply the revision and SHA-256
@@ -141,6 +142,55 @@ Keep a trusted store or cache of public dependencies across CI runs, keyed on
 their inputs, not the AZ revision. Do not share private caches with untrusted
 jobs. `--reuse` rechecks previous compressed files; it is not a Nix store
 backup.
+
+## Retain a runtime for recovery
+
+[Recovery](lib/recovery.py) is separate from normal downloads. Run the reviewed
+helper from the Git repository that produced the tools. Use the full signed
+revision and its original locks. Do not check out old code to get the verifier.
+
+```bash
+# From the producing repository; AZ is an absolute path to reviewed tooling.
+python3 -IB "$AZ/lib/recovery.py" pack "$rev" --output "$assets"
+```
+
+- Requires existing, trusted x86-64 Linux outputs and offline inputs. Never
+  builds. The packer checks the original closure and signs only the three
+  products, native adapter and Bash support paths with a disposable Nix key.
+  Only the public verifier survives. Third-party signatures remain intact.
+- The private directory contains `az-recovery-x86_64-linux.json` and
+  `az-recovery-x86_64-linux.nar`: an index and a Nix binary cache with zstd
+  objects. It covers the runtime, **not** a checkout, locked source archive,
+  credentials, infrastructure or service data. Retain matching Git history and
+  locks separately. Fully offline evaluation additionally needs the input
+  sources.
+- Review the outputs against the producing revision. Keep the approved index
+  digest and public verifier independently of the downloads. Repacking uses a
+  new key and requires a new review. Never replace published assets.
+
+```bash
+check=("$rev" --assets "$assets" --index-sha256 "$digest" --public-key "$verifier")
+python3 -IB "$AZ/lib/recovery.py" verify "${check[@]}"
+# Linux rehearsal: Nix-store Python and Nix, Bubblewrap, no publishing credentials.
+python3 -IB "$AZ/lib/tests/recovery.py" "${check[@]}"
+```
+
+Verification imports into an empty private store, using the operator's trusted
+Nix keys for dependencies and the approved verifier for private paths. No daemon
+trust changes. `--restore-to <new-directory>` keeps that store at
+`local?root=<absolute-directory>`; use a private writable parent. It does not
+install or activate the tools. The [rehearsal](lib/tests/recovery.py) refuses a
+damaged archive and an untrusted signer, then runs the three tools with only the
+restored store and no network.
+
+Only after explicit publication approval, the producing repository can use
+`verify … --publish OWNER/REPO`. Requires an existing signed annotated tag
+`REPO-tools-<full revision>` pointing to that commit, subject
+`OWNER/REPO tools <revision> <index SHA-256>` and body line
+`Nix-Public-Key: <verifier>`. The publisher requires the same tag object on
+private GitHub and uploads only the two verified copies. It never creates or
+moves tags. Qualify a fresh read-only download independently before relying on
+it. Keep current, previous and any still-supported recovery routes.
 
 ## Rehearse a compatibility release
 
