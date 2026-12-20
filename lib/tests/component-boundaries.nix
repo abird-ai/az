@@ -451,6 +451,25 @@
     pkgs = plainPkgs;
     extensions = [lazyRepo.extension];
   };
+  # The same package is local to the provider, external to this consumer.
+  consumer = repoEntry {
+    core = coreLib;
+    repository =
+      (import repositoryFixtureSource)
+      // {
+        manifest.packages.fixture = {
+          aliases = ["fixture-alias"];
+          toolingPackages.fixture-tool = [];
+          rootApp = true;
+        };
+        externalPackagesFor = _: {inherit (repoPackages.packages) fixture;};
+      };
+  };
+  imported =
+    (coreLib.mk {
+      pkgs = plainPkgs;
+      extensions = [consumer.extension];
+    }).repo;
   repoWithoutChecks = repoEntry {
     core = coreLib;
     repository = builtins.removeAttrs (import repositoryFixtureSource) ["checksFor"];
@@ -916,7 +935,7 @@ in
   assert builtins.attrNames repoWithoutChecksAb.repo == ["packages" "root" "tasks"];
   assert toString repoAb.repo.root == toString repositoryFixtureSource;
   assert builtins.attrNames repoPackages
-  == ["canonicalPackages" "manifest" "packageAliases" "packages" "rootApps" "stdPackages" "toolingPackages"];
+  == ["canonicalPackages" "localPackages" "manifest" "packageAliases" "packages" "rootApps" "stdPackages" "toolingPackages"];
   assert builtins.attrNames repoPackages.canonicalPackages == ["fixture" "fixture-dependent"];
   assert builtins.attrNames repoAb.repo.checks == ["fixture-repository"];
   assert repoAb.repo.checks.fixture-repository.name == "ab-repo-fixture-check";
@@ -927,6 +946,10 @@ in
   assert repoPackages.packages.fixture-dependent.fixture.drvPath == repoPackages.packages.fixture.drvPath;
   assert repoPackages.rootApps.fixture.drvPath == repoPackages.packages.fixture.drvPath;
   assert builtins.attrNames repoTasks == ["apps" "fmt" "formatter" "formatterPackages" "lint" "lintPackages" "packageOps" "packages"];
+  assert imported.packages.rootApps.fixture.drvPath == repoPackages.packages.fixture.drvPath;
+  assert imported.packages.stdPackages.fixture-tool ? passthru.pkgOps;
+  assert imported.tasks.packageOps.manifest.packages == [];
+  assert imported.tasks.packageOps.runtimeInputs == [];
   assert repoTasks.formatter.drvPath == repoTasks.fmt.drvPath;
   assert builtins.attrNames repoTasks.apps == ["fmt" "lint"];
   assert builtins.attrNames repoTasks.packages == ["fmt" "lint"];

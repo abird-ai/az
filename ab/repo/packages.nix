@@ -81,8 +81,17 @@
     ]) (builtins.attrNames validatedEntries)
   );
   packages = mergeUniqueAttrs "packages" [canonicalPackages packageAliases];
+  stdPackages = mergeUniqueAttrs "standard packages" [packages toolingPackages];
+
+  # External packages can be installed or run, but their source operations
+  # belong to the provider. Exclude all names without touching the packages.
+  externalNames = builtins.concatMap (name: let
+    entry = validatedEntries.${name};
+  in
+    [name] ++ (entry.aliases or []) ++ builtins.attrNames (entry.toolingPackages or {}))
+  (builtins.attrNames external);
 in {
   manifest = validatedEntries;
-  inherit canonicalPackages packageAliases packages rootApps toolingPackages;
-  stdPackages = mergeUniqueAttrs "standard packages" [packages toolingPackages];
+  inherit canonicalPackages packageAliases packages rootApps stdPackages toolingPackages;
+  localPackages = builtins.removeAttrs stdPackages externalNames;
 }

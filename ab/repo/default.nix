@@ -90,7 +90,7 @@ assert core.name == "ab-core"; let
         else {
           tasks = import ./tasks.nix {
             inherit ab pkgs;
-            packageSet = packages.stdPackages;
+            packageSet = packages.localPackages;
             inherit (taskConfig) fmtScript lintScript;
             updateConfig = taskConfig.update or null;
             enableWorktree = taskConfig.enableWorktree or false;

@@ -23,6 +23,12 @@ Use `inputs.ab.lib.core.mk` for the portable package-author surface or
 deployment authority and package overlays belong to the consumer. A sibling
 checkout is not required. Pin a reviewed release by its full revision.
 
+Pass external derivations or constructors to `withRepository` through
+`externalPackagesFor system`, keyed by canonical manifest name. `ab.repo` keeps
+the packages and their metadata intact in `packages.stdPackages`. Format and
+lint tasks use `packages.localPackages`, which excludes external entries, their
+aliases and their tooling. Run source operations in the provider’s checkout.
+
 ### Standalone consumers
 
 Use `ab = inputs.ab.lib;` for named resources before binding a package set.
