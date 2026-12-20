@@ -115,5 +115,6 @@ in {
     optional = [];
   };
 
+  update = import ./update/resources.nix;
   inherit cache config extension flake fold importDirectory inputSets modules packagesFor projectionDomains projections runtimeCloseouts;
 }

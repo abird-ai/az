@@ -42,6 +42,35 @@ update_runtime_shell() {
 		-c env "$guard=1" bash "$UNIT_DIR/$(basename "$script")" "$@"
 }
 
+# Only explicitly delegated Bash units enter here. Other executables keep their
+# own interpreter. Source declarations before acquiring any extra tools.
+run_update_unit() {
+	local script dir root
+	local -a update_requires=()
+	[[ $# -gt 0 ]] || die "Usage: update-unit PATH/TO/update.sh [ARGS...]"
+	script="$1"
+	shift
+	[[ ${script##*/} == update.sh && -f "$script" && ! -L "$script" ]] || die "Expected a regular update.sh: $script"
+	dir="$(cd "$(dirname -- "$script")" && pwd -P)"
+	script="$dir/update.sh"
+	root="$(git -C "$dir" rev-parse --show-toplevel)" || die "Expected a Git checkout: $dir"
+	[[ -f "$root/flake.nix" && -f "$dir/sources.nix" && ! -L "$dir/sources.nix" ]] || die "Expected a source unit in a flake checkout: $dir"
+	# shellcheck source=/dev/null
+	source "$script"
+	declare -F main >/dev/null || die "Missing main in $script"
+	# The runner already supplies the common tools. Acquire only unit-specific
+	# additions from the target checkout, never a second copy of its updater.
+	if ((${#update_requires[@]})) && [[ ${AB_UPDATE_IN_NIX_SHELL:-0} != 1 ]]; then
+		local ref
+		ref="$(update_checkout_ref "$root")"
+		exec nix --quiet --no-warn-dirty shell --no-write-lock-file --inputs-from "$ref" \
+			"${update_requires[@]/#/nixpkgs#}" -c env AB_UPDATE_IN_NIX_SHELL=1 "$0" "$script" "$@"
+	fi
+	REPO_ROOT="$root"
+	UNIT_DIR="$dir"
+	main "$@"
+}
+
 # Policy paths are checkout-relative, without symlink or parent traversal.
 resolve_repo_path() {
 	local relative="$1" resolved

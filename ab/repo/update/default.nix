@@ -4,30 +4,20 @@
   imageQuery,
 }:
 assert (imageQuery == null) == (policy.images.sharedOnly or false); let
-  inherit (pkgs.lib) fileset;
+  resources = import ./resources.nix;
+  inherit (resources) support;
   policyFile = pkgs.writeText "update-policy.json" (builtins.toJSON policy);
-  runtime = fileset.toSource {
-    # staged-package.nix imports the same Git-aware resolver as repository tasks.
-    root = ../.;
-    fileset = fileset.unions [
-      ../self-flake.nix
-      ./staged-package.nix
-      ./fetchzip-hashes.sh
-      ./update.sh
-      ./lib.sh
-      ./helper.py
-      ./images.py
-      ./source_files.py
-    ];
-  };
-  support = "${runtime}/update";
+  unit = resources.unit pkgs;
   query =
     if imageQuery == null
     then ""
     else "${imageQuery}";
 in
   pkgs.writeShellApplication {
-    passthru.support = support;
+    passthru = {
+      inherit (resources) bash stagedPackage;
+      inherit support unit;
+    };
     name = "update";
     runtimeInputs = with pkgs; [
       bash
@@ -39,6 +29,7 @@ in
       python3
     ];
     text = ''
+      export AB_UPDATE_UNIT=${pkgs.lib.getExe unit}
       exec ${pkgs.bash}/bin/bash ${support}/update.sh \
         ${policyFile} ${pkgs.lib.escapeShellArg query} "$@"
     '';

@@ -12,13 +12,21 @@ tasks.update = {
 };
 ```
 
-`ab.repo.tasks.update` is the executable derivation; `ab.repo.tasks.apps.update`
-is the flake app. The task is absent when no update binding is configured. The
-package's `support` attribute and the `AB_UPDATE_SUPPORT` directory exported to
-unit scripts resolve to the same immutable helpers, including the staged package
-resolver. A consumer can resolve this directory for direct invocation with
-`nix eval --raw --no-write-lock-file .#update.support` when forwarding the
-update package.
+On the bound repository, `ab.repo.tasks.update` is the executable derivation and
+`ab.repo.tasks.apps.update` is the flake app. Neither exists without an update
+binding. Forward the package as well as the app for `.#update.unit`.
+
+On the **static** registry, `ab.repo.update` exposes:
+
+- `bash`: standalone Bash library, including the staged build helpers.
+- `stagedPackage`: Nix entry for candidate builds, with its sibling resolver.
+- `support`: immutable directory for tools that need multiple files.
+- `unit pkgs`: Bash unit runner. The task exposes the instantiated package as
+  `update.unit` and the three resources under the same names.
+
+For a Nix-built script, `source ${ab.repo.update.bash}` directly. Inject the
+same paths into test fixtures. No checkout-local loader, copied source tree or
+preconfigured development shell is required.
 
 ## Policy
 
@@ -61,11 +69,52 @@ nix run .#update -- --only-images --dry-run     # also validate candidate edits
 nix run .#update -- --only-images               # apply image edits
 ```
 
-Package-local scripts source `lib.sh` and supply their checkout root to
-`update_runtime_shell`. They own upstream-specific release resolution and source
-records. Candidate dependency builds use the canonical package recipe and the
-staged pin data. Dependency-hash probes accept only a single fixed-output
-mismatch against the known placeholder hash.
+## Bash units
+
+A source unit owns its `sources.nix`, executable `update.sh` and release policy.
+The suite still **executes** each updater, whatever its language. A Bash unit
+opts in by delegating to the task's `AB_UPDATE_UNIT` executable. The standalone
+entry selects the script's own checkout, not the caller's current directory:
+
+```bash
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+main() {
+    # Use REPO_ROOT, UNIT_DIR and the shared Bash functions here.
+    init_update_options
+    TARGET_FILE="$UNIT_DIR/sources.nix"
+    parse_update_args "$@"
+    # Resolve the upstream version, report or stage the change.
+}
+
+# Optional, only for a unit that also needs Node.js:
+update_requires=(nodejs)
+
+if [[ $0 == "${BASH_SOURCE[0]}" ]]; then
+    if [[ ${AB_UPDATE_UNIT:-} =~ ^/nix/store/[^/]+/bin/update-unit$ ]]; then
+        exec "$AB_UPDATE_UNIT" "$0" "$@"
+    fi
+    script="$(realpath -s -- "$0")"
+    cd -- "$(git -C "${script%/*}" rev-parse --show-toplevel)"
+    exec nix --quiet --no-warn-dirty run --no-write-lock-file .#update.unit -- "$script" "$@"
+fi
+```
+
+`nix run .#update.unit -- lib/ext/example/update.sh --report` runs one trusted
+Bash unit, not suite selection or arbitrary executable discovery. The runner
+loads the library, sources declarations and calls `main` with the original
+arguments. Keep top-level code side-effect free: units with extra tools are
+sourced again inside the target checkout's locked Nixpkgs shell. Ordinary units
+use the packaged tools without another flake evaluation.
+`AB_UPDATE_IN_NIX_SHELL=1` is reserved for re-entry and fixtures with prepared
+tools.
+
+Candidate dependency builds use the canonical package recipe and staged pins.
+Dependency-hash probes accept only a single fixed-output mismatch against the
+known placeholder hash.
+
+## Execution
 
 The task validates the checkout, explicit policy, selected groups and source
 units before starting a write phase. Flake updates preflight child wrapper
