@@ -62,6 +62,7 @@ ab.package.withDeps {
       meta = app.meta;
     };
     extraPassthru = {
+      completion = ./nixbot.bash;
       releasePaths = [app script admission];
       tests = tests;
       flakeExtraNixosModules.nixbot = import ./nixos-module.nix;

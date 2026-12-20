@@ -23,6 +23,23 @@ Use `inputs.ab.lib.core.mk` for the portable package-author surface or
 deployment authority and package overlays belong to the consumer. A sibling
 checkout is not required. Pin a reviewed release by its full revision.
 
+### Standalone consumers
+
+Use `ab = inputs.ab.lib;` for named resources before binding a package set.
+Examples: `ab.repo.update.bash`, `ab.services.analytics.umami.compose`,
+`ab.services.stalwart.scripts.helper` and `ab.runtime.incus.images`. For an
+installed product, use its package, e.g. `packages.${system}.nixbot.completion`.
+Each component's `testing` attributes are only for downstream integration tests.
+None of these additions change the bound package-author API.
+
+Prefer a named resource over importing paths below the flake source. Use a
+[task](ab/repo/update/README.md#bash-units) when the framework owns execution.
+
+AZ owns framework checks, not consumer topology or application libraries. Static
+builders require no particular frontend framework. Database bindings supply
+deployment metadata, never a bundled client. See
+[HTTP releases](ab/core/packaging/web/README.md#http-releases).
+
 ## Use the products
 
 For a pinned input, forward `inputs.ab.packages.${system}` entries `az-cli`,

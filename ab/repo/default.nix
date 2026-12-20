@@ -116,5 +116,13 @@ in {
   };
 
   update = import ./update/resources.nix;
+  worktree = import ./worktree;
+  serviceBindings = import ./service-bindings.nix;
   inherit cache config extension flake fold importDirectory inputSets modules packagesFor projectionDomains projections runtimeCloseouts;
+
+  # Probes for downstream integration checks, not part of the bound API.
+  testing = {
+    repositoryConfig = import ./tests/repository-config.nix;
+    updateFixtures = ./update/tests;
+  };
 }

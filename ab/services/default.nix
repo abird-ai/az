@@ -96,5 +96,18 @@ in {
     optional = [];
   };
 
+  nginx.phaseRoutes = import ./nginx/phase-routes.nix;
+  analytics.umami = {
+    compose = ./analytics/adapters/umami/compose.yaml;
+    launcher = ./analytics/adapters/umami/start.sh;
+  };
+  stalwart.scripts.helper = ./stalwart/helper.sh;
   inherit ai extension mk modules;
+
+  # Probes for downstream integration checks, not part of the bound API.
+  testing = {
+    postgresPolicy = import ./postgres/tests/fixture.nix;
+    projectionAdmission = import ./az-agent/projection-admission-adapters.nix;
+    authorityProof = ./kanidm/tests/authority_proof.py;
+  };
 }

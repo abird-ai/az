@@ -90,4 +90,18 @@ rec {
     import ./packaging/project.nix {
       inherit packageScope projectRoot treefmtConfig;
     };
+
+  # Probes for downstream integration checks, not part of the bound API.
+  testing = {
+    packageHelper = import ./packaging/pkg-helper.nix;
+    goToolchain = import ./packaging/go/toolchain.nix;
+    rust = {
+      toolchain = import ./packaging/rust/toolchain.nix;
+      export = import ./packaging/rust/export.nix;
+      workspace = ./packaging/rust/tests/fixtures/workspace;
+      exports = ./packaging/rust/tests/fixtures/exports;
+      regular = ./packaging/rust/tests/fixtures/closures/regular;
+      rootPackage = ./packaging/rust/tests/fixtures/closures/root-package;
+    };
+  };
 }
