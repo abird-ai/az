@@ -66,4 +66,9 @@ in
       touch "$out"
     '';
   }
-  // rustChecks "az-agent" // rustChecks "az-cli"
+  // rustChecks "az-agent"
+  // rustChecks "az-cli"
+  // import ./framework.nix {
+    ab = ab;
+    pkgs = productPkgs;
+  }
