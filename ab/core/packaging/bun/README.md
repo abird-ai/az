@@ -51,14 +51,14 @@ source = fileset:
   ab.build.bun.source {
     root = ./.;
     inherit fileset;
-    localPackages = ["vendor/platform-db"];
+    localPackages = ["vendor/local-client"];
   };
 ```
 
 Use the same function for `src` and the narrower `bunDepsSrc`. In the checkout,
-`vendor/platform-db` can be a relative symlink to the package. Bun's cache holds
-external dependencies. Edits to a local module reach the next install without
-changing the lockfile or the fixed dependency hash.
+`vendor/local-client` can be a relative symlink to the package. Bun's cache
+holds external dependencies. Edits to a local module reach the next install
+without changing the lockfile or the fixed dependency hash.
 
 ## Static sites
 
@@ -88,8 +88,8 @@ list. Pass ordinary Nixpkgs package metadata through `meta`.
 
 Use `localPackages` for checkout-relative links to shared source, including
 modules imported directly by a build script. For example,
-`localPackages = ["vendor/solid-static"];` gives a detached build the same
-prerender helpers as the checkout. It uses the same source materialization as
+`localPackages = ["vendor/render"];` gives a detached build the same prerender
+helpers as the checkout. It uses the same source materialization as
 `ab.build.bun.source`.
 
 ### Using the builder from another repository
@@ -109,9 +109,8 @@ in
 The `webStatic` example above also works for a browser application whose `build`
 script uses `Bun.build` directly. The application owns its entry points and
 output layout. Include its build script, workers, service worker and static
-assets in `sourceFiles` when used. A project with client rendering can omit
-`vendor/solid-static`. A project that prerenders Solid can opt into the
-[hydration helpers](../web/README.md#prerendering-a-solid-site).
+assets in `sourceFiles` when used. The application owns prerendering and
+hydration, if any.
 
 Use `checkScripts` for inexpensive checks of the built files. For an offline
 application, serve the installed root on localhost in an opt-in browser test,

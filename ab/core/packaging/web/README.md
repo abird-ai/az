@@ -73,57 +73,6 @@ postCompose = ''
 The optional prefix defaults to the ID. Supply `--require-in` to assert that a
 particular page contains the script. A missing selector fails the build.
 
-## Prerendering a Solid site
-
-Give the static renderer and the browser the same route component and initial
-props. Enable hydratable output for both Vite builds. A direct request to a
-nested route needs the HTML for that route. In the browser, use `hydrate` on the
-populated root and `render` for an empty development shell.
-
-The site imports `solid-static/build.mjs` through its local source link. After
-Vite builds the client, add Solid's early event capture to the HTML template
-before rendering each route.
-
-```js
-const template = await withHydration(await readFile(htmlPath, "utf8"), {
-  outDir,
-  assetsDir: "/aw/assets",
-  script: generateHydrationScript(),
-});
-```
-
-Import `generateHydrationScript` from the site's own `@solidjs/web`. The helper
-writes a content-addressed classic script under the site's asset URL. The static
-page can load it under the nginx same-origin script policy. The generated
-document preloads Vite's entry in the head and runs it asynchronously after the
-populated root. The browser can follow a fragment while the entry is still
-downloading. Use `withPrerenderedApp(template, markup)` to insert a route's
-rendered HTML literally, including code examples containing dollar signs. The
-helper preloads the Vite index module from the head and starts it asynchronously
-after the rendered root. This lets the browser follow a deep link while the
-application downloads. Keep initial fragment scrolling in the empty development
-shell only.
-
-For browser preferences that affect the first paint, let the synchronous head
-script set an attribute on the document and render stable elements. The shared
-`prepaint.css` selects the visible `data-theme-icon` from `data-theme-mode`. A
-site with native sharing can add `nativeShareBootstrap(shareData)` to its head
-script and apply `data-native-share-control` to its button. Pass the same
-payload to detection and sharing so the row has the right width from its first
-layout.
-
-A native popover can opt into first-paint positioning with `data-popover-scope`
-on its container, `data-popover-anchor` on its trigger and
-`data-anchored-popover` on the panel. Connect the trigger to the panel with
-`popovertarget`. CSS anchors and the browser's native expanded state work on the
-first click. Attach `observePopoverPosition(trigger, panel)` for browsers that
-need the positioning fallback and dispose its listeners on unmount.
-
-Start observers, media listeners, timers and scroll enhancements after
-hydration. Adopt any input, focus, scroll position or native popover state the
-visitor established while the bundle loaded. A delayed-entry browser test should
-retain the original elements and animations and exercise the controls afterward.
-
 ## HTTP releases
 
 A website describes its static root, route paths and supported implementations.
@@ -186,6 +135,12 @@ one service per listener. The executable serves its own API path. The host can
 mount several listeners or rewrite a public path to a service's path. The native
 executable exposes its migration source as `api.migrations`. A Worker can
 package the same schema without building the native executable.
+
+A database binding describes deployment, not a JavaScript dependency. The
+application chooses its driver and owns SQL, migrations and connection policy.
+For an offline native build, `bunHttp.executable` accepts an optional
+`nodeModules` directory containing the prepared module tree. This input works
+with or without `database`. No package is fetched or inferred from the binding.
 
 `ab.platform.target.cloudflareWorker.scripts` takes a Bun product and a map of
 entry names to source paths. An entry named `d1` produces `d1.js` in the output.

@@ -112,8 +112,19 @@
   nativeTool = isolated.platform.target.bunHttp.executable {
     pname = "stateless-entry";
     version = "1";
-    src = pkgs.writeTextDir "main.ts" ''console.log("ready");'';
+    nodeModules = pkgs.writeTextDir "fixture/index.js" ''export const status = "ready";'';
+    src = pkgs.writeTextDir "main.ts" ''import {status} from "fixture"; console.log(status);'';
     entry = "main.ts";
+  };
+  # A database binding supplies metadata, not an application driver. Conversely,
+  # a stateless executable can bundle an explicit, offline dependency tree.
+  database = isolated.platform.db.bunSqlite {};
+  boundTool = isolated.platform.target.bunHttp.executable {
+    pname = "bound-entry";
+    version = "1";
+    src = pkgs.writeTextDir "main.ts" ''console.log("bound");'';
+    entry = "main.ts";
+    database = database;
   };
   startup = "window.ready = true;";
   inlineScript = ''<script id="startup">${startup}</script>'';
@@ -183,6 +194,8 @@ in
       }
     ];
   }).drvPath;
+  assert !(database ? package);
+  assert boundTool.websiteDatabase == "sqliteFile";
   assert values.dependency.drvPath == pkgs.hello.drvPath;
   assert values.optional == null;
   assert values.record.path == "data, not a constructor";
@@ -201,6 +214,7 @@ in
       nativeBuildInputs = [pkgs.python3];
     } ''
       test "$(${pkgs.lib.getExe nativeTool})" = ready
+      test "$(${pkgs.lib.getExe boundTool})" = bound
       test "$(cat ${composed}/${startupAsset})" = '${startup}'
       for page in ${composed}/index.html ${composed}/docs/index.html; do
         grep -Fq 'src="/${startupAsset}"' "$page"

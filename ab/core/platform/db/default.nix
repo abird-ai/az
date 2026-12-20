@@ -1,8 +1,7 @@
-{...}: let
+let
   bun = id: dialect: serviceBinding: {
     inherit id dialect serviceBinding;
     target = "bunHttp";
-    package = ./js;
   };
   worker = {
     id,
@@ -17,7 +16,6 @@
     || throw "ab.platform.db.${id}: binding must be an identifier"; {
       inherit id dialect binding;
       target = "cloudflareWorker";
-      package = ./js;
       cloudflare = {inherit defaultBinding section localId manifest;};
     };
 in {

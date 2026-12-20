@@ -58,17 +58,11 @@ across this extraction.
 
 A site's optional `browserPageviews` lists canonical public routes supplied by
 its application. These routes use browser presentation telemetry exclusively;
-other document pages retain nginx HTML-request counting. AZ and HiState use the
-shared route manifests for their application and Nix configuration. Protected
-sites continue to use document pageviews.
+other document pages retain nginx HTML-request counting. Protected sites
+continue to use document pageviews.
 
-The shared browser helper in `ab/core/packaging/web/solid-static/telemetry.mjs`
-records the first visible presentation, distinct committed routes, and BFCache
-restorations. Hash changes, prefetches, ordinary tab visibility changes, and
-hydration do not create additional views. It uses a bounded IndexedDB outbox
-(256 records, 24 hours; memory fallback), one uploader where Web Locks is
-available, and request-driven flush/retry timers. No additional server-side
-database, daemon, SDK, or persistent visitor ID.
+The application owns the browser client. Count visible presentations, not
+prefetches, hash changes or hydration. Delivery is best-effort.
 
 The same-origin POST `/_telemetry/pageviews` carries the bodyless
 `X-Telemetry-Batch` header: compact JSON arrays of at most 16 records, at most
@@ -207,8 +201,3 @@ document telemetry and returns 503 from the browser intake; normal requests and
 signups continue. Unread records are never pruned to make room. This is a soft,
 sampled guard, not a hard filesystem quota. Resume automatically after the
 condition clears. Metrics expose `website_log_admission_paused`.
-
-Optional real-browser qualification:
-`PLAYWRIGHT_MODULE=/path/to/playwright CHROME=/path/to/chrome node
-ab/core/packaging/web/tests/telemetry.browser.mjs`.
-Use a disposable local origin; it creates no production telemetry.

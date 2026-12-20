@@ -6,6 +6,7 @@
   version,
   src,
   entry,
+  nodeModules ? null,
   database ? null,
   migrations ? null,
   nativeInstallCheckInputs ? [],
@@ -26,11 +27,11 @@ in
       allowedReferences = [pkgs.bun];
       buildPhase = ''
         runHook preBuild
-        ${lib.optionalString (database != null) ''
-          mkdir -p node_modules/@abird
-          cp -r ${database.package} node_modules/@abird/platform-db
+        ${lib.optionalString (nodeModules != null) ''
+          # Bun records real source paths in the bundle. Keep them relative.
+          cp -RL -- ${nodeModules} node_modules
         ''}
-        bun build --target=bun --outfile=bundle.mjs ${lib.escapeShellArg entry}
+        bun --no-install build --target=bun --outfile=bundle.mjs ${lib.escapeShellArg entry}
         # Entrypoints may be plain modules without a shebang.
         { echo '#!${lib.getExe pkgs.bun}'; sed '1{/^#!/d;}' bundle.mjs; } > server.mjs
         runHook postBuild
