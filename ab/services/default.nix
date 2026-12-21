@@ -97,10 +97,7 @@ in {
   };
 
   nginx.phaseRoutes = import ./nginx/phase-routes.nix;
-  analytics.umami = {
-    compose = ./analytics/adapters/umami/compose.yaml;
-    launcher = ./analytics/adapters/umami/start.sh;
-  };
+  analytics.umami = import ./analytics/adapters/umami/resources.nix;
   stalwart.scripts.helper = ./stalwart/helper.sh;
   inherit ai extension mk modules;
 

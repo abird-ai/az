@@ -833,6 +833,8 @@ in
   assert builtins.attrNames servicesAb.services.observability == ["dashboards" "nginxAgent" "vectorAgent" "vectorHub"];
   assert builtins.attrNames servicesAb.services.observability.vectorHub == ["settings"];
   assert builtins.attrNames servicesAb.services.observability.dashboards == ["websiteRequests"];
+  assert servicesAb.services.analytics.adapters.umami.compose == services.analytics.umami.compose;
+  assert servicesAb.services.analytics.adapters.umami.launcher == services.analytics.umami.launcher;
   assert builtins.attrNames servicesAb.services.analytics == ["adapters" "checks" "dashboardIndex" "endpoint" "instancesModule" "maintenance" "namedEndpoints" "options" "resolveEvents" "resolveImports" "resolveInstances" "resolveWebsiteAttachments"];
   assert builtins.attrNames servicesAb.services.websites == ["aliasesFor" "backendOptions" "connectionsModule" "instances" "module" "options" "requestBindings" "resolve" "routeOptions" "siteOptions"];
   assert builtins.attrNames servicesAb.services.websites.instances == ["mk" "module" "options" "resolve" "select" "serve"];

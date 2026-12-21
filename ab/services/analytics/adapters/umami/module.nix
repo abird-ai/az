@@ -13,6 +13,7 @@
     group = 65533;
   },
 }: {config, ...}: let
+  inherit (import ./resources.nix) compose launcher;
   cfg = lib.getAttrFromPath (servicesPath ++ ["umami"]) config;
   http = config.services.podman-compose.${stackName}.instances.umami.exposedPorts.http;
   secret = file: {
@@ -44,13 +45,13 @@ in {
     ];
     services.podman-compose.${stackName}.instances.umami = {
       exposedPorts.http.port = lib.mkDefault port;
-      source = lib.mkDefault ./compose.yaml;
+      source = lib.mkDefault compose;
       files.".env".text = ''
         UMAMI_BIND_ADDRESS=${cfg.bindAddress}
         UMAMI_PORT=${toString http.port}
         UMAMI_USER=${toString runAs.user}
         UMAMI_GROUP=${toString runAs.group}
-        UMAMI_CREDENTIAL_LAUNCHER=${./start.sh}
+        UMAMI_CREDENTIAL_LAUNCHER=${launcher}
       '';
       fileSecrets =
         lib.optionalAttrs (appSecretFile != null) {appSecret = secret appSecretFile;}

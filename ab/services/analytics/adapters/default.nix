@@ -31,6 +31,7 @@ in {
     keyFile = entry: entry.apiKeyFile;
   };
   umami = {
+    inherit (import ./umami/resources.nix) compose launcher;
     module = import ./umami/module.nix {inherit lib support collectorModule;};
     script = ./umami/import_logs.py;
     eventModule = ./umami/send-events.mjs;

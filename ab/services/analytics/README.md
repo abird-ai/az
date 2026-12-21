@@ -7,6 +7,9 @@ endpoint settings and website bindings together. The instance module connects
 local collector starts when enabled. Remote bindings work independently of local
 installation.
 
+- `adapters.umami.compose` and `adapters.umami.launcher` are the collector
+  module's manifest and credential launcher. Use them alongside
+  `adapters.umami.module` when customizing the local deployment.
 - `resolveInstances { selection, sources, localCollectors }` declares the
   instance-level collector and subscription options. It returns site
   `pageBindings`, per-adapter `collectorSettings` and assertions. Pass
