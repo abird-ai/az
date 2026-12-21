@@ -50,6 +50,7 @@ jobs:
             /lib/distribution.py
             /lib/tests/release.py
             /lib/tests/published.py
+            /lib/tests/standalone.sh
 
       - name: Download exact private assets
         env:
@@ -74,13 +75,7 @@ jobs:
           fi
           gzip -dc release/az-x86_64-linux-gnu.gz > az
           chmod 500 az
-          box=(bwrap --unshare-all --die-with-parent --clearenv --proc /proc --dev /dev
-               --ro-bind "$PWD/az" /az)
-          for lib in /lib64/ld-linux-x86-64.so.2 /lib/x86_64-linux-gnu/{libc.so.6,libgcc_s.so.1}; do
-            box+=(--ro-bind "$lib" "$lib")
-          done
-          "${box[@]}" /az --version
-          "${box[@]}" /az fleet version | tee standalone-version
+          bash "$GITHUB_WORKSPACE/lib/tests/standalone.sh" "$PWD/az" | tee standalone-version
 
       - name: Bootstrap single-user Nix
         working-directory: ${{ runner.temp }}

@@ -5,6 +5,7 @@ import base64
 import gzip
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -19,12 +20,14 @@ from lib.distribution import (
     NO_BUILD,
     PRODUCTS,
     SYSTEM,
+    check_retained_paths,
     describe,
     fetch,
     info_name,
     nix,
     pack,
     run,
+    sha256,
 )
 
 REVISION = "0123456789abcdef" * 2 + "01234567"
@@ -38,14 +41,38 @@ TRIGGER = (
 # fmt: on
 
 
+def check_repack(work, filename, digest):
+    # Model a previous release with different bytes at the same CLI path.
+    index = json.loads(filename.read_bytes())
+    cli = index["outputs"]["az-cli"]
+    check_retained_paths([cli], [(filename, digest)])
+    entry = index["paths"][cli]
+    entry["info"] = re.sub(
+        r"(?m)^NarHash: .+$", "NarHash: sha256:" + "0" * 52, entry["info"]
+    )
+    conflict = work / "conflict.json"
+    conflict.write_text(json.dumps(index))
+    try:
+        check_retained_paths([cli], [(conflict, sha256(conflict))])
+    except SystemExit as error:
+        if not str(error).startswith(f"Conflicting NAR for {cli} "):
+            raise
+    else:
+        raise SystemExit("Accepted a different NAR for the same store path")
+
+
 def deliver(work, products, previous=None):
     stage, assets, received = (work / name for name in ("stage", "assets", "received"))
     secret, public = work / "signer", work / "public"
+    retained = []
+    if previous:
+        prior = previous / "received" / INDEX
+        retained.append((prior, sha256(prior)))
     run("nix-store", "--generate-binary-cache-key", "az-test-1", secret, public)
     key = public.read_text().strip()
     revision = ("b" if previous else "a") * 40
     try:
-        digest = pack(products, revision, stage, secret, key, assets)
+        digest = pack(products, revision, stage, secret, key, assets, retained=retained)
     finally:
         secret.unlink()
 
@@ -69,6 +96,7 @@ def deliver(work, products, previous=None):
     transfers.clear()
     reuse = previous / "received" if previous else None
     index = fetch(revision, digest, "nix", received, download, reuse)
+    check_repack(work, received / INDEX, digest)
     print(
         f"Nix: {len(transfers) - 1} objects + index, {sum(transfers.values())} bytes.",
         flush=True,

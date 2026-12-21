@@ -101,9 +101,34 @@ def signed_cache(cache, roots, owned, secret, public):
     verify_cache(cache, public, owned)
 
 
-def pack(products, revision, cache, secret, public, output):
+def check_retained_paths(owned, retained):
+    """Do not sign a second NAR for an already distributed store path."""
+    hashes = {}
+    for filename, digest in retained:
+        data = Path(filename).read_bytes()
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise SystemExit(f"Retained index digest mismatch: {filename}")
+        index = json.loads(data)
+        if (
+            index["format"] != 1
+            or index["system"] != SYSTEM
+            or any(index["outputs"][name] not in index["paths"] for name in PRODUCTS)
+        ):
+            raise SystemExit(f"Unexpected retained AZ index: {filename}")
+        for path in owned:
+            if path not in index["paths"]:
+                continue
+            if path not in hashes:
+                hashes[path] = run("nix", "hash", "path", "--format", "nix32", path)
+            info = index["paths"][path]["info"]
+            if re.findall(r"(?m)^NarHash: (.*)$", info) != [f"sha256:{hashes[path]}"]:
+                raise SystemExit(f"Conflicting NAR for {path} against {filename}")
+
+
+def pack(products, revision, cache, secret, public, output, *, retained):
     roots = list(products["outputs"].values())
     owned = sorted([*roots, *products["support"], products["source"]])
+    check_retained_paths(owned, retained)
     signed_cache(cache, roots, owned, secret, public)
 
     output.mkdir(mode=0o700)
@@ -259,6 +284,14 @@ def main():
     )
     producer.add_argument("--key-file", type=Path, required=True)
     producer.add_argument("--public-key", required=True)
+    producer.add_argument(
+        "--against",
+        action="append",
+        nargs=2,
+        metavar=("INDEX", "SHA256"),
+        required=True,
+        help="retained index and independently approved digest; repeat for each supported release",
+    )
     consumer = commands.add_parser(
         "fetch", help="download from a private release with read-only gh access"
     )
@@ -338,6 +371,7 @@ def main():
             key,
             args.public_key,
             args.output,
+            retained=args.against,
         )
     print(f"{digest}  {INDEX}")
 

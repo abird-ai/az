@@ -23,6 +23,14 @@ Use `inputs.az.lib.core.mk` for the portable package-author surface or
 deployment authority and package overlays belong to the consumer. A sibling
 checkout is not required. Pin a reviewed release by its full revision.
 
+To try a local AZ checkout from a consumer using the input name `az`, add
+`--override-input az git+file:///absolute/path/to/az --no-write-lock-file` to a
+root flake check. This includes tracked edits, not untracked files or separate
+file-based entry points. For a repeatable comparison append `?rev=<full-commit>`
+to the Git URL. Promote only a reviewed upstream pin, not the local URL. Review
+the resulting lock, shared inputs and effective deployment changes. Keep the
+prior consumer revision, lock and matching tools together for rollback.
+
 Pass external derivations or constructors to `withRepository` through
 `externalPackagesFor system`, keyed by canonical manifest name. `ab.repo` keeps
 the packages and their metadata intact in `packages.stdPackages`. Format and
@@ -193,8 +201,10 @@ every upgrade:
 - **Standalone** (default for ordinary Linux CLI users): one gzipped
   [executable](lib/standalone.nix) for x86-64 Linux with the conventional glibc
   2.39 loader and libgcc. No Nix store at startup. It's the same Rust CLI
-  without the Nix wrapper or owned Nix adapter. It doesn't install tools: Nix
-  inventory operations still need Nix and a checkout, Terraform actions need
+  without the Nix wrapper or owned Nix adapter. Read a local JSON inventory with
+  `az --controller local --config /path/to/hosts.json host list` without Nix or
+  SSH. For Nix inventory on a conventional host, set `AZ_NIX` to the absolute
+  path to Nix. Fleet inventory also needs a checkout. Terraform actions need
   OpenTofu, and managed native acquisition needs the matched Nix package.
 - **Nix** (including `nix run .#az`): individual signed cache objects for the
   private source, three products and their private support paths. Unchanged
@@ -323,8 +333,16 @@ trust are separate decisions.
 
    ```bash
    python3 lib/distribution.py pack "$rev" --key-file "$keyfile" \
+     --against "$prior_index" "$prior_approved_digest" \
      --public-key "$verifier" --output "$new_assets"
    ```
+
+   Repeat `--against` for every supported release, including rollback pins.
+   Supply each retained index file and its independently approved SHA-256.
+   Before signing, the packer hashes the local bytes at each overlapping store
+   path and compares the NAR hash, not the compressed digest. On a mismatch, use
+   the original verified object in a clean store or produce a genuinely new
+   output path. Never re-sign conflicting bytes or replace a retained asset.
 
    Use a dedicated Nix key named `az-release-<revision prefix>`. Generate a
    fresh key for each release on private temporary storage. Discard the signing
@@ -365,12 +383,14 @@ trust are separate decisions.
 
    Inspect the completed run and workflow SHA. It checks the published tag and
    non-draft release, then downloads both modes with `contents: read`. It runs
-   standalone before Nix, installs the pinned official Nix bootstrap, verifies
-   the signed cache and runs the locked consumer in separate stores. This is not
-   a cross-repository grant or authority to update a consumer. Retain current,
-   previous and all supported rollback releases, their locks, verifiers and
-   recoverable dependencies. Recheck a previous pin before retiring a supported
-   route.
+   [standalone checks](lib/tests/standalone.sh) before Nix: startup, local JSON
+   host listing, refusal of a missing evaluator and selection of an explicit
+   `AZ_NIX` fixture. It then installs the pinned official Nix bootstrap,
+   verifies the signed cache and runs the locked consumer in separate stores.
+   This is not a cross-repository grant or authority to update a consumer.
+   Retain current, previous and all supported rollback releases, their locks,
+   verifiers and recoverable dependencies. Recheck a previous pin before
+   retiring a supported route.
 5. Test the [read-only bootstrap](#release-downloads) on a fresh runner. From a
    separate locked consumer with no warm AZ paths, use its enforced substituter
    and signature policy and disable local and remote builds:
