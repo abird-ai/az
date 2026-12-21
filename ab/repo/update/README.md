@@ -65,6 +65,7 @@ app; neither launcher infers policy from the target directory.
 
 ```bash
 nix run .#update -- --report                    # report versions; no writes
+nix run .#update -- --only-flake=az             # update one root input; skip child writes
 nix run .#update -- --only-images --dry-run     # also validate candidate edits
 nix run .#update -- --only-images               # apply image edits
 ```
@@ -124,12 +125,29 @@ boundaries. Opaque package data, lock-only directories, nested checkouts and
 Git-ignored scratch trees are not update targets. Each selected phase runs from
 the target checkout, and report concurrency shares one configured job budget.
 
-Child-ref and image-pin replacements share `source_files.py`: validate original
-contents (including exact LF/CRLF line endings), stage beside the destination,
-preserve permissions, recheck before replacement, and roll back completed
-replacements on failure without overwriting a subsequently changed file. This is
-best-effort batch recovery, not a transaction across all update phases or a lock
-against non-cooperative writers.
+### Root locks and image holds
+
+With a deployment query, `update` stages the root lock and compares the same
+checkout's rendered images under both locks before replacement. A held service
+must still resolve to one identical image at the same host, stack, instance and
+service, with a hold. A changed default, lost hold or failed evaluation stops
+the update before child writes. Keep the reviewed ref explicit in the consumer
+or handle the migration separately. No registry lookup is needed for comparison.
+
+This applies to full, `--only-flake` and `--only-flake=INPUT` updates, even with
+`--skip-images`. The named form updates one root input and its dependencies, not
+child wrappers or locks. It cannot be combined with `--report`. Raw
+`nix flake update` does not run this guard. Shared-only repositories have no
+deployment inventory and use the ordinary Nix update.
+
+### Replacement safety
+
+Root lock, child-ref and image-pin replacements share `source_files.py`:
+validate original contents (including exact LF/CRLF line endings), stage beside
+the destination, preserve permissions, recheck before replacement, and roll back
+completed replacements on failure without overwriting a subsequently changed
+file. This is best-effort batch recovery, not a transaction across all update
+phases or a lock against non-cooperative writers.
 
 Image planning resolves the actual source spans once per pin and owning source
 set. Holds protect overlapping edits, including shared tag constants used by

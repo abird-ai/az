@@ -731,6 +731,11 @@ class UpdateScriptTests(unittest.TestCase):
         for lock in self.locks:
             lock.write_text("unchanged fixture\n")
         self.events = self.root / "events"
+        # This fixture has no deployed image inventory.
+        self.policy = self.root / "policy.json"
+        policy = json.loads(POLICY_FILE.read_text())
+        policy["images"].update(sharedOnly=True, sharedRoot="ab")
+        self.policy.write_text(json.dumps(policy))
 
     def run_updater(self, *args, nix_status=0, sync_status=0, discovery_status=0, validate_status=0):
         # Source the actual entrypoint in a disposable repo. Shell functions
@@ -769,11 +774,11 @@ python3() {
     fi
     return "$SYNC_STATUS"
 }
-source "$1" "$POLICY_FILE" unused-query --repo "$FIXTURE_REPO" "${@:2}"
+source "$1" "$POLICY_FILE" "" --repo "$FIXTURE_REPO" "${@:2}"
 '''
         env = {
             **os.environ, "GITHUB_TOKEN": "", "GH_TOKEN": "",
-            "EVENTS": str(self.events), "POLICY_FILE": str(POLICY_FILE), "FIXTURE_REPO": str(self.root), "NIX_STATUS": str(nix_status),
+            "EVENTS": str(self.events), "POLICY_FILE": str(self.policy), "FIXTURE_REPO": str(self.root), "NIX_STATUS": str(nix_status),
             "SYNC_STATUS": str(sync_status), "DISCOVERY_STATUS": str(discovery_status), "VALIDATE_STATUS": str(validate_status),
         }
         result = subprocess.run(
@@ -788,8 +793,8 @@ source "$1" "$POLICY_FILE" unused-query --repo "$FIXTURE_REPO" "${@:2}"
     def preflight_calls(self):
         helper = str(self.root / "ab/repo/update/helper.py")
         return [
-            ["python3", helper, "child-refs", "--root", str(self.root), "--policy", str(POLICY_FILE), "--validate"],
-            ["python3", helper, "flake-dirs", "--null", "--root", str(self.root), "--policy", str(POLICY_FILE)],
+            ["python3", helper, "child-refs", "--root", str(self.root), "--policy", str(self.policy), "--validate"],
+            ["python3", helper, "flake-dirs", "--null", "--root", str(self.root), "--policy", str(self.policy)],
         ]
 
     def test_root_update_ref_sync_child_lock_order(self):
@@ -798,7 +803,7 @@ source "$1" "$POLICY_FILE" unused-query --repo "$FIXTURE_REPO" "${@:2}"
         self.assertEqual(calls, self.preflight_calls() + [
             ["nix", str(self.root), "flake", "update", "--flake", "."],
             ["python3", str(self.root / "ab/repo/update/helper.py"),
-             "child-refs", "--root", str(self.root), "--policy", str(POLICY_FILE), "--write"],
+             "child-refs", "--root", str(self.root), "--policy", str(self.policy), "--write"],
             ["nix", str(self.child), "flake", "update", "--flake", "."],
         ])
 

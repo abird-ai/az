@@ -16,6 +16,7 @@ Options:
   --repo PATH           Target Git checkout (default: current checkout).
   --skip-flake          Do not update flake locks.
   --only-flake          Only update flake locks.
+  --only-flake=INPUT    Only update one root input; do not touch child locks.
   --skip-ext            Do not process external source units.
   --only-ext            Only process external source units.
   --skip-ext-NAME       Skip external source unit NAME. May be repeated.
@@ -73,6 +74,7 @@ init_vars() {
 	UPDATE_HELPER="$SUPPORT_DIR/helper.py"
 	SKIP_FLAKE=0
 	ONLY_FLAKE=0
+	FLAKE_INPUT=""
 	SKIP_EXT=0
 	ONLY_EXT=0
 	SKIP_PKGS_EXT=0
@@ -110,8 +112,13 @@ parse_args() {
 		--skip-flake)
 			SKIP_FLAKE=1
 			;;
-		--only-flake)
+		--only-flake | --only-flake=*)
+			((!ONLY_FLAKE)) || die "Select --only-flake once"
 			ONLY_FLAKE=1
+			if [[ "$1" == *=* ]]; then
+				FLAKE_INPUT="${1#*=}"
+				[[ "$FLAKE_INPUT" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]] || die "Invalid root input: $FLAKE_INPUT"
+			fi
 			;;
 		--skip-ext)
 			SKIP_EXT=1
@@ -198,7 +205,7 @@ resolve_repo() {
 	if ((RUN_PKGS_EXT)); then
 		[[ -d "$PKGS_EXT_DIR" ]] || die "Missing package source root: $PKGS_EXT_DIR"
 	fi
-	if ((RUN_IMAGES)); then
+	if ((RUN_IMAGES || (RUN_FLAKES && !REPORT))); then
 		if jq -e '.images.sharedOnly == true' "$POLICY_FILE" >/dev/null; then
 			[[ -z "$IMAGE_QUERY" ]] || die "Shared-only policy cannot use a deployment query"
 		else
@@ -228,6 +235,7 @@ normalize_options() {
 	((ONLY_FLAKE + select_ext + ONLY_PKGS_EXT + ONLY_IMAGES <= 1)) ||
 		die "Select at most one --only-* update group"
 	((!(SKIP_FLAKE && ONLY_FLAKE))) || die "--skip-flake cannot be combined with --only-flake"
+	[[ -z "$FLAKE_INPUT" || "$REPORT" == 0 ]] || die "--only-flake=INPUT cannot be combined with --report"
 	((!(SKIP_EXT && select_ext))) || die "--skip-ext cannot be combined with --only-ext or --only-ext-NAME"
 	((!(SKIP_IMAGES && ONLY_IMAGES))) || die "--skip-images cannot be combined with --only-images"
 	((!(SKIP_PKGS_EXT && ONLY_PKGS_EXT))) || die "--skip-pkgs-ext cannot be combined with --only-pkgs-ext"
@@ -269,8 +277,17 @@ update_flakes() {
 	(("${#flake_dirs[@]}" > 0)) && [[ "${flake_dirs[0]}" == "$REPO_ROOT" ]] ||
 		die "Root flake.lock not discovered under $REPO_ROOT"
 
+	if [[ -n "$FLAKE_INPUT" ]]; then
+		jq -e --arg name "$FLAKE_INPUT" '.nodes[.root].inputs | has($name)' "$REPO_ROOT/flake.lock" >/dev/null ||
+			die "Unknown root input: $FLAKE_INPUT"
+	fi
 	echo "==> Updating root flake: $REPO_ROOT"
-	nix flake update --flake .
+	if [[ -n "$IMAGE_QUERY" ]]; then
+		run_podman_images --update-lock "$FLAKE_INPUT"
+	else
+		nix flake update --flake . ${FLAKE_INPUT:+"$FLAKE_INPUT"}
+	fi
+	[[ -z "$FLAKE_INPUT" ]] || return 0
 
 	echo "==> Synchronizing retained child input refs"
 	python3 "$UPDATE_HELPER" child-refs --root "$REPO_ROOT" --policy "$POLICY_FILE" --write

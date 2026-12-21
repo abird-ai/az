@@ -6,6 +6,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -88,6 +89,7 @@ def parse_args(argv=None):
     )
     parser.add_argument("--policy", type=Path, help="Repository update policy")
     parser.add_argument("--query", type=Path, help="Nix image inventory projection")
+    parser.add_argument("--update-lock", metavar="INPUT", help="stage a root lock update and check image holds")
     parser.add_argument("--jobs", "-j", type=positive_integer, default=16)
     parser.add_argument("--report", action="store_true", help="report without writing")
     parser.add_argument(
@@ -100,6 +102,8 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if args.report and args.dry_run:
         parser.error("--report and --dry-run are mutually exclusive")
+    if args.update_lock is not None and (args.query is None or args.report or args.dry_run):
+        parser.error("--update-lock requires a deployment query and write mode")
     if args.ansi:
         args.color = "always"
     return args
@@ -143,14 +147,19 @@ def floating_line(line, color):
     return f"- {line}"
 
 
-def run_nix_eval(repo_root, query):
+def run_nix_eval(repo_root, query, lock=None):
     expr = query.read_text()
+    selection = [] if lock is None else [
+        "--reference-lock-file", str(lock), "--no-update-lock-file",
+        "--option", "allow-import-from-derivation", "false",
+    ]
     result = subprocess.run(
         [
             "nix",
             "--no-warn-dirty",
             "eval",
             "--no-write-lock-file",
+            *selection,
             "--json",
             "--apply",
             expr,
@@ -223,6 +232,48 @@ def images_from_source(source, holds=None):
                 )
             )
     return images
+
+
+def held_images(sources):
+    """Use the deployment identity and rendered ref, not the editable source."""
+    held = {}
+    for host, config in sources.items():
+        for stack, instances in config["podmanSources"].items():
+            for name, instance in instances.items():
+                holds = instance.get("imageUpdateHolds", {})
+                if not holds:
+                    continue
+                images = images_from_source(instance["source"])
+                for service, reason in holds.items():
+                    key = (host, stack, name, service)
+                    refs = [image.ref for image in images if image.service == service]
+                    if len(refs) != 1 or not refs[0] or not reason:
+                        raise ValueError(f"{'/'.join(key)}: cannot resolve held image")
+                    held[key] = (refs[0], reason)
+    return held
+
+
+def update_root_lock(root, query, input_name):
+    lock = root / "flake.lock"
+    original = read_source_text(lock)
+    with tempfile.TemporaryDirectory(prefix="update-lock-") as directory:
+        candidate = Path(directory) / "flake.lock"
+        command = ["nix", "flake", "update", "--flake", ".", "--output-lock-file", str(candidate)]
+        if input_name:
+            command.append(input_name)
+        subprocess.run(command, cwd=root, check=True)
+        proposed = read_source_text(candidate)
+        if original == proposed:
+            return
+        # Re-use the same checkout and query; only the selected lock changes.
+        before = held_images(run_nix_eval(root, query, lock))
+        after = held_images(run_nix_eval(root, query, candidate))
+        for key, (ref, reason) in before.items():
+            current = after.get(key)
+            if current is None or current[0] != ref:
+                target = current[0] if current else "missing image or hold"
+                raise ValueError(f"{'/'.join(key)}: held image {ref} -> {target} ({reason})")
+        replace_text_files({lock: original}, {lock: proposed})
 
 
 def image_ref(image):
@@ -1320,9 +1371,12 @@ def main():
         else:
             if args.query is None:
                 raise ValueError("deployed image updates require --query")
+            if args.update_lock is not None:
+                update_root_lock(repo_root, args.query, args.update_lock)
+                return 0
             sources = run_nix_eval(repo_root, args.query)
         contexts, source_files = build_inventory(sources, repo_root, shared_root)
-    except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.CalledProcessError) as error:
         print(error, file=sys.stderr)
         return 1
     checks = inspect_images(contexts, args.jobs, policy=policy)

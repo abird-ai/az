@@ -260,6 +260,40 @@ class UpdateSourceDiscoveryTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("is not executable", result.stderr)
 
+    def test_lock_update_preserves_held_deployment_without_local_image_pin(self):
+        shutil.copy2(SUPPORT / "images.py", self.repo / "ab/repo/update")
+        policy = self.repo / "policy.json"
+        policy.write_text(json.dumps({"sourceRoots": {}, "childFlakes": None, "images": {}}))
+        lock = self.repo / "flake.lock"
+        old = '{"nodes":{"root":{"inputs":{"az":"az"}}},"root":"root","version":1}'
+        lock.write_text(old)
+        # Only Nix is stubbed. The selected lock supplies the rendered default.
+        self.add_command("nix", r'''
+set -eu
+if [[ $1 == flake && $2 == update ]]; then
+    [[ $5 == --output-lock-file && ${7-} == "$INPUT" ]]
+    jq '.version = 2' flake.lock >"$6"
+else
+    [[ $2 == eval && $4 == --reference-lock-file ]]
+    image=example/db:1
+    if [[ $(jq .version "$5") == 2 ]]; then image="$CANDIDATE"; fi
+    jq -n --arg image "$image" '{node:{podmanSources:{stack:{main:{
+        imageUpdateHolds:{db:"migration needed"},source:{services:{db:{image:$image}}}
+    }}}}}'
+fi
+''')
+        for selector, name in (("--only-flake=az", "az"), ("--only-flake", "")):
+            result = self.run_update(selector, "--skip-images", policy=policy,
+                                     env={"INPUT": name, "CANDIDATE": "example/db:2"})
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("node/stack/main/db: held image example/db:1 -> example/db:2", result.stderr)
+            self.assertEqual(lock.read_text(), old)
+
+        result = self.run_update("--only-flake=az", policy=policy,
+                                 env={"INPUT": "az", "CANDIDATE": "example/db:1"})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(lock.read_text())["version"], 2)
+
     def test_podman_images_report_and_update_use_same_tool(self):
         trace = Path(self.temp_dir.name) / "trace"
         updater = self.repo / "ab/repo/update/images.py"
