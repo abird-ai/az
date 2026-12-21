@@ -37,7 +37,12 @@ class NixbotScriptMixin:
         shutil.rmtree(self.work_dir)
 
     def run_script(self, body, *, check=True, env=None):
-        full_env = os.environ.copy()
+        # Some fixtures create a Git repository before init_vars runs.
+        full_env = {
+            key: value for key, value in os.environ.items()
+            if not key.startswith(("GIT_", "NIXBOT_"))
+        }
+        full_env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
         # Unit tests must not inspect or depend on the workstation's installed
         # host-agent state. Tests that exercise integration provide an exact
         # fake agent explicitly.
@@ -2061,6 +2066,109 @@ class NixbotScriptTest(NixbotScriptMixin, unittest.TestCase):
             result.stdout.splitlines(),
         )
 
+    def test_listing_never_owns_inherited_checkout_or_scratch(self):
+        checkout = self.work_dir / "borrowed"
+        diag = self.work_dir / "diagnostics"
+        checkout.mkdir()
+        diag.mkdir()
+        (checkout / ".git").touch()
+        for directory in (checkout, diag):
+            (directory / "keep").touch()
+        for mode, status in (("unmarked", 1), ("ok", 0), ("failure", 7), ("cancel", 143)):
+            with self.subTest(mode=mode):
+                result = self.run_script(
+                    r"""
+                    cd "$WORK/borrowed"
+                    export NIXBOT_REPO_ROOT="$WORK" NIXBOT_REPO_WORKTREE_ROOT="$PWD"
+                    export NIXBOT_RUNTIME_WORK_DIR="$PWD" NIXBOT_RUNTIME_DIAG_DIR="$WORK/diagnostics"
+                    if [[ $MODE != unmarked ]]; then export NIXBOT_REEXECED_FROM_REPO=1; fi
+                    ensure_runtime_ready() { :; }
+                    terminate_background_jobs() { :; }
+                    acquire_repo_root_lock() { exit 99; }
+                    run_list_hosts_action() {
+                      [[ -z $RUNTIME_WORK_DIR && -z $NIXBOT_DIAG_DIR ]] || exit 98
+                      case "$MODE" in
+                        failure) return 7 ;;
+                        cancel) kill -TERM "$BASHPID" ;;
+                      esac
+                    }
+                    main --list-hosts
+                    """,
+                    env={"WORK": str(self.work_dir), "MODE": mode},
+                    check=False,
+                )
+                self.assertEqual(status, result.returncode, result.stderr)
+                self.assertTrue((checkout / "keep").exists())
+                self.assertTrue((diag / "keep").exists())
+
+    def test_creator_reaps_checkout_after_one_reexec(self):
+        mirror = self.work_dir / "mirror"
+        child = mirror / "pkgs/tools/nixbot/nixbot.sh"
+        child.parent.mkdir(parents=True)
+        child.write_text(
+            r"""set -Eeuo pipefail
+            source "$HELPERS"
+            init_vars
+            [[ $NIXBOT_REEXECED_FROM_REPO == 1 && $REPO_WORKTREE_ROOT == "$PWD" ]]
+            [[ -z $RUNTIME_WORK_DIR && -z $NIXBOT_DIAG_DIR ]]
+            read -r payload
+            printf '%s:%s\n' "$payload" "$*"
+            terminate_background_jobs() { :; }
+            cleanup
+            test -f .git
+            exit 23
+            """
+        )
+        result = self.run_script(
+            r"""
+            cd "$WORK/mirror"
+            git init -q --template=
+            git add pkgs/tools/nixbot/nixbot.sh
+            git -c user.name=test -c user.email=test@example.invalid commit -qm fixture
+            init_vars
+            RUNTIME_WORK_ROOT="$WORK/runtime" RUNTIME_WORK_FALLBACK_ROOT="$WORK/runtime"
+            terminate_background_jobs() { :; }
+            fetch_repo_root_origin() { :; }
+            apply_config_defaults_if_config_available() { :; }
+            trap cleanup_trap EXIT
+            REEXEC_FROM_REPO=1
+            prepare_repo_worktree
+            reexec_repo_script_if_needed --list-hosts --host data <<<payload
+            exit 99
+            """,
+            env={"WORK": str(self.work_dir), "HELPERS": str(self.test_script)},
+            check=False,
+        )
+        self.assertEqual(23, result.returncode, result.stderr)
+        self.assertEqual("payload:--list-hosts --host data --no-override\n", result.stdout)
+        self.assertFalse(any((self.work_dir / "runtime").iterdir()))
+        self.assertFalse(list((mirror / ".git/worktrees").glob("*")))
+
+    def test_failed_git_removal_and_replaced_diagnostics_are_preserved(self):
+        result = self.run_script(
+            r"""
+            init_vars
+            RUNTIME_WORK_ROOT="$WORK/runtime" RUNTIME_WORK_FALLBACK_ROOT="$WORK/runtime"
+            ensure_runtime_work_dir
+            REPO_ROOT="$WORK/mirror" REPO_WORKTREE_ROOT="$RUNTIME_WORK_DIR/repo"
+            mkdir "$REPO_WORKTREE_ROOT"
+            exec {REPO_WORKTREE_FD}<"$REPO_WORKTREE_ROOT"
+            mv "$NIXBOT_DIAG_DIR" "$WORK/old"
+            mkdir "$NIXBOT_DIAG_DIR"
+            touch "$NIXBOT_DIAG_DIR/keep" "$REPO_WORKTREE_ROOT/keep"
+            terminate_background_jobs() { :; }
+            acquire_repo_root_lock() { :; }
+            git() { echo "$*"; return 1; }
+            cleanup
+            test -f "$NIXBOT_DIAG_DIR/keep"
+            test -f "$REPO_WORKTREE_ROOT/keep"
+            """,
+            env={"WORK": str(self.work_dir)},
+        )
+        self.assertIn("worktree remove", result.stdout)
+        self.assertNotIn("prune", result.stdout)
+        self.assertIn("preserving runtime", result.stderr)
+
     def test_cleanup_removes_success_runtime_and_empty_diag_dirs(self):
         result = self.run_script(
             f"""
@@ -2604,16 +2712,15 @@ class NixbotScriptTest(NixbotScriptMixin, unittest.TestCase):
         result = self.run_script(
             f"""
             init_vars
-            RUNTIME_WORK_DIR={runtime}
-            RUNTIME_WORK_ROOT={runtime}-root
-            RUNTIME_WORK_FALLBACK_ROOT={runtime}-fallback
+            RUNTIME_WORK_ROOT={runtime}
+            RUNTIME_WORK_FALLBACK_ROOT={runtime}
             NIXBOT_DIAG_KEEP_ROOT={runtime}-diagnostics
-            NIXBOT_DIAG_DIR=''
+            ensure_runtime_work_dir
             mkdir -p "$RUNTIME_WORK_DIR/acquired-candidates"
             printf '/nix/store/new-system\n' >"$RUNTIME_WORK_DIR/acquired-candidates/app.path"
             terminate_background_jobs() {{ printf 'terminate\n'; }}
             release_acquired_candidates() {{
-              printf 'release:%s:%s\n' "$1" "$2"
+              printf 'release:%s:%s\n' "${{1##*/}}" "$2"
               rm -f "$1/$2.path"
             }}
             release_host_local_lock() {{ printf 'lock\n'; }}
@@ -2627,7 +2734,7 @@ class NixbotScriptTest(NixbotScriptMixin, unittest.TestCase):
         self.assertEqual(
             [
                 "terminate",
-                f"release:{runtime}/acquired-candidates:app",
+                "release:acquired-candidates:app",
                 "lock",
                 "worktree",
             ],
@@ -7243,7 +7350,8 @@ EOF_SCRIPT
                     init_vars
                     ACTION=deploy HOST_ACTION=deploy BUILD_STRATEGY_REQUEST=nix BUILD_HOST=local
                     LOG_FORMAT=plain NIXBOT_FORCE_COLOR="$COLOR" NO_COLOR=1 SKIP_HOST_LOCAL_ACTION_LOCK=1
-                    RUNTIME_WORK_DIR="$WORK/run" NIXBOT_DIAG_KEEP_ROOT="$WORK/kept"
+                    RUNTIME_WORK_ROOT="$WORK" RUNTIME_WORK_FALLBACK_ROOT="$WORK"
+                    NIXBOT_DIAG_KEEP_ROOT="$WORK/kept"
                     VERIFY_AFTER_DEPLOY=1 ROLLBACK_ON_FAILURE=0 NIXBOT_VERIFY_JOBS="$JOBS"
                     prepare_run_context() { printf -v "$1" '%s' '["app","db"]'; }
                     log_run_context() { :; }

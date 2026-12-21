@@ -925,7 +925,8 @@ init_vars() {
 	NIXBOT_GROUP_DEPENDENCY_EXCLUSIONS_JSON='{}'
 
 	NIXBOT_TMP_DIR=""
-	NIXBOT_DIAG_DIR="${NIXBOT_RUNTIME_DIAG_DIR:-}"
+	NIXBOT_DIAG_DIR=""
+	NIXBOT_DIAG_FD=""
 	NIXBOT_KEEP_DIAG_DIR=0
 	NIXBOT_KEEP_DIAG_ON_FAILURE=0
 	NIXBOT_DIAG_REPORTED=0
@@ -1032,15 +1033,23 @@ init_vars() {
 	REPO_BASE="${REMOTE_NIXBOT_BASE}"
 	REPO_ROOT="$(absolute_invocation_path "${NIXBOT_REPO_ROOT:-${NIXBOT_REPO_PATH:-${REPO_BASE}/nix}}")"
 	REPO_REFRESH_REVISION=""
+	# A Bash or native parent owns the checkout. Never adopt cleanup
+	# authority (or runtime and diagnostic directories) via the environment.
+	REPO_WORKTREE_FD=""
 	REPO_WORKTREE_ROOT="${NIXBOT_REPO_WORKTREE_ROOT:-}"
-	if [ -n "${REPO_WORKTREE_ROOT}" ]; then
-		REPO_WORKTREE_ROOT="$(absolute_invocation_path "${REPO_WORKTREE_ROOT}")"
+	if [[ -n $REPO_WORKTREE_ROOT ]]; then
+		[[ ${NIXBOT_REEXECED_FROM_REPO:-0} == 1 && -n ${NIXBOT_REPO_ROOT:-} &&
+			. -ef $REPO_WORKTREE_ROOT && -f .git && ! . -ef $REPO_ROOT ]] ||
+			die "Invalid Nixbot checkout handoff"
+		REPO_WORKTREE_ROOT="$(pwd -P)"
 	fi
+	unset NIXBOT_RUNTIME_WORK_DIR NIXBOT_RUNTIME_DIAG_DIR
 	REPO_ROOT_LOCK_DIR=""
 	REPO_ROOT_MANAGED=1
 	REPO_URL="${NIXBOT_REPO_URL:-}"
 	REPO_SSH_KEY_PATHS="${NIXBOT_REPO_SSH_KEY_PATHS:-${REMOTE_NIXBOT_PRIMARY_KEY}}"
-	RUNTIME_WORK_DIR="${NIXBOT_RUNTIME_WORK_DIR:-}"
+	RUNTIME_WORK_DIR=""
+	RUNTIME_WORK_FD=""
 
 	init_current_host_aliases
 	normalize_host_action
@@ -2021,7 +2030,9 @@ cleanup_core() {
 	local cleanup_rc="$1"
 
 	terminate_background_jobs || true
-	release_recorded_acquired_candidates || true
+	if owns_directory "$RUNTIME_WORK_DIR" "$RUNTIME_WORK_FD"; then
+		release_recorded_acquired_candidates || true
+	fi
 	release_host_local_lock || true
 	restore_initial_tty_state || true
 	log_group_end_all || true
@@ -2032,15 +2043,21 @@ cleanup_core() {
 	if [ "${cleanup_rc}" -ne 0 ] && [ "${NIXBOT_KEEP_DIAG_ON_FAILURE:-0}" -eq 1 ]; then
 		NIXBOT_KEEP_DIAG_DIR=1
 	fi
-	if [ "${NIXBOT_KEEP_DIAG_DIR:-0}" -eq 1 ]; then
-		keep_diag_dir || true
-	else
-		[ -n "${NIXBOT_DIAG_DIR:-}" ] && rm -rf "${NIXBOT_DIAG_DIR}"
+	if owns_directory "$NIXBOT_DIAG_DIR" "$NIXBOT_DIAG_FD"; then
+		if [ "${NIXBOT_KEEP_DIAG_DIR:-0}" -eq 1 ]; then
+			keep_diag_dir || true
+		else
+			rm -rf -- "${NIXBOT_DIAG_DIR:?}"
+		fi
 	fi
-	if [ -n "${RUNTIME_WORK_DIR}" ] && [ -d "${RUNTIME_WORK_DIR}" ]; then
-		rm -rf "${RUNTIME_WORK_DIR}"
+	if owns_directory "$RUNTIME_WORK_DIR" "$RUNTIME_WORK_FD"; then
+		# A failed or ambiguous Git removal must not fall through to rm.
+		if [[ -e $RUNTIME_WORK_DIR/repo || -L $RUNTIME_WORK_DIR/repo ]]; then
+			echo "warning: preserving runtime with unresolved checkout: $RUNTIME_WORK_DIR" >&2
+		else
+			rm -rf -- "${RUNTIME_WORK_DIR:?}"
+		fi
 	fi
-	rmdir "${RUNTIME_WORK_ROOT}" "${RUNTIME_WORK_FALLBACK_ROOT}" "${NIXBOT_DIAG_KEEP_ROOT}" 2>/dev/null || true
 	restore_initial_tty_state || true
 }
 
@@ -3191,93 +3208,26 @@ host_local_activation_lock_command() {
 	printf '%s %s\n' "${lock_runner}" "${target_cmd}"
 }
 
-ensure_runtime_work_dir() {
-	local namespace_root="" run_id="" run_dir_template=""
-
-	if [ -n "${RUNTIME_WORK_DIR}" ]; then
-		if [ -z "${NIXBOT_DIAG_DIR}" ]; then
-			run_id="$(basename "${RUNTIME_WORK_DIR}")"
-			run_id="${run_id#run-}"
-			NIXBOT_DIAG_DIR="$(dirname "${RUNTIME_WORK_DIR}")/diag-${run_id}"
-		fi
-		mkdir -p "${NIXBOT_DIAG_DIR}" || die "Failed to create diagnostic directory: ${NIXBOT_DIAG_DIR}"
-		return 0
-	fi
-
-	namespace_root="$(runtime_namespace_root)"
-	mkdir -p "${namespace_root}" || die "Failed to create nixbot runtime namespace: ${namespace_root}"
-	run_dir_template="${namespace_root}/run-XXXXXX"
-	RUNTIME_WORK_DIR="$(mktemp -d "${run_dir_template}")" || die "Failed to create runtime directory under ${namespace_root}"
-	run_id="$(basename "${RUNTIME_WORK_DIR}")"
-	run_id="${run_id#run-}"
-	NIXBOT_DIAG_DIR="${namespace_root}/diag-${run_id}"
-	mkdir -p "${NIXBOT_DIAG_DIR}" || die "Failed to create diagnostic directory: ${NIXBOT_DIAG_DIR}"
+# The descriptor pins the directory created here, not a path supplied by
+# a caller or a different directory subsequently placed at that path.
+owns_directory() {
+	[[ -n $2 && -d $1 && ! -L $1 && $1 -ef /dev/fd/$2 ]]
 }
 
-cleanup_stale_runtime_dirs() {
-	local scan_root="" path=""
+ensure_runtime_work_dir() {
+	local namespace_root="" run_id="" diag_dir=""
 
-	scan_root="${RUNTIME_WORK_ROOT}"
-	if [ -d "${scan_root}" ]; then
-
-		while IFS= read -r path; do
-			[ -n "${path}" ] || continue
-			rm -rf "${path}" || true
-		done < <(
-			find "${scan_root}" -maxdepth 1 -mindepth 1 -type d \
-				\( -name 'run-*' -o -name 'diag-*' \) \
-				-mtime +3 -print 2>/dev/null
-		)
-		rmdir "${scan_root}" 2>/dev/null || true
-	fi
-
-	scan_root="${RUNTIME_WORK_FALLBACK_ROOT}"
-	if [ -d "${scan_root}" ]; then
-
-		while IFS= read -r path; do
-			[ -n "${path}" ] || continue
-			rm -rf "${path}" || true
-		done < <(
-			find "${scan_root}" -maxdepth 1 -mindepth 1 -type d \
-				-name 'run-*' \
-				-mtime +3 -print 2>/dev/null
-		)
-		rmdir "${scan_root}" 2>/dev/null || true
-	fi
-
-	for scan_root in "/dev/shm" "${TMPDIR:-/tmp}"; do
-		[ -d "${scan_root}" ] || continue
-
-		while IFS= read -r path; do
-			[ -n "${path}" ] || continue
-			rm -rf "${path}" || true
-		done < <(
-			find "${scan_root}" -maxdepth 1 -mindepth 1 -type d \
-				-name 'nixbot-run.*' \
-				-mtime +3 -print 2>/dev/null
-		)
-	done
-
-	scan_root="${NIXBOT_DIAG_KEEP_ROOT}"
-	if [ -d "${scan_root}" ]; then
-		while IFS= read -r path; do
-			[ -n "${path}" ] || continue
-			rm -rf "${path}" || true
-		done < <(
-			find "${scan_root}" -maxdepth 1 -mindepth 1 -type d \
-				-name 'diag-*' \
-				-mtime +3 -print 2>/dev/null
-		)
-		while IFS= read -r path; do
-			[ -n "${path}" ] || continue
-			rmdir "${path}" 2>/dev/null || true
-		done < <(
-			find "${scan_root}" -maxdepth 1 -mindepth 1 -type d \
-				-name 'diag-*' \
-				-empty -print 2>/dev/null
-		)
-		rmdir "${scan_root}" 2>/dev/null || true
-	fi
+	[ -z "$RUNTIME_WORK_DIR" ] || return 0
+	namespace_root="$(runtime_namespace_root)"
+	mkdir -p "${namespace_root}" || die "Failed to create nixbot runtime namespace: ${namespace_root}"
+	RUNTIME_WORK_DIR="$(mktemp -d "${namespace_root}/run-XXXXXX")" ||
+		die "Failed to create runtime directory under ${namespace_root}"
+	exec {RUNTIME_WORK_FD}<"$RUNTIME_WORK_DIR" || die "Failed to open Nixbot runtime directory"
+	run_id="${RUNTIME_WORK_DIR##*/run-}"
+	diag_dir="${namespace_root}/diag-${run_id}"
+	mkdir -m 0700 -- "$diag_dir" || die "Failed to create diagnostic directory: $diag_dir"
+	NIXBOT_DIAG_DIR="$diag_dir"
+	exec {NIXBOT_DIAG_FD}<"$NIXBOT_DIAG_DIR" || die "Failed to open Nixbot diagnostic directory"
 }
 
 dir_has_regular_files() {
@@ -3291,12 +3241,10 @@ keep_diag_dir() {
 	local keep_dir=""
 
 	[ "${NIXBOT_DIAG_REPORTED:-0}" -eq 0 ] || return 0
-	[ -n "${NIXBOT_DIAG_DIR:-}" ] || return 0
-	[ -d "${NIXBOT_DIAG_DIR}" ] || return 0
+	owns_directory "$NIXBOT_DIAG_DIR" "$NIXBOT_DIAG_FD" || return 0
 
 	if ! dir_has_regular_files "${NIXBOT_DIAG_DIR}"; then
-		rm -rf "${NIXBOT_DIAG_DIR}"
-		rmdir "${NIXBOT_DIAG_KEEP_ROOT}" 2>/dev/null || true
+		rm -rf -- "${NIXBOT_DIAG_DIR:?}"
 		return 0
 	fi
 
@@ -3356,19 +3304,15 @@ repo_relative_path() {
 }
 
 cleanup_repo_worktree() {
-	if [ -z "${REPO_WORKTREE_ROOT}" ] || [ -z "${REPO_ROOT}" ]; then
-		return 0
-	fi
+	owns_directory "$RUNTIME_WORK_DIR" "$RUNTIME_WORK_FD" || return 0
+	[[ -n $REPO_ROOT && $REPO_WORKTREE_ROOT == "$RUNTIME_WORK_DIR/repo" ]] || return 0
+	owns_directory "$REPO_WORKTREE_ROOT" "$REPO_WORKTREE_FD" || return 0
 
 	acquire_repo_root_lock
-	if [ -d "${REPO_WORKTREE_ROOT}" ]; then
-		case "$(pwd -P 2>/dev/null || true)" in
-		"${REPO_WORKTREE_ROOT}" | "${REPO_WORKTREE_ROOT}/"*)
-			cd /
-			;;
-		esac
-		git -C "${REPO_ROOT}" worktree remove --force "${REPO_WORKTREE_ROOT}" >/dev/null 2>&1 || rm -rf "${REPO_WORKTREE_ROOT}"
-		git -C "${REPO_ROOT}" worktree prune >/dev/null 2>&1 || true
+	cd / || return 1
+	if owns_directory "$REPO_WORKTREE_ROOT" "$REPO_WORKTREE_FD"; then
+		git -C "$REPO_ROOT" worktree remove --force -- "$REPO_WORKTREE_ROOT" ||
+			echo "warning: could not remove Nixbot checkout: $REPO_WORKTREE_ROOT" >&2
 	fi
 	release_repo_root_lock
 }
@@ -3791,10 +3735,6 @@ is_clean_action() {
 resolve_repo_root() {
 	local current_repo_root=""
 
-	if [ -n "${NIXBOT_REPO_WORKTREE_ROOT:-}" ]; then
-		REPO_WORKTREE_ROOT="${NIXBOT_REPO_WORKTREE_ROOT}"
-	fi
-
 	if [ -n "${REPO_WORKTREE_ROOT}" ] || [ "${REPO_PATH_EXPLICIT}" -eq 1 ] || [ -n "${SSH_ORIGINAL_COMMAND:-}" ]; then
 		return
 	fi
@@ -4009,9 +3949,12 @@ prepare_repo_worktree() {
 	target_ref="$(git -C "$REPO_ROOT" rev-parse --verify --end-of-options "${target_ref}^{commit}")" || die "Requested repo target not available: ${target_ref}"
 	validate_dirty_staged_base "${target_ref}"
 
+	owns_directory "$RUNTIME_WORK_DIR" "$RUNTIME_WORK_FD" || die "Lost Nixbot runtime directory"
 	REPO_WORKTREE_ROOT="${RUNTIME_WORK_DIR}/repo"
-	git -C "${REPO_ROOT}" worktree add --detach "${REPO_WORKTREE_ROOT}" "${target_ref}" >/dev/null
-	git -C "${REPO_ROOT}" worktree prune >/dev/null 2>&1 || true
+	[[ ! -e $REPO_WORKTREE_ROOT && ! -L $REPO_WORKTREE_ROOT ]] || die "Checkout path already exists"
+	git -C "$REPO_ROOT" worktree add --detach "$REPO_WORKTREE_ROOT" "$target_ref" >/dev/null ||
+		die "Failed to create Nixbot checkout"
+	exec {REPO_WORKTREE_FD}<"$REPO_WORKTREE_ROOT" || die "Failed to open Nixbot checkout"
 	release_repo_root_lock
 
 	overlay_dirty_staged_patch_to_worktree
@@ -4054,13 +3997,24 @@ reexec_repo_script_if_needed() {
 	log_section "Phase: Repo Re-exec"
 	echo "Re-executing deploy from worktree repo script:" >&2
 	echo "${repo_script}" >&2
-	exec env -u AZ_CONFIG_OVERRIDE -u NIXBOT_CONFIG_OVERRIDE_PATH \
+	# The creator waits and cleans up. The child borrows only the checkout
+	# and allocates its own scratch. Preserve stdin and the child's exit code.
+	local child_pid="" finished="" rc=0
+	exec env --default-signal=INT -u AZ_CONFIG_OVERRIDE -u NIXBOT_CONFIG_OVERRIDE_PATH \
 		NIXBOT_REEXECED_FROM_REPO=1 \
 		NIXBOT_REPO_ROOT="${REPO_ROOT}" \
 		NIXBOT_REPO_WORKTREE_ROOT="${REPO_WORKTREE_ROOT}" \
-		NIXBOT_RUNTIME_WORK_DIR="${RUNTIME_WORK_DIR}" \
-		NIXBOT_RUNTIME_DIAG_DIR="${NIXBOT_DIAG_DIR}" \
-		bash "${repo_script}" "${reexec_args[@]}"
+		bash "${repo_script}" "${reexec_args[@]}" <&0 &
+	child_pid=$!
+	trap 'kill -HUP "$child_pid" 2>/dev/null || true' HUP
+	trap 'kill -INT "$child_pid" 2>/dev/null || true' INT
+	trap 'kill -TERM "$child_pid" 2>/dev/null || true' TERM
+	while true; do
+		wait -p finished "$child_pid" && exit 0
+		rc=$?
+		# An interrupted wait has no completed child. Do not clean up early.
+		[[ -z ${finished:-} && $rc -gt 128 ]] || exit "$rc"
+	done
 }
 
 ##### Config / Secrets #####
@@ -17292,9 +17246,7 @@ main() {
 		require_build_strategy || return "$?"
 	fi
 	ensure_runtime_ready "$@"
-	if [ "${ACTION}" != "clean" ]; then
-		cleanup_stale_runtime_dirs
-	fi
+
 	if [ "${ACTION}" = "list-hosts" ]; then
 		[ -z "${SHA}" ] || die "--list-hosts uses the current checkout; --sha is unsupported"
 		[ "${CI_TRIGGER}" -eq 0 ] || die "--list-hosts is local-only and cannot run through --ci-trigger"

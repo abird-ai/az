@@ -104,6 +104,13 @@ used, that entry must dispatch the worktree's own locked `#nixbot` app,
 preserving the invocation directory, arguments, overlay selection and exit
 status. Do not resolve an ambient or latest Nixbot instead.
 
+**Checkout lifetime.** The creating process waits for the selected launcher and
+removes only its own checkout. A re-executed child borrows the current linked
+worktree and creates its own runtime and diagnostics. Never set internal handoff
+variables to a user checkout or scratch directory. Failed Git removal preserves
+the unresolved checkout for inspection. Ordinary invocations no longer sweep
+other runs by age; explicit `clean` is a separate operation.
+
 Inventory commands require a Git worktree and its configured deployment
 dependencies. Outside NixOS, set `AZ_NIX` to the absolute Nix program for
 commands that evaluate inventory. The default is
