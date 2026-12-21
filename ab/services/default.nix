@@ -1,5 +1,10 @@
-{core}:
+{
+  core,
+  serviceSets ? [],
+}:
 assert core.name == "ab-core"; let
+  inherit (core.validation.mk "ab-services") mergeUniqueAttrs require;
+
   ai = import ./ai;
   modules = {
     azAgent = ./az-agent;
@@ -12,7 +17,7 @@ assert core.name == "ab-core"; let
     rolloutHealth = ./support/rollout-health.nix;
   };
 
-  mk = {pkgs}:
+  builtInsFor = pkgs:
     assert builtins.isAttrs pkgs; let
       inherit (pkgs) lib;
       support = import ./support {
@@ -85,6 +90,27 @@ assert core.name == "ab-core"; let
       };
       zerobyte = import ./zerobyte {inherit pkgs;};
     };
+
+  # Name discovery must not evaluate service factories.
+  registrations = mergeUniqueAttrs "service registrations" serviceSets;
+  validName = name: require (core.validation.isName name) "invalid service name '${name}'";
+  mk = {pkgs}: let
+    builtIns = builtInsFor pkgs;
+    bind = name: factory:
+      assert require (builtins.isFunction factory) "service '${name}' must be a factory"; let
+        service = factory {
+          pkgs = pkgs;
+          lib = pkgs.lib;
+          support = builtIns.support;
+        };
+      in
+        assert require (builtins.isAttrs service) "factory '${name}' must return an attribute set"; service;
+  in
+    if serviceSets == []
+    then builtIns
+    else
+      assert builtins.all validName (builtins.attrNames registrations);
+        mergeUniqueAttrs "built-in and contributed services" [builtIns (builtins.mapAttrs bind registrations)];
 
   extension = {pkgs, ...}: {
     services = mk {pkgs = pkgs;};

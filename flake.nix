@@ -13,8 +13,15 @@
 
   outputs = inputs @ {nixpkgs, ...}: let
     system = "x86_64-linux";
-    ab = import ./ab;
-    mkFlake = import ./lib/flake ab;
+    # Flake assembly must close over the registry selected by the caller.
+    withFlake = registry:
+      registry
+      // {
+        mkFlake = import ./lib/flake registry;
+        withExtensions = additions: withFlake (registry.withExtensions additions);
+        withRepository = repository: withFlake (registry.withRepository repository);
+      };
+    ab = withFlake (import ./ab);
     pkgs = import nixpkgs {
       inherit system;
       config = {};
@@ -31,7 +38,7 @@
     products = repository.repo.packagesFor pkgs;
     tools = import ./lib/tools.nix {pkgs = pkgs;};
   in {
-    lib = ab // {mkFlake = mkFlake;};
+    lib = ab;
     devShells.${system} = {
       inherit (tools) default rust;
     };
@@ -52,7 +59,7 @@
       nixbot = products.packages.nixbot.flakeExtraNixosModules.nixbot;
     };
     checks.${system} = import ./lib/tests {
-      inherit ab inputs mkFlake pkgs;
+      inherit ab inputs pkgs;
       inherit (products) packages;
     };
     formatter.${system} = pkgs.alejandra;

@@ -1,6 +1,6 @@
 {
+  ab,
   inputs,
-  mkFlake,
   pkgs,
 }: let
   sources = import ./isolated-sources.nix;
@@ -18,10 +18,38 @@
 
   # A package-only consumer supplies no host inputs, task scripts or fleet.
   repository = import (sources.fixture "repository");
-  consumer = mkFlake {
+  selected = (ab.withRepository repository).withExtensions [
+    {
+      services.localProbe = {
+        pkgs,
+        lib,
+        support,
+      }: {
+        module.options.probe = lib.mkOption {
+          type = lib.types.str;
+          default = pkgs.stdenv.hostPlatform.system;
+        };
+        host = support.parseUpstreamHost "127.0.0.1:80";
+      };
+    }
+  ];
+  consumer = selected.mkFlake {
     inputs = {inherit (inputs) nixpkgs flake-utils;};
     systems = [system];
     repository = {inherit (repository) root manifest;};
+    checks = {
+      host,
+      lib,
+      pkgs,
+      ...
+    }: let
+      probe = host.ab.services.localProbe;
+      evaluated = lib.evalModules {modules = [probe.module];};
+    in {
+      local = assert evaluated.config.probe == system;
+      assert probe.host == "127.0.0.1";
+        pkgs.hello;
+    };
   };
   published = consumer.packages.${system};
 
@@ -33,6 +61,8 @@
   repoCheck = fixture.checks.external-repository;
 in
   assert !(consumer ? nixosConfigurations || consumer ? formatter || consumer ? nixbot || consumer ? az);
+  assert (selected.forPkgs {pkgs = pkgs;}).repo.root == repository.root;
+  assert consumer.checks.${system}.local.drvPath == pkgs.hello.drvPath;
   assert published.fixture-dependent.fixture.drvPath == published.fixture-alias.drvPath;
   assert !published.fixture.repoVisible;
   assert fixture.core.name == "ab-core";

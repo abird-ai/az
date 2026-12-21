@@ -205,6 +205,25 @@
     allowedIPs = ["10.77.0.2/32"];
   };
   services = servicesEntry {core = coreLib;};
+  localServices = [
+    {
+      services = {
+        probe = {pkgs, ...}: {value = pkgs.marker;};
+        unused = throw "forced an unselected service factory";
+      };
+    }
+  ];
+  extended = registry.withExtensions localServices;
+  selected = (extended.withRepository repository).forPkgs lazyArgs;
+  rebound =
+    (selected.nixos.packageModule {
+      sourcePath = {ab, ...}: ab.services.probe;
+      module = {package}: package;
+    }).__boundModuleFactory {} {
+      specialArgs.abNixosPkgs = plainPkgs // {marker = "target";};
+    };
+  rejects = value: !(builtins.tryEval value).success;
+  contributed = additions: ((registry.withExtensions additions).forPkgs lazyArgs).services;
   servicesAb = coreLib.mk {
     pkgs = plainPkgs;
     extensions = [
@@ -609,7 +628,11 @@ in
     treefmtConfig = true;
   };
   assert builtins.functionArgs runtimeEntry == {core = false;};
-  assert builtins.functionArgs servicesEntry == {core = false;};
+  assert builtins.functionArgs servicesEntry
+  == {
+    core = false;
+    serviceSets = true;
+  };
   assert builtins.functionArgs services.mk == {pkgs = false;};
   assert builtins.functionArgs repoEntry
   == {
@@ -639,7 +662,18 @@ in
   assert builtins.attrNames ab.nixos
   == ["composeServices" "http" "identity" "natsClient" "packageModule" "postgresClient" "registryModule" "service" "systemService" "tcpService" "userService"];
   assert coreLib.registryModule == ab.nixos.registryModule;
-  assert builtins.attrNames registry == ["core" "forPkgs" "repo" "runtime" "services" "stack" "system" "withRepository"];
+  assert builtins.attrNames registry == ["core" "forPkgs" "repo" "runtime" "services" "stack" "system" "withExtensions" "withRepository"];
+  assert builtins.attrNames (contributed []) == builtins.attrNames composedAb.services;
+  assert builtins.attrNames (extended.services.mk lazyArgs) == builtins.attrNames selected.services;
+  assert selected.repo.root == repository.root && selected.services ? unused;
+  assert (builtins.head rebound.imports).value == "target";
+  assert rejects (registry.withExtensions [{unknown = {};}]);
+  assert rejects (registry.withExtensions [{services = [];}]);
+  assert rejects (contributed [{services.nginx = throw "forced duplicate";}]);
+  assert rejects (contributed (localServices ++ localServices));
+  assert rejects (contributed [{services."bad name" = _: {};}]);
+  assert rejects (contributed [{services.bad = false;}]).bad;
+  assert rejects (contributed [{services.bad = _: null;}]).bad;
   assert builtins.attrNames composedAb == namesWith ["runtime" "services" "system"];
   assert builtins.attrNames repositoryComposedAb == namesWith ["repo" "runtime" "services" "system"];
   assert builtins.attrNames repositoryComposedAb.repo == ["checks" "packages" "root" "tasks"];

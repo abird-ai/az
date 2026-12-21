@@ -29,6 +29,27 @@ the packages and their metadata intact in `packages.stdPackages`. Format and
 lint tasks use `packages.localPackages`, which excludes external entries, their
 aliases and their tooling. Run source operations in the provider’s checkout.
 
+### Add consumer services
+
+Select factories explicitly, then use the resulting registry for both flake
+assembly and package-set bindings:
+
+```nix
+let
+  ab = inputs.az.lib.withExtensions [
+    {services.portal = import ./lib/services/portal;}
+  ];
+in
+  ab.mkFlake {inherit inputs repository;}
+```
+
+A factory takes `{pkgs, lib, support}` and returns a service attribute set, for
+example `{module = ./module.nix;}`. Read it through
+`(ab.forPkgs {pkgs = pkgs;}).services.portal`. Registration composes with
+`withRepository` in either order. Only `services` is open; duplicate names
+(including built-ins) fail at namespace binding. Unselected factories remain
+lazy. No additions to the static module index or package-author scope.
+
 ### Assemble a repository
 
 `az.lib.mkFlake` binds one repository to the caller's inputs. A package-only

@@ -3,7 +3,7 @@
   pkgs,
   ...
 }:
-assert !(ab ? repo);
+assert !(ab ? repo || ab ? services);
   pkgs.runCommand "ab-repo-fixture" {
     passthru = {
       repoVisible = ab ? repo;

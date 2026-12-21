@@ -1,8 +1,17 @@
 let
-  mkRegistry = {repository ? null}: let
-    core = import ./core;
+  core = import ./core;
+  inherit (core.validation.mk "ab") require requireOnly;
+  validExtension = extension:
+    require (builtins.isAttrs extension) "extension must be an attribute set"
+    && requireOnly ["services"] extension "extension"
+    && require (builtins.isAttrs (extension.services or {})) "extension.services must be an attribute set";
+
+  mkRegistry = {
+    repository ? null,
+    serviceSets ? [],
+  }: let
     runtime = import ./runtime {inherit core;};
-    services = import ./services {core = core;};
+    services = import ./services {inherit core serviceSets;};
     repo = import ./repo {inherit core repository;};
     stack = import ./stack {inherit core;};
     system = import ./system {inherit core;};
@@ -38,7 +47,18 @@ let
     inherit core forPkgs repo runtime services stack system;
 
     withRepository = nextRepository:
-      mkRegistry {repository = nextRepository;};
+      mkRegistry {
+        repository = nextRepository;
+        serviceSets = serviceSets;
+      };
+
+    withExtensions = additions:
+      assert require (builtins.isList additions) "withExtensions expects a list";
+      assert builtins.all validExtension additions;
+        mkRegistry {
+          repository = repository;
+          serviceSets = serviceSets ++ map (extension: extension.services or {}) additions;
+        };
   };
 in
   mkRegistry {}

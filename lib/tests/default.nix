@@ -1,7 +1,6 @@
 {
   ab,
   inputs,
-  mkFlake,
   pkgs,
   packages,
 }: let
@@ -23,7 +22,7 @@ in
       registry = ab.stack.registry;
     };
     external-core-package = check ./external-core-package.nix;
-    external-repo = import ./external-repo.nix {inherit inputs mkFlake pkgs;};
+    external-repo = import ./external-repo.nix {inherit ab inputs pkgs;};
     external-runtime = check ./external-runtime.nix;
     external-services = check ./external-services.nix;
     external-stack = check ./external-stack.nix;
