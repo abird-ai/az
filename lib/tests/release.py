@@ -134,12 +134,12 @@ def consumer(work, index):
     (repo / "flake.nix").write_text(
         """
 {
-  inputs.ab.url = "@source@";
-  outputs = {ab, ...}: {
+  inputs.az.url = "@source@";
+  outputs = {az, ...}: {
     packages.x86_64-linux = {
-      inherit (ab.packages.x86_64-linux) az-cli az-agent nixbot;
+      inherit (az.packages.x86_64-linux) az-cli az-agent nixbot;
     };
-    apps.x86_64-linux = {inherit (ab.apps.x86_64-linux) az nixbot;};
+    apps.x86_64-linux = {inherit (az.apps.x86_64-linux) az nixbot;};
     nixbot.deployDependencies = {};
   };
 }
@@ -159,7 +159,7 @@ def consumer(work, index):
     flake.write_text(flake.read_text().replace(source, ref))
     lock = repo / "flake.lock"
     data = json.loads(lock.read_text())
-    node = data["nodes"]["ab"]
+    node = data["nodes"]["az"]
     node["original"] = {"type": "git", "url": url, "ref": "main", "rev": rev}
     node["locked"] = {**node["original"], "narHash": index["narHash"]}
     lock.write_text(json.dumps(data))

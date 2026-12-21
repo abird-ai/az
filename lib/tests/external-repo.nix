@@ -1,4 +1,8 @@
-{pkgs}: let
+{
+  inputs,
+  mkFlake,
+  pkgs,
+}: let
   sources = import ./isolated-sources.nix;
   system = pkgs.stdenv.hostPlatform.system;
   coreSource = sources.component "core";
@@ -12,6 +16,15 @@
     inherit system;
   };
 
+  # A package-only consumer supplies no host inputs, task scripts or fleet.
+  repository = import (sources.fixture "repository");
+  consumer = mkFlake {
+    inputs = {inherit (inputs) nixpkgs flake-utils;};
+    systems = [system];
+    repository = {inherit (repository) root manifest;};
+  };
+  published = consumer.packages.${system};
+
   packageSet = fixture.packages.packages;
   base = packageSet.base;
   alias = packageSet.base-alias;
@@ -19,6 +32,9 @@
   packageOpsManifest = fixture.tasks.packageOps.manifest.packages;
   repoCheck = fixture.checks.external-repository;
 in
+  assert !(consumer ? nixosConfigurations || consumer ? formatter || consumer ? nixbot || consumer ? az);
+  assert published.fixture-dependent.fixture.drvPath == published.fixture-alias.drvPath;
+  assert !published.fixture.repoVisible;
   assert fixture.core.name == "ab-core";
   assert fixture.repoComponent.name == "ab-repo";
   assert fixture.repoComponent.dependencies

@@ -14,6 +14,7 @@
   outputs = inputs @ {nixpkgs, ...}: let
     system = "x86_64-linux";
     ab = import ./ab;
+    mkFlake = import ./lib/flake ab;
     pkgs = import nixpkgs {
       inherit system;
       config = {};
@@ -30,7 +31,7 @@
     products = repository.repo.packagesFor pkgs;
     tools = import ./lib/tools.nix {pkgs = pkgs;};
   in {
-    lib = ab;
+    lib = ab // {mkFlake = mkFlake;};
     devShells.${system} = {
       inherit (tools) default rust;
     };
@@ -51,7 +52,7 @@
       nixbot = products.packages.nixbot.flakeExtraNixosModules.nixbot;
     };
     checks.${system} = import ./lib/tests {
-      inherit ab pkgs;
+      inherit ab inputs mkFlake pkgs;
       inherit (products) packages;
     };
     formatter.${system} = pkgs.alejandra;

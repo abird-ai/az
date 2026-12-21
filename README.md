@@ -7,19 +7,19 @@ contain a deployment inventory or manage a fleet by itself.
 
 ## Use the framework
 
-For a flake input named `ab`, the static registry is `inputs.ab.lib`. Bind it to
+For a flake input named `az`, the static registry is `inputs.az.lib`. Bind it to
 the caller's package set as needed:
 
 ```nix
 {inputs, pkgs}: let
-  ab = inputs.ab.lib.forPkgs {pkgs = pkgs;};
+  ab = inputs.az.lib.forPkgs {pkgs = pkgs;};
 in {
   imports = [ab.services.kache.module];
 }
 ```
 
-Use `inputs.ab.lib.core.mk` for the portable package-author surface or
-`inputs.ab.lib.withRepository` for explicit repository bindings. Inventory,
+Use `inputs.az.lib.core.mk` for the portable package-author surface or
+`inputs.az.lib.withRepository` for explicit repository bindings. Inventory,
 deployment authority and package overlays belong to the consumer. A sibling
 checkout is not required. Pin a reviewed release by its full revision.
 
@@ -29,9 +29,44 @@ the packages and their metadata intact in `packages.stdPackages`. Format and
 lint tasks use `packages.localPackages`, which excludes external entries, their
 aliases and their tooling. Run source operations in the provider’s checkout.
 
+### Assemble a repository
+
+`az.lib.mkFlake` binds one repository to the caller's inputs. A package-only
+flake needs Nixpkgs, flake-utils and a manifest, not an inventory or scripts:
+
+```nix
+outputs = inputs @ {az, ...}:
+  az.lib.mkFlake {
+    inputs = inputs;
+    repository = {
+      root = ./.;
+      manifest = import ./pkgs/manifest.nix;
+    };
+  };
+```
+
+- `repository` uses the `withRepository` contract. Add `tasks` for formatting,
+  lint and maintenance, and `externalPackagesFor` for upstream packages.
+- The default overlays install the toolchains followed by the repository
+  packages. Supply `overlays = {inputs, toolchains, packages}: ...;` to place
+  local overlays before, between or after them. `moduleSystem` selects the
+  platform for module exports independently of the system being deployed.
+- `devShells` and `extendedChecks` take `{system, pkgs, packageSet, tasks}`.
+  `checks` receives the repository check arguments plus the host context,
+  per-system outputs, standard outputs and package constructor for alternate
+  package sets. Reference sibling checks lazily, not during registration.
+- Add `fleet` for NixOS and deployment outputs. Pass `config`, an `inventory`
+  (attribute set or function of canonical stacks) and a `hosts` function of
+  effective stacks, machine profiles and `mkNixosSystem`. Options include
+  `profiles`, `defaultProfile`, `inputSets`, `phaseDirectory`,
+  `resourceForPlacement` and `images`. The image builder receives the same
+  hosts, not a second evaluation. The consumer owns those declarations. AZ
+  resolves placements, assembles module arguments and publishes lazy deployment
+  plans.
+
 ### Standalone consumers
 
-Use `ab = inputs.ab.lib;` for named resources before binding a package set.
+Use `ab = inputs.az.lib;` for named resources before binding a package set.
 Examples: `ab.repo.update.bash`, `ab.services.analytics.umami.compose`,
 `ab.services.stalwart.scripts.helper` and `ab.runtime.incus.images`. For an
 installed product, use its package, e.g. `packages.${system}.nixbot.completion`.
@@ -48,10 +83,10 @@ deployment metadata, never a bundled client. See
 
 ## Use the products
 
-For a pinned input, forward `inputs.ab.packages.${system}` entries `az-cli`,
+For a pinned input, forward `inputs.az.packages.${system}` entries `az-cli`,
 `az-agent` and `nixbot` directly. Expose the same derivations to the NixOS
-package set for the defaults in `inputs.ab.nixosModules.az-agent` and
-`inputs.ab.nixosModules.nixbot`. The latter's optional age identity management
+package set for the defaults in `inputs.az.nixosModules.az-agent` and
+`inputs.az.nixosModules.nixbot`. The latter's optional age identity management
 requires the consumer's age module. The controller module remains available as
 `ab.services.az.module` on the bound registry.
 

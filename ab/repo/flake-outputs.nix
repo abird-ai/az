@@ -52,17 +52,18 @@ in rec {
     packageSet = available packageOutputs.packages;
     rootAppSet = available packageOutputs.rootApps;
     checks = checksFor pkgs ab;
-    tasks = ab.repo.tasks;
+    tasks = ab.repo.tasks or {};
     apps = mkApps {
       rootApps = rootAppSet;
-      inherit tasks;
+      tasks = ab.repo.tasks or null;
     };
-    packages = packageSet // tasks.packages;
+    packages = packageSet // (tasks.packages or {});
     nixosModules = moduleAttrsFor ab packageOutputs.packages;
-  in {
-    inherit apps checks nixosModules packages tasks;
-    inherit (tasks) formatter;
-  };
+  in
+    {
+      inherit apps checks nixosModules packages tasks;
+    }
+    // lib.optionalAttrs (tasks ? formatter) {inherit (tasks) formatter;};
 
   outputsFor = systems:
     lib.genAttrs systems (system: withPkgs (pkgsFor system));
@@ -70,9 +71,11 @@ in rec {
   standardOutputsFrom = systems: outputsBySystem:
     flakeUtils.lib.eachSystem systems (system: let
       outputs = outputsBySystem.${system};
-    in {
-      inherit (outputs) apps checks formatter packages;
-    });
+    in
+      {
+        inherit (outputs) apps checks packages;
+      }
+      // lib.optionalAttrs (outputs ? formatter) {inherit (outputs) formatter;});
 
   standardOutputsFor = systems:
     standardOutputsFrom systems (outputsFor systems);
