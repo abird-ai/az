@@ -17,6 +17,7 @@ pub mod deploy;
 pub mod engine;
 pub mod environment;
 pub mod forced_command;
+pub mod graph;
 pub mod health;
 pub mod health_runtime;
 pub mod host_runtime;

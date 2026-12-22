@@ -143,7 +143,7 @@
 in
   {
     inherit nixbot nixosConfigurations;
-    az = azApi;
+    az = azApi // lib.optionalAttrs (fleet ? deployment) {fleet = fleet.deployment;};
   }
   // lib.optionalAttrs (fleet ? images) {
     nixosImages = fleet.images (systems // {hosts = nixosConfigurations;});

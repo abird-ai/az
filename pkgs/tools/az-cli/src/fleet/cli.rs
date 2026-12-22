@@ -255,6 +255,7 @@ pub fn help_message(arguments: &[String]) -> Option<clap::Error> {
         return None;
     };
     fleet_command()
+        .after_help("Local deployment declarations:\n  az fleet targets|stacks|bindings|graph [--manifest PATH | --flake DIR]\n  az fleet plan --flake DIR [--host NAME]\n  az fleet plan|status|run|deploy --manifest PATH\n  az fleet status|run|deploy --flake DIR\n  az fleet graph --help")
         .try_get_matches_from(std::iter::once("fleet").chain(args.iter().map(String::as_str)))
         .err()
         .filter(|error| error.kind() == clap::error::ErrorKind::DisplayHelp)
@@ -319,7 +320,8 @@ fn fleet_command() -> Command {
         .subcommand(Command::new("run").about("Run infrastructure and host deployment phases"))
         .subcommand(
             Command::new("plan")
-                .about("Inspect deployment transitions without building or activating"),
+                .about("Inspect deployment transitions without building or activating")
+                .after_help("For local NixOS derivations without host access: az fleet plan --flake DIR --help"),
         )
         .subcommand(
             Command::new("status").about(

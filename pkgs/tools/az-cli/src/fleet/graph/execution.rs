@@ -1,0 +1,276 @@
+//! Serial execution of the selected DAG. Facts are invocation-local, never a saved approval.
+
+mod artifact;
+mod host;
+mod terraform;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, ensure};
+use serde::Serialize;
+use serde_json::Value;
+
+use super::flake::Flake;
+use super::manifest::{DeploymentSpec, Implementation, OutputType};
+use super::{Authority, Graph, Node};
+
+pub(super) type Values = BTreeMap<String, Value>;
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(super) enum Mode {
+    Plan,
+    Status,
+    Run,
+    Deploy,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Outcome {
+    Current,
+    Changed,
+    Planned,
+    Drift,
+    Unobserved,
+    Waiting,
+    NeedsGrant,
+    NotReady,
+}
+
+// Only this coordinator calls commit. A driver owns its prepared plan, state
+// locks and private inputs until all consumers have finished.
+trait Driver {
+    fn assess(&mut self, inputs: &Values) -> Result<Option<Values>>;
+    fn commit(&mut self) -> Result<()>;
+    fn verify(&mut self) -> Result<Values>;
+}
+
+struct Owner<'a> {
+    driver: Box<dyn Driver + 'a>,
+    outputs: Option<Values>,
+}
+
+impl OutputType {
+    fn accepts(self, value: &Value) -> bool {
+        match self {
+            Self::String => value.is_string(),
+            Self::Path => value.as_str().is_some_and(|p| Path::new(p).is_absolute()),
+            Self::Number => value.is_number(),
+            Self::Bool => value.is_boolean(),
+        }
+    }
+}
+
+fn dependencies<'a>(node: &Node<'a>) -> BTreeSet<&'a str> {
+    node.requires
+        .iter()
+        .map(String::as_str)
+        .chain(node.inputs.values().map(|i| i.from))
+        .collect()
+}
+
+fn bind(node: &Node<'_>, owners: &BTreeMap<&str, Owner<'_>>) -> Result<Values> {
+    node.inputs
+        .iter()
+        .map(|(&key, input)| {
+            let value = owners[input.from]
+                .outputs
+                .as_ref()
+                .and_then(|values| values.get(input.output))
+                .with_context(|| {
+                    format!("missing verified output {}.{}", input.from, input.output)
+                })?;
+            ensure!(
+                input.kind.accepts(value),
+                "wrong type for {}.{}",
+                input.from,
+                input.output
+            );
+            Ok((key.to_owned(), value.clone()))
+        })
+        .collect()
+}
+
+fn revalidate(deps: &BTreeSet<&str>, owners: &mut BTreeMap<&str, Owner<'_>>) -> Result<()> {
+    for id in deps {
+        let owner = owners.get_mut(*id).expect("selected prerequisite");
+        let fresh = owner
+            .driver
+            .verify()
+            .with_context(|| format!("{id}: cannot confirm prerequisite"))?;
+        ensure!(
+            Some(&fresh) == owner.outputs.as_ref(),
+            "{id}: stale producer outputs; replan"
+        );
+    }
+    Ok(())
+}
+
+pub(super) fn execute(
+    spec: &DeploymentSpec,
+    graph: &mut Graph<'_>,
+    source: Option<&Flake<'_>>,
+    nix: &Path,
+    mode: Mode,
+) -> Result<()> {
+    let mut owners = BTreeMap::new();
+    let mut directories = BTreeSet::new();
+    // Resolve capabilities and acquire all local root locks before the first
+    // mutation. Never discover tools for targets outside the selection.
+    for node in &graph.targets {
+        let id = node.id;
+        let target = &spec.targets[id];
+        let driver: Box<dyn Driver + '_> = match &target.implementation {
+            Implementation::Terraform(root) => {
+                ensure!(
+                    mode != Mode::Deploy
+                        || node.selection == "root"
+                        || node.authority != Authority::Granted,
+                    "{id}: deploy cannot apply upstream infrastructure; use run"
+                );
+                let path = root
+                    .directory
+                    .canonicalize()
+                    .with_context(|| format!("{id}: Terraform root"))?;
+                ensure!(
+                    directories.insert(path.clone()),
+                    "{id}: duplicate Terraform directory"
+                );
+                Box::new(terraform::Project::new(root, path, &target.outputs)?)
+            }
+            Implementation::Artifact { package, .. } => {
+                ensure!(
+                    target.bindings().next().is_none(),
+                    "{id}: Nix package inputs must be pinned before evaluation"
+                );
+                Box::new(artifact::Package::new(
+                    &spec.base,
+                    nix,
+                    package,
+                    &target.outputs,
+                )?)
+            }
+            Implementation::Nixos {
+                configuration,
+                connection,
+            } => {
+                ensure!(
+                    target.outputs.is_empty()
+                        && node.inputs.keys().all(|&k| k == "connection.host"),
+                    "{id}: only connection.host may be resolved at runtime for NixOS"
+                );
+                Box::new(host::Host::new(
+                    node,
+                    configuration,
+                    connection,
+                    spec,
+                    source,
+                    nix,
+                    mode,
+                )?)
+            }
+        };
+        owners.insert(
+            id,
+            Owner {
+                driver,
+                outputs: None,
+            },
+        );
+    }
+
+    for node in &mut graph.targets {
+        let id = node.id;
+        let deps = dependencies(node);
+        if deps.iter().any(|d| owners[d].outputs.is_none()) {
+            node.outcome = Some(Outcome::Waiting);
+            continue;
+        }
+        revalidate(&deps, &mut owners)?;
+        let inputs = bind(node, &owners)?;
+        eprintln!("{id}: checking {}", node.kind);
+        let current = owners
+            .get_mut(id)
+            .unwrap()
+            .driver
+            .assess(&inputs)
+            .with_context(|| format!("{id}: assess {}", node.kind))?;
+        let outputs = if let Some(values) = current {
+            node.outcome = Some(Outcome::Current);
+            values
+        } else if mode == Mode::Status {
+            node.outcome = Some(Outcome::Drift);
+            continue;
+        } else if mode == Mode::Plan {
+            node.outcome = Some(if node.kind == "nixos" {
+                Outcome::Unobserved
+            } else {
+                Outcome::Planned
+            });
+            continue;
+        } else if node.authority != Authority::Granted {
+            node.outcome = Some(Outcome::NeedsGrant);
+            continue;
+        } else {
+            // An upstream change invalidates even a previously prepared plan.
+            revalidate(&deps, &mut owners)?;
+            let owner = owners.get_mut(id).unwrap();
+            eprintln!("{id}: {}", node.operation);
+            owner.driver.commit().with_context(|| {
+                format!(
+                    "{id}: {} failed or unconfirmed; inspect before retry",
+                    node.operation
+                )
+            })?;
+            let values = owner
+                .driver
+                .verify()
+                .with_context(|| format!("{id}: change not verified; inspect before retry"))?;
+            node.outcome = Some(Outcome::Changed);
+            values
+        };
+        let target = &spec.targets[id];
+        for (name, kind) in &target.outputs {
+            ensure!(
+                outputs.get(name).is_some_and(|v| kind.accepts(v)),
+                "{id}: missing or invalid declared output {name}"
+            );
+        }
+        if let Implementation::Terraform(root) = &target.implementation
+            && let Some(name) = &root.readiness
+            && outputs[name] != true
+        {
+            node.outcome = Some(Outcome::NotReady);
+            continue;
+        }
+        owners.get_mut(id).unwrap().outputs = Some(outputs);
+    }
+    Ok(())
+}
+
+fn program(name: &str) -> Result<PathBuf> {
+    use std::os::unix::fs::PermissionsExt;
+    let key = format!("AZ_{}", name.to_ascii_uppercase());
+    let executable = |path: &Path| {
+        path.is_absolute()
+            && path
+                .metadata()
+                .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+    };
+    // The native transport and nix copy both use the ssh on PATH.
+    if name != "ssh"
+        && let Some(path) = std::env::var_os(&key)
+    {
+        let path = PathBuf::from(path);
+        ensure!(
+            executable(&path),
+            "{key} must point to an absolute executable"
+        );
+        return Ok(path);
+    }
+    std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
+        .map(|dir| dir.join(name))
+        .find(|path| executable(path))
+        .with_context(|| format!("selected target requires {name} on PATH"))
+}

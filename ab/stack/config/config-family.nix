@@ -31,6 +31,7 @@
     "access"
     "activeEndpointGroup"
     "dependencies"
+    "deployment"
     "dnsRouteDomains"
     "domain"
     "domainNames"

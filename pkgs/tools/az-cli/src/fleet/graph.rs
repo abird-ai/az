@@ -1,0 +1,316 @@
+//! Deployment selection and ordering are pure; only explicit actions use drivers.
+
+mod commands;
+mod execution;
+mod flake;
+mod manifest;
+mod status;
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use anyhow::{Context, Result, bail, ensure};
+use serde::Serialize;
+
+pub use commands::dispatch;
+use manifest::{DeploymentSpec, OutputType};
+
+use super::inventory::{DeployMode, Host};
+use super::preparation::select_inventory;
+use super::selection::validate_dependency_policies;
+
+#[derive(Serialize)]
+struct Graph<'a> {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    inspection_only: bool,
+    roots: BTreeSet<&'a str>,
+    targets: Vec<Node<'a>>,
+}
+
+#[derive(Clone, Copy, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Authority {
+    Imported,
+    NotGranted,
+    Granted,
+}
+
+impl Authority {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Imported => "check only (outside scope)",
+            Self::NotGranted => "not granted",
+            Self::Granted => "granted for this invocation",
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct Node<'a> {
+    id: &'a str,
+    #[serde(rename = "type")]
+    kind: &'static str,
+    selection: &'static str,
+    operation: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rollback_of: Option<String>,
+    authority: Authority,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    outcome: Option<execution::Outcome>,
+    requires: &'a BTreeSet<String>,
+    after: Vec<&'a str>,
+    inputs: BTreeMap<&'a str, Input<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nixos: Option<flake::SystemPlan<'a>>,
+}
+
+#[derive(Serialize)]
+struct Input<'a> {
+    from: &'a str,
+    output: &'a str,
+    #[serde(rename = "type")]
+    kind: OutputType,
+}
+
+fn scope(id: &str) -> Option<&str> {
+    id.split_once('/').map(|(scope, _)| scope)
+}
+
+fn skipped(host: &Host) -> bool {
+    host.skip || host.deploy == DeployMode::Skip
+}
+
+impl DeploymentSpec {
+    fn graph<'a>(
+        &'a self,
+        requested: &'a [String],
+        stack: Option<&str>,
+        grants: &[String],
+    ) -> Result<Graph<'a>> {
+        ensure!(
+            !self.inspection_only || grants.is_empty(),
+            "inspection-only projection cannot grant authority"
+        );
+        let mut allowed_hosts = None;
+        let roots: BTreeSet<_> = if let Some(stack) = stack {
+            let Some(roots) = self.stacks.get(stack) else {
+                bail!("unknown stack {stack}");
+            };
+            roots.iter().map(String::as_str).collect()
+        } else if !requested.is_empty() {
+            requested.iter().map(String::as_str).collect()
+        } else if let Some(inventory) = &self.inventory {
+            let selection = select_inventory(inventory, &Default::default())?;
+            allowed_hosts = Some(selection.ordered.into_iter().collect::<BTreeSet<_>>());
+            selection
+                .direct
+                .iter()
+                .filter_map(|id| inventory.hosts.get_key_value(id))
+                .filter(|(_, host)| !skipped(host))
+                .map(|(id, _)| id.as_str())
+                .collect()
+        } else {
+            self.roots.iter().map(String::as_str).collect()
+        };
+        ensure!(
+            !roots.is_empty(),
+            "no deployment roots; select --target or declare roots"
+        );
+        for &root in &roots {
+            ensure!(self.targets.contains_key(root), "unknown target {root}");
+        }
+
+        let (local, selected) = self.select(&roots);
+        if let Some(inventory) = &self.inventory {
+            if let Some(allowed) = allowed_hosts {
+                // Hard edges must not silently undo host or group exclusions.
+                for &id in &selected {
+                    ensure!(
+                        allowed.contains(id),
+                        "required host {id} is excluded by host selection"
+                    );
+                }
+            } else {
+                // Explicit graph IDs are literal, never patterns (even a host named "all").
+                for &id in &roots {
+                    ensure!(
+                        !skipped(&inventory.hosts[id]),
+                        "cannot select skipped host {id}"
+                    );
+                }
+                validate_dependency_policies(inventory, &selected)?;
+            }
+        }
+        // Grants constrain an already resolved selection. They must never expand it.
+        let mut allowed = BTreeSet::new();
+        let mut rollback = None;
+        for grant in grants {
+            let (action, id) = grant
+                .split_once(':')
+                .context("expected --allow OPERATION:ID")?;
+            let id = if action == "rollback" {
+                let (host, run) = id.rsplit_once(':').context("expected rollback:ID:RUN")?;
+                ensure!(
+                    grants.len() == 1
+                        && requested.len() == 1
+                        && requested[0] == host
+                        && run.len() == 32
+                        && run.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "rollback requires one exact host selection and a single rollback:ID:RUN grant"
+                );
+                rollback = Some((host, run));
+                host
+            } else {
+                id
+            };
+            ensure!(
+                selected.contains(id),
+                "{id}: grant is outside the selection"
+            );
+            ensure!(
+                local.contains(id),
+                "{id}: imported target is check-only; select it independently in its own scope"
+            );
+            ensure!(
+                self.targets[id].operation() == action
+                    || (action == "rollback" && self.targets[id].configuration().is_some()),
+                "{id}: expected {} grant",
+                self.targets[id].operation()
+            );
+            ensure!(allowed.insert(id), "duplicate grant for {id}");
+        }
+        let order = self.order(&selected)?;
+        let mut targets = Vec::with_capacity(order.len());
+        for id in order {
+            let target = &self.targets[id];
+            let rollback_of = rollback
+                .filter(|(host, _)| *host == id)
+                .map(|(_, run)| run.to_owned());
+            targets.push(Node {
+                id,
+                kind: target.kind(),
+                operation: if rollback_of.is_some() {
+                    "rollback"
+                } else {
+                    target.operation()
+                },
+                rollback_of,
+                outcome: None,
+                authority: if allowed.contains(id) {
+                    Authority::Granted
+                } else if local.contains(id) {
+                    Authority::NotGranted
+                } else {
+                    Authority::Imported
+                },
+                selection: if roots.contains(id) {
+                    "root"
+                } else if local.contains(id) {
+                    "dependency"
+                } else {
+                    "check_only"
+                },
+                requires: &target.requires,
+                nixos: None,
+                after: target
+                    .after
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|dep| selected.contains(dep))
+                    .collect(),
+                inputs: target
+                    .bindings()
+                    .map(|(key, binding)| {
+                        (
+                            key,
+                            Input {
+                                from: &binding.from,
+                                output: &binding.output,
+                                kind: self.targets[&binding.from].outputs[&binding.output],
+                            },
+                        )
+                    })
+                    .collect(),
+            });
+        }
+        Ok(Graph {
+            inspection_only: self.inspection_only,
+            roots,
+            targets,
+        })
+    }
+
+    fn select<'a>(&'a self, roots: &BTreeSet<&'a str>) -> (BTreeSet<&'a str>, BTreeSet<&'a str>) {
+        // Traverse within each requested scope first. Imports and their dependencies
+        // are check-only unless independently reached from a root in their own scope.
+        let mut local = BTreeSet::new();
+        let mut imports = Vec::new();
+        let mut pending: Vec<_> = roots.iter().copied().collect();
+        while let Some(id) = pending.pop() {
+            if local.insert(id) {
+                for dep in self.targets[id].hard_edges() {
+                    if scope(id) == scope(dep) {
+                        pending.push(dep);
+                    } else {
+                        imports.push(dep.as_str());
+                    }
+                }
+            }
+        }
+        let mut selected = local.clone();
+        while let Some(id) = imports.pop() {
+            if selected.insert(id) {
+                imports.extend(self.targets[id].hard_edges().map(String::as_str));
+            }
+        }
+
+        (local, selected)
+    }
+
+    fn order<'a>(&'a self, selected: &BTreeSet<&'a str>) -> Result<Vec<&'a str>> {
+        // Only now may ordering edges participate. Count each predecessor once,
+        // even if it supplies several outputs and is also explicitly required.
+        let mut dependents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let mut remaining = BTreeMap::new();
+        let mut ready = BTreeSet::new();
+        for &id in selected {
+            let target = &self.targets[id];
+            let predecessors: BTreeSet<_> = target
+                .hard_edges()
+                .chain(&target.after)
+                .map(String::as_str)
+                .filter(|dep| selected.contains(dep))
+                .collect();
+            if predecessors.is_empty() {
+                ready.insert(id);
+            } else {
+                remaining.insert(id, predecessors.len());
+                for dep in predecessors {
+                    dependents.entry(dep).or_default().push(id);
+                }
+            }
+        }
+        let mut ordered = Vec::with_capacity(selected.len());
+        // Keep a stable barrier between dependency waves, even with one worker.
+        while !ready.is_empty() {
+            for id in std::mem::take(&mut ready) {
+                ordered.push(id);
+                for &dependent in dependents.get(id).into_iter().flatten() {
+                    let count = remaining.get_mut(dependent).expect("registered dependent");
+                    *count -= 1;
+                    if *count == 0 {
+                        ready.insert(dependent);
+                    }
+                }
+            }
+        }
+        if ordered.len() != selected.len() {
+            let blocked: Vec<_> = remaining
+                .into_iter()
+                .filter(|(_, count)| *count > 0)
+                .map(|(id, _)| id)
+                .collect();
+            bail!("dependency cycle blocks: {}", blocked.join(", "));
+        }
+        Ok(ordered)
+    }
+}

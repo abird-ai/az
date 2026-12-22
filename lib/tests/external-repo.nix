@@ -33,7 +33,7 @@
       };
     }
   ];
-  consumer = selected.mkFlake {
+  consumerArgs = {
     inputs = {inherit (inputs) nixpkgs flake-utils;};
     systems = [system];
     repository = {inherit (repository) root manifest;};
@@ -51,7 +51,75 @@
         pkgs.hello;
     };
   };
+  consumer = selected.mkFlake consumerArgs;
   published = consumer.packages.${system};
+
+  # A placement and a canonical stack share one deployment owner.
+  deployment = {
+    roots = ["api"];
+    targets.api = {
+      type = "terraform";
+      directory = "infra/api";
+    };
+  };
+  config = selected.repo.config {
+    shared = {};
+    families.test = selected.stack.config.family {
+      accountData = {
+        rawUserdata = {};
+        rawGroupData = {};
+      };
+      defaults = {
+        org = "test";
+        identitySuffix = "example.test";
+        fabric.addressBases.ipv4 = "10.10";
+        secrets.directory = "/fixture/secrets";
+        secrets.labelRoot = "fixture/secrets";
+      };
+      stackDefinitions.demo = {
+        env = "test";
+        domain = "example.test";
+        internalDomain = "example.internal";
+        activeEndpointGroup = "live";
+        enableExternalConnectors = false;
+        network = {
+          subnetId = 1;
+          priority = 1;
+        };
+        instances.proxy = {};
+        endpointGroups.live.weight = 1;
+        tunnels = {};
+        deployment = deployment;
+      };
+      placementScopes.demo-live = {
+        stack = "demo";
+        placement = "live";
+      };
+      registryFor = _: {
+        roles.proxy = {
+          host = "web";
+          octet = 20;
+        };
+        services = {};
+        domains = {};
+        limits = {};
+        tunnelDomains = [];
+      };
+    };
+    families.other = selected.stack.config.prebuiltFamily {stacks.other.name = "other";};
+  };
+  withFleet = attrs:
+    selected.mkFlake (consumerArgs
+      // {
+        fleet =
+          {
+            config = config;
+            inventory = throw "graph evaluated host inventory";
+            hosts = throw "graph evaluated NixOS systems";
+          }
+          // attrs;
+      });
+  projected = withFleet {inherit (config) deployment;};
 
   packageSet = fixture.packages.packages;
   base = packageSet.base;
@@ -61,6 +129,14 @@
   repoCheck = fixture.checks.external-repository;
 in
   assert !(consumer ? nixosConfigurations || consumer ? formatter || consumer ? nixbot || consumer ? az);
+  assert !((withFleet {}).az ? fleet);
+  assert projected.az ? serviceBindingsFor && projected.nixbot ? plans;
+  assert !(config.scopeStacks.demo-live ? deployment);
+  assert projected.az.fleet
+  == {
+    schemaVersion = 1;
+    stacks.demo = deployment;
+  };
   assert (selected.forPkgs {pkgs = pkgs;}).repo.root == repository.root;
   assert consumer.checks.${system}.local.drvPath == pkgs.hello.drvPath;
   assert published.fixture-dependent.fixture.drvPath == published.fixture-alias.drvPath;

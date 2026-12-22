@@ -70,6 +70,662 @@ fn deploy_help_exposes_recovery_without_resuming_or_loading_defaults() {
     }
 }
 
+fn inspect_graph(root: &Path, args: &[&str]) -> serde_json::Value {
+    let output = Command::new(env!("CARGO_BIN_EXE_az"))
+        .current_dir(root)
+        .env_clear()
+        .env("PATH", "/absent")
+        .env("NIXBOT_STATE_LOCK_TIMEOUT", "invalid")
+        .env("AZ_CONFIG", "/absent")
+        .env("AZ_NIX", root.join("nix"))
+        .env("AZ_TOFU", root.join("tofu"))
+        .args(["--json", "fleet"])
+        .args(args)
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|_| panic!("expected one JSON report: {output:?}"));
+    assert_eq!(report["schema_version"], 1);
+    assert_eq!(report["ok"], output.status.success(), "{report}");
+    report
+}
+
+#[test]
+fn standalone_graph_selects_dependencies_before_ordering_without_host_defaults() {
+    let root = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| inspect_graph(root.path(), args);
+    fs::write(
+        root.path().join("az.toml"),
+        r#"
+version = 1
+roots = ["production/worker"]
+
+[stacks.platform.targets.edge]
+type = "terraform"
+directory = "tf/edge"
+requires = ["dns"]
+
+[stacks.platform.targets.dns]
+type = "terraform"
+directory = "tf/dns"
+outputs.address = "string"
+
+[stacks.production]
+roots = ["worker", "www"]
+
+[stacks.production.targets.www]
+type = "nixos"
+configuration = "api"
+connection.host = { from = "platform/dns", output = "address" }
+
+[stacks.production.targets.bundle]
+type = "artifact"
+builder = "nix"
+package = "worker"
+outputs.bundle_path = "path"
+
+[stacks.production.targets.worker]
+type = "terraform"
+categories = ["custom", "edge"]
+resources = ["api"]
+services = ["endpoint"]
+provider = "edge-account"
+directory = "worker"
+requires = ["platform/edge", "bundle"]
+after = ["www"]
+inputs.code = { from = "bundle", output = "bundle_path", type = "path" }
+"#,
+    )
+    .unwrap();
+
+    let targets = run(&["targets"]);
+    assert_eq!(
+        targets["result"]["targets"][3]["categories"],
+        serde_json::json!(["custom", "edge"])
+    );
+    assert_eq!(
+        run(&["stacks"])["result"]["stacks"]["production"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    let branch = run(&["graph"]);
+    assert_eq!(branch, run(&["graph", "--target", "production/worker"]));
+    assert_eq!(branch, run(&["graph", "--resource", "production/api"]));
+    assert_eq!(branch, run(&["graph", "--service", "production/endpoint"]));
+    assert_eq!(run(&["graph", "--service", "endpoint"])["ok"], false);
+    assert_eq!(
+        run(&["graph", "--resource", "production/endpoint"])["ok"],
+        false
+    );
+    assert_eq!(
+        run(&[
+            "graph",
+            "--resource",
+            "production/api",
+            "--allow",
+            "apply:production/api"
+        ])["ok"],
+        false
+    );
+    let bindings = run(&["bindings"]);
+    let service = &bindings["result"]["bindings"][1];
+    assert_eq!(service["id"], "production/endpoint");
+    assert_eq!(service["target"], "production/worker");
+    assert_eq!(service["provider"], "edge-account");
+    assert_eq!(service["operation"], "apply");
+    let nodes = branch["result"]["targets"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{branch}"));
+    assert_eq!(
+        nodes
+            .iter()
+            .map(|n| n["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        [
+            "platform/dns",
+            "production/bundle",
+            "platform/edge",
+            "production/worker"
+        ]
+    );
+    assert_eq!(nodes[0]["selection"], "check_only");
+    assert_eq!(nodes[1]["selection"], "dependency");
+    assert_eq!(nodes[2]["selection"], "check_only");
+    assert_eq!(nodes[3]["selection"], "root");
+    assert_eq!(nodes[3]["after"], serde_json::json!([]));
+    assert_eq!(nodes[3]["inputs"]["code"]["from"], "production/bundle");
+    assert_eq!(nodes[0]["authority"], "imported");
+    assert_eq!(nodes[3]["authority"], "not_granted");
+    for denied in [
+        "apply:platform/edge",
+        "apply:platform/dns",
+        "apply:production/bundle",
+        "activate:production/www",
+        "apply:*",
+    ] {
+        assert_eq!(run(&["graph", "--allow", denied])["ok"], false, "{denied}");
+    }
+    let scoped = run(&[
+        "graph",
+        "--target",
+        "production/worker",
+        "--target",
+        "platform/edge",
+        "--allow",
+        "apply:platform/edge",
+        "--allow",
+        "build:production/bundle",
+    ]);
+    let scoped = &scoped["result"]["targets"];
+    assert_eq!(scoped[0]["authority"], "not_granted");
+    assert_eq!(scoped[1]["authority"], "granted");
+    assert_eq!(scoped[2]["authority"], "granted");
+    assert_eq!(scoped[3]["authority"], "not_granted");
+
+    let all = run(&["graph", "--stack", "production"]);
+    assert_eq!(
+        all,
+        run(&[
+            "graph",
+            "--target",
+            "production/worker",
+            "--target",
+            "production/www"
+        ])
+    );
+    // Changing labels and switching formats must not alter selection or order.
+    let source = fs::read_to_string(root.path().join("az.toml")).unwrap();
+    let mut json: serde_json::Value = toml::from_str(&source).unwrap();
+    json["stacks"]["production"]["targets"]["worker"]["categories"] = serde_json::json!([]);
+    fs::write(root.path().join("other.json"), json.to_string()).unwrap();
+    assert_eq!(
+        all,
+        run(&["graph", "--manifest", "other.json", "--stack", "production"])
+    );
+    let reversal = "rollback:production/www:0123456789abcdef0123456789abcdef";
+    let reverse = run(&["graph", "--target", "production/www", "--allow", reversal]);
+    assert_eq!(reverse["result"]["targets"][1]["operation"], "rollback");
+    assert_eq!(reverse["result"]["targets"][0]["authority"], "imported");
+    assert_eq!(
+        run(&["graph", "--stack", "production", "--allow", reversal])["ok"],
+        false
+    );
+    assert_eq!(
+        run(&[
+            "graph",
+            "--target",
+            "production/www",
+            "--allow",
+            reversal,
+            "--allow",
+            "activate:production/www"
+        ])["ok"],
+        false
+    );
+    let host = run(&["graph", "--target", "production/www"]);
+    assert_eq!(host["result"]["targets"][0]["id"], "platform/dns");
+    let nodes = all["result"]["targets"].as_array().unwrap();
+    assert_eq!(nodes.len(), 5);
+    assert_eq!(nodes[3]["inputs"]["connection.host"]["type"], "string");
+    assert_eq!(nodes[4]["after"][0], "production/www");
+
+    json["inspectionOnly"] = true.into();
+    fs::write(root.path().join("other.json"), json.to_string()).unwrap();
+    assert_eq!(
+        run(&["graph", "--manifest", "other.json"])["result"]["inspection_only"],
+        true
+    );
+    for action in ["plan", "status", "deploy", "run"] {
+        let refused = run(&[action, "--manifest", "other.json"]);
+        assert!(
+            refused["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("inspection-only"),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn standalone_graph_rechecks_exports_before_applying_the_saved_plan() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    for project in ["base", "route"] {
+        fs::create_dir(dir.join(project)).unwrap();
+    }
+    fs::write(
+        dir.join("az.toml"),
+        r#"
+version = 1
+roots = ["route"]
+[targets.base]
+type = "terraform"
+directory = "base"
+outputs.endpoint = "string"
+[targets.route]
+type = "terraform"
+directory = "route"
+services = ["edge"]
+inputs.address = {from="base", output="endpoint"}
+"#,
+    )
+    .unwrap();
+    executable(
+        &dir.join("tofu"),
+        r#"#!/bin/sh
+set -eu
+case "$1" in
+    init) test "$3" = -lockfile=readonly ;;
+    plan)
+        case "$PWD" in */base) exit 0 ;; esac
+        if test -f applied; then exit 0; fi
+        test "$4" = -lock=true
+        read -r input < "${5#-var-file=}" || test -n "$input"
+        test "$input" = '{"address":"internal.invalid"}'
+        printf '%s\n' prepared > "${6#-out=}"
+        if test -f ../stale; then : > ../changed; fi
+        exit 2 ;;
+    output)
+        address=internal.invalid
+        if test -f ../changed; then address=stale.invalid; fi
+        printf '{"endpoint":{"sensitive":false,"value":"%s"}}\n' "$address" ;;
+    apply)
+        test "$#" = 4
+        read -r plan < "$4"
+        test "$plan" = prepared
+        echo apply >> applied ;;
+    *) exit 1 ;;
+esac
+"#,
+    );
+    let invoke = || {
+        inspect_graph(
+            dir,
+            &[
+                "run",
+                "--manifest",
+                "az.toml",
+                "--service",
+                "edge",
+                "--allow",
+                "apply:route",
+            ],
+        )
+    };
+    fs::write(dir.join("stale"), "").unwrap();
+    let refused = invoke();
+    assert!(
+        refused["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("stale producer"),
+        "{refused}"
+    );
+    assert!(!dir.join("route/applied").exists());
+    for file in ["stale", "changed"] {
+        fs::remove_file(dir.join(file)).unwrap();
+    }
+    for expected in ["changed", "current"] {
+        let result = invoke();
+        assert_eq!(
+            result["result"]["targets"][1]["outcome"], expected,
+            "{result}"
+        );
+        assert!(!result.to_string().contains("internal.invalid"));
+    }
+    assert_eq!(
+        fs::read_to_string(dir.join("route/applied")).unwrap(),
+        "apply\n"
+    );
+}
+
+fn graph_evaluator(root: &Path) {
+    executable(
+        &root.join("nix"),
+        r#"#!/bin/sh
+set -eu
+test "$1 $2 $3 $4" = "eval --json .#. --apply"
+test -f flake.nix
+printf '%s\n' "$@" > args
+case "$5" in
+  *nixosConfigurations*)
+    read -r systems < systems
+    printf '%s\n' "$systems" ;;
+  *)
+    read -r graph < projection
+    printf '{"inventory":%s,"key":"fixture"}\n' "$graph" ;;
+esac
+"#,
+    );
+}
+
+#[test]
+fn flake_graph_reads_one_exact_output_and_never_falls_back_to_a_manifest() {
+    let root = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| inspect_graph(root.path(), args);
+    let dir = root.path().join("project");
+    fs::create_dir(&dir).unwrap();
+    fs::write(dir.join("flake.nix"), "{}").unwrap();
+    let body = r#""roots":["web"],"targets":{"web":{"type":"nixos","configuration":"web","connection":{"host":"web.example.test"}}}"#;
+    let manifest = format!(r#"{{"version":1,{body}}}"#);
+    fs::write(root.path().join("az.json"), &manifest).unwrap();
+    let local = run(&["graph"]);
+    assert_eq!(local["ok"], true, "{local}");
+    graph_evaluator(root.path());
+    let flake = || run(&["graph", "--flake", "project"]);
+    let projection = dir.join("projection");
+    fs::write(
+        &projection,
+        format!("{}\n", manifest.replace("\"version\"", "\"schemaVersion\"")),
+    )
+    .unwrap();
+    assert_eq!(flake(), local);
+    let args = fs::read_to_string(dir.join("args")).unwrap();
+    for flag in [
+        "--no-write-lock-file",
+        "--no-update-lock-file",
+        "allow-import-from-derivation\nfalse",
+        "accept-flake-config\nfalse",
+        "--max-jobs\n0",
+        "--builders\n\n",
+    ] {
+        assert!(args.contains(flag), "{args}");
+    }
+    assert_eq!(
+        run(&["graph", "--manifest", "az.json", "--flake", "project"])["ok"],
+        false
+    );
+    assert_eq!(run(&["graph", "--inventory", "nixbot"])["ok"], false);
+    for invalid in [
+        manifest.as_str(),
+        r#"{"hosts":{"web":{}},"schemaVersion":null}"#,
+        r#"{"hosts":{"web":{}},"targets":{"web":{}}}"#,
+        r#"{"hosts":{"web":{"deps":["missing"]}}}"#,
+        r#"{"hosts":{"web":{"target":""}}}"#,
+        r#"{"schemaVersion":2}"#,
+        r#"{"schemaVersion":1,"roots":["absent"]}"#,
+    ] {
+        fs::write(&projection, format!("{invalid}\n")).unwrap();
+        assert_eq!(flake()["ok"], false);
+    }
+}
+
+#[test]
+fn flake_graph_preserves_host_selection_and_exact_ids() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("flake.nix"), "{}").unwrap();
+    graph_evaluator(root.path());
+    let run = |args: &[&str]| inspect_graph(root.path(), args);
+    let project = |inventory: &serde_json::Value| {
+        fs::write(root.path().join("projection"), format!("{inventory}\n")).unwrap();
+    };
+    let mut hosts = serde_json::json!({
+        "config": {"defaultGroup":"public","hostDefaults":{"user":"ops"}},
+        "hosts": {
+            "web":{"target":"web.example.test","groups":["public"],"deps":["db"],"parent":"vm","after":["all"]},
+            "db":{}, "vm":{}, "all":{},
+            "old":{"groups":["public"],"skip":true},
+            "off":{"groups":["public"],"deploy":"skip"}
+        }
+    });
+    project(&hosts);
+    let default_graph = || run(&["graph", "--flake", "."]);
+    let exact = |id: &str| run(&["graph", "--flake", ".", "--target", id]);
+    let graph = default_graph();
+    assert_eq!(graph["ok"], true, "{graph}");
+    assert_eq!(graph, exact("web"));
+    assert_eq!(graph["result"]["roots"], serde_json::json!(["web"]));
+    let web = &graph["result"]["targets"][2];
+    assert_eq!(web["type"], "nixos");
+    assert_eq!(web["requires"], serde_json::json!(["db", "vm"]));
+    assert_eq!(web["after"], serde_json::json!([]));
+    assert!(!graph.to_string().contains("web.example.test"));
+    assert_eq!(
+        exact("all")["result"]["targets"].as_array().unwrap().len(),
+        1
+    );
+    for id in ["old", "off", "*"] {
+        assert_eq!(exact(id)["ok"], false);
+    }
+
+    hosts["hosts"]["db"]["groups"] = serde_json::json!(["-public"]);
+    project(&hosts);
+    let denied = default_graph();
+    assert!(
+        denied["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("excluded"),
+        "{denied}"
+    );
+    assert_eq!(exact("web"), graph);
+    hosts["hosts"]["db"]["deploy"] = "optional".into();
+    project(&hosts);
+    assert_eq!(exact("web")["ok"], false);
+    assert_eq!(run(&["targets", "--flake", "."])["ok"], true);
+}
+
+fn toplevel(id: &str) -> serde_json::Value {
+    serde_json::json!({
+        "drv": format!("/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-nixos-system-{id}.drv"),
+        "system": format!("/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-nixos-system-{id}")
+    })
+}
+
+#[test]
+fn flake_plan_resolves_only_selected_systems_without_host_runtime() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("flake.nix"), "{}").unwrap();
+    graph_evaluator(root.path());
+    fs::write(
+        root.path().join("projection"),
+        r#"{"hosts":{"web":{"target":"private.example","deps":["db"],"after":["other"]},"db":{},"other":{}}}
+"#,
+    ).unwrap();
+    let mut systems = serde_json::json!({"web":toplevel("web"),"db":toplevel("db")});
+    let resolve = |outputs: &serde_json::Value| {
+        fs::write(root.path().join("systems"), format!("{outputs}\n")).unwrap();
+        inspect_graph(root.path(), &["plan", "--host", "web", "--flake", "."])
+    };
+    let plan = resolve(&systems);
+    assert_eq!(plan["ok"], true, "{plan}");
+    assert!(!plan.to_string().contains("private.example"));
+    let nodes = &plan["result"]["targets"];
+    assert_eq!(nodes[0]["selection"], "dependency");
+    assert_eq!(nodes[0]["nixos"]["configuration"], "db");
+    assert_eq!(nodes[0]["nixos"]["drv_path"], systems["db"]["drv"]);
+    assert_eq!(nodes[1]["selection"], "root");
+    assert_eq!(nodes[1]["nixos"]["system_path"], systems["web"]["system"]);
+    assert_eq!(nodes[1]["nixos"]["transition"], "not_assessed");
+    assert!(nodes[1]["nixos"].get("comparison").is_none());
+    let args = fs::read_to_string(root.path().join("args")).unwrap();
+    assert!(args.contains(r#""db" = null;"#) && args.contains(r#""web" = null;"#));
+    assert!(!args.contains("other"));
+    assert!(args.contains("--max-jobs\n0") && args.contains("allow-import-from-derivation\nfalse"));
+    assert_eq!(
+        plan,
+        inspect_graph(root.path(), &["plan", "--flake=.", "--target", "web"])
+    );
+    assert_eq!(
+        inspect_graph(
+            root.path(),
+            &["plan", "--flake", ".", "--host", "web", "--stack", "bad"]
+        )["ok"],
+        false
+    );
+
+    systems["db"]["drv"] = "/not/a/derivation".into();
+    assert_eq!(resolve(&systems)["ok"], false);
+    systems["db"] = toplevel("db");
+    systems["web"]["system"] = "/nix/store/not-a-system".into();
+    assert_eq!(resolve(&systems)["ok"], false);
+    assert_eq!(
+        resolve(&serde_json::json!({"web":toplevel("web")}))["ok"],
+        false
+    );
+}
+
+#[test]
+fn flake_plan_compares_saved_generations_by_id_without_granting_admission() {
+    use serde_json::json;
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    fs::write(dir.join("flake.nix"), "{}").unwrap();
+    graph_evaluator(dir);
+    fs::write(
+        dir.join("projection"),
+        "{\"hosts\":{\"web\":{\"deps\":[\"db\"]},\"db\":{}}}\n",
+    )
+    .unwrap();
+    let systems = json!({"web":toplevel("web"),"db":toplevel("db")});
+    fs::write(dir.join("systems"), format!("{systems}\n")).unwrap();
+    let row = |host: &str| {
+        json!({
+            "host":host, "configuration":host, "transition":"observed",
+            "observed":{"current":systems[host]["system"],"profile":systems[host]["system"],
+                "agent":"not-for-display","missing_dispatcher":false,"polling":false,"attempt":null}
+        })
+    };
+    let run = |status: &serde_json::Value| {
+        fs::write(dir.join("status.json"), status.to_string()).unwrap();
+        inspect_graph(
+            dir,
+            &[
+                "plan",
+                "--flake",
+                ".",
+                "--host",
+                "web",
+                "--status-file",
+                "status.json",
+            ],
+        )
+    };
+    let mut status =
+        json!({"schema_version":1,"ok":true,"result":{"hosts":[row("web"),row("db")]}});
+    let old = toplevel("old");
+    status["result"]["hosts"][0]["observed"]["profile"] = old["system"].clone();
+    let plan = run(&status);
+    assert_eq!(plan["ok"], true, "{plan}");
+    let targets = &plan["result"]["targets"];
+    assert_eq!(targets[0]["nixos"]["comparison"]["change"], "unchanged");
+    assert_eq!(targets[0]["nixos"]["transition"], "not_assessed");
+    assert_eq!(targets[1]["nixos"]["comparison"]["change"], "profile_drift");
+    assert_eq!(
+        targets[1]["nixos"]["comparison"]["current"],
+        systems["web"]["system"]
+    );
+    assert!(!plan.to_string().contains("not-for-display"));
+
+    status["result"]["hosts"][0]["observed"]["current"] = old["system"].clone();
+    status["result"]["hosts"][1]["observed"]["missing_dispatcher"] = true.into();
+    let blocked = run(&status);
+    assert_eq!(blocked["ok"], false);
+    let targets = &blocked["result"]["targets"];
+    assert_eq!(targets[0]["nixos"]["transition"], "missing_dispatcher");
+    assert_eq!(
+        targets[1]["nixos"]["comparison"]["change"],
+        "change_required"
+    );
+
+    status["ok"] = false.into();
+    status["result"]["hosts"][1] =
+        json!({"host":"db","configuration":"db","transition":"unavailable","observed":null});
+    let partial = run(&status);
+    assert_eq!(partial["ok"], false, "{partial}");
+    assert_eq!(
+        partial["result"]["targets"][0]["nixos"]["comparison"]["change"], "unavailable",
+        "{partial}"
+    );
+    assert_eq!(
+        partial["result"]["targets"][1]["nixos"]["comparison"]["change"],
+        "change_required"
+    );
+    status["ok"] = true.into();
+    status["result"]["hosts"][1] = row("web");
+    assert!(
+        run(&status)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("duplicate status")
+    );
+    status["result"]["hosts"][1] = row("db");
+    status["result"]["hosts"][1]["configuration"] = "other".into();
+    assert!(
+        run(&status)["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("configuration does not match")
+    );
+}
+
+#[test]
+fn standalone_graph_never_guesses_a_source_root_or_output() {
+    let root = tempfile::tempdir().unwrap();
+    let file = root.path().join("az.json");
+    let run = |args: &[&str]| inspect_graph(root.path(), args);
+    let refused = |args: &[&str], message: &str| {
+        let report = run(args);
+        assert!(
+            report["error"]["message"]
+                .as_str()
+                .is_some_and(|e| e.contains(message)),
+            "{report}"
+        );
+    };
+    let project = r#"{"version":1,"targets":{"api":{"type":"terraform","directory":"."}}}"#;
+    fs::write(&file, project).unwrap();
+    refused(&["graph"], "no deployment roots");
+    refused(&["graph", "--target", "other"], "unknown target");
+    refused(&["graph", "--host", "api"], "--host");
+    refused(&["graph", "--target", "api", "--stack", "a"], "--stack");
+    assert_eq!(
+        run(&["graph", "--target", "api"])["result"]["targets"][0]["id"],
+        "api"
+    );
+    fs::write(root.path().join("az.toml"), "invalid").unwrap();
+    refused(&["targets"], "both az.toml and az.json");
+    refused(&["targets", "--manifest", "az.toml"], "az.toml");
+    assert_eq!(run(&["targets", "--manifest", "az.json"])["ok"], true);
+
+    for (body, message) in [
+        (
+            r#""a":{"type":"terraform","directory":".","requires":["missing"]}"#,
+            "unknown target",
+        ),
+        (
+            r#""a":{"type":"terraform","directory":".","requires":["b"]},"b":{"type":"terraform","directory":"b","after":["a"]}"#,
+            "cycle",
+        ),
+        (
+            r#""a":{"type":"terraform","directory":"."},"a":{"type":"terraform","directory":"b"}"#,
+            "duplicate name",
+        ),
+        (
+            r#""a":{"type":"terraform","directory":".","requries":["b"]}"#,
+            "unknown field",
+        ),
+        (
+            r#""a":{"type":"terraform","directory":".","inputs":{"key":{"from":"b","output":"id"}}},"b":{"type":"terraform","directory":"b"}"#,
+            "missing output",
+        ),
+        (
+            r#""a":{"type":"nixos","configuration":"a","connection":{"host":{"from":"b","output":"id"}}},"b":{"type":"terraform","directory":"b","outputs":{"id":"number"}}"#,
+            "incompatible output type",
+        ),
+    ] {
+        fs::write(
+            &file,
+            format!(r#"{{"version":1,"roots":["a"],"targets":{{{body}}}}}"#),
+        )
+        .unwrap();
+        refused(&["graph", "--manifest", "az.json"], message);
+    }
+}
+
 #[test]
 fn manager_config_uses_only_az_and_preserves_clap_precedence() {
     let temp = tempfile::tempdir().unwrap();

@@ -4014,6 +4014,7 @@ fn ssh_route_digest(route: &SshRoutePlan) -> String {
         &mut digest,
         match route.host_key_policy {
             HostKeyPolicy::Strict => b"strict",
+            HostKeyPolicy::OpenSshStrict => b"openssh-strict",
             HostKeyPolicy::AcceptNew => b"accept-new",
         },
     );

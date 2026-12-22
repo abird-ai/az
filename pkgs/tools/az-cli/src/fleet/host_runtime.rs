@@ -707,7 +707,16 @@ impl HostExecutionTarget {
                 host.inventory_name
             );
         }
-        Ok(Self {
+        Ok(Self::new(route, cwd, known_hosts_file, local))
+    }
+
+    pub(super) fn new(
+        route: SshRoutePlan,
+        cwd: &Path,
+        known_hosts_file: Option<PathBuf>,
+        local: bool,
+    ) -> Self {
+        Self {
             route,
             cwd: cwd.to_path_buf(),
             known_hosts_file,
@@ -717,7 +726,7 @@ impl HostExecutionTarget {
             ssh_server_alive_count_max: 3,
             remote_read_timeout_seconds: 20,
             control_master: None,
-        })
+        }
     }
 
     pub fn with_ssh_liveness(
@@ -883,9 +892,25 @@ pub fn build_ssh_request(
 pub fn ssh_connection_args(target: &HostExecutionTarget) -> Result<Vec<String>> {
     let route = &target.route;
     let endpoint = &route.endpoint;
-    let mut args = vec![
-        "-F".to_owned(),
-        "/dev/null".to_owned(),
+    let mut args = if route.host_key_policy == HostKeyPolicy::OpenSshStrict {
+        [
+            "-S",
+            "none",
+            "-o",
+            "ClearAllForwardings=yes",
+            "-o",
+            "ForwardAgent=no",
+            "-o",
+            "PermitLocalCommand=no",
+            "-o",
+            "RequestTTY=no",
+        ]
+        .map(str::to_owned)
+        .to_vec()
+    } else {
+        vec!["-F".to_owned(), "/dev/null".to_owned()]
+    };
+    args.extend([
         "-o".to_owned(),
         "BatchMode=yes".to_owned(),
         "-o".to_owned(),
@@ -903,7 +928,7 @@ pub fn ssh_connection_args(target: &HostExecutionTarget) -> Result<Vec<String>> 
         "LogLevel=ERROR".to_owned(),
         "-p".to_owned(),
         endpoint.port.to_string(),
-    ];
+    ]);
     if let Some(identity) = &endpoint.identity {
         args.extend([
             "-i".to_owned(),
@@ -923,7 +948,9 @@ pub fn ssh_connection_args(target: &HostExecutionTarget) -> Result<Vec<String>> 
     args.extend([
         "-o".to_owned(),
         match route.host_key_policy {
-            HostKeyPolicy::Strict => "StrictHostKeyChecking=yes".to_owned(),
+            HostKeyPolicy::Strict | HostKeyPolicy::OpenSshStrict => {
+                "StrictHostKeyChecking=yes".to_owned()
+            }
             HostKeyPolicy::AcceptNew => "StrictHostKeyChecking=accept-new".to_owned(),
         },
     ]);
@@ -1714,17 +1741,7 @@ impl<R: ProcessRunner> HostRuntime<R> {
         let mut copy = if target.local {
             cache_pull_command(cache, closure)
         } else {
-            let endpoint = &target.route.endpoint;
-            let host = uri_authority_component(&endpoint.host)?;
-            let authority = if host.contains(':') {
-                format!("[{host}]")
-            } else {
-                host.to_owned()
-            };
-            let store_uri = format!(
-                "ssh-ng://{}@{authority}",
-                uri_authority_component(&endpoint.user)?
-            );
+            let store_uri = ssh_store_uri(target)?;
             environment.push((
                 "NIX_SSHOPTS".into(),
                 nix_sshopts_without_control_master(target)?,
@@ -2507,6 +2524,20 @@ pub fn nix_sshopts_without_control_master(target: &HostExecutionTarget) -> Resul
         bail!("Nix SSH options require a materialized whitespace-free proxy command");
     }
     Ok(options.join(" "))
+}
+
+pub(super) fn ssh_store_uri(target: &HostExecutionTarget) -> Result<String> {
+    let endpoint = &target.route.endpoint;
+    let host = uri_authority_component(&endpoint.host)?;
+    let authority = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
+    Ok(format!(
+        "ssh-ng://{}@{authority}",
+        uri_authority_component(&endpoint.user)?
+    ))
 }
 
 fn uri_authority_component(value: &str) -> Result<&str> {

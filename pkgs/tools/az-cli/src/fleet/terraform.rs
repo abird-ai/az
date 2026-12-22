@@ -761,6 +761,16 @@ fn apps_preparation_command(
     ))
 }
 
+/// Both graph and managed roots apply only the plan produced for this run.
+pub(super) fn saved_apply_args(plan_file: &Path) -> [String; 4] {
+    [
+        "apply".into(),
+        "-input=false".into(),
+        "-auto-approve".into(),
+        plan_file.display().to_string(),
+    ]
+}
+
 /// Plan the commands for a managed Terraform project. Apply always consumes
 /// the saved plan and therefore intentionally receives no tfvar flags.
 pub fn plan_project_commands(
@@ -797,13 +807,7 @@ pub fn plan_project_commands(
 
     if !input.dry_run {
         commands.push(tofu_command(
-            plain_args([
-                chdir,
-                "apply".to_owned(),
-                "-input=false".to_owned(),
-                "-auto-approve".to_owned(),
-                input.plan_file.display().to_string(),
-            ]),
+            plain_args(std::iter::once(chdir).chain(saved_apply_args(&input.plan_file))),
             &input.repo_root,
         ));
     }

@@ -118,6 +118,27 @@ pub(super) struct Observation {
 }
 
 impl Observation {
+    /// Plain deployments must not bypass a managed owner or an unresolved writer.
+    pub(super) fn plain_snapshot(&self) -> Result<super::deploy::GenerationSnapshot> {
+        let transition = assess_transition(
+            self,
+            &TransitionContract {
+                schema_version: 1,
+                agent: None,
+                controller: None,
+            },
+        );
+        ensure!(
+            transition == Transition::Compatible,
+            "plain deployment blocked: {}",
+            transition.reason()
+        );
+        Ok(super::deploy::GenerationSnapshot::Captured {
+            current: self.current.clone(),
+            profile: self.profile.clone(),
+        })
+    }
+
     pub(super) fn parse(host: &str, output: &str) -> Result<Self> {
         let mut fields = output
             .lines()
@@ -161,7 +182,7 @@ impl Observation {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Recovery {
     Reattach,
@@ -354,6 +375,25 @@ impl Transition {
     }
 }
 
+/// Installed blockers need no candidate contract. Absence is not admission.
+pub(super) fn installed_blocker(
+    polling: bool,
+    missing_dispatcher: bool,
+    attempt: Option<(&str, &str, Recovery)>,
+) -> Option<Transition> {
+    // A completed attempt can be superseded by later drift.
+    if attempt.is_some_and(|(writer, phase, recovery)| {
+        !matches!(writer, "inactive" | "failed")
+            || (phase != "complete" && recovery != Recovery::RetryPreparation)
+    }) {
+        return Some(Transition::UnsettledAttempt);
+    }
+    if polling {
+        return Some(Transition::PollingPredecessor);
+    }
+    missing_dispatcher.then_some(Transition::MissingDispatcher)
+}
+
 pub(super) fn assess_transition(current: &Observation, desired: &TransitionContract) -> Transition {
     if desired.schema_version != 1
         || [&desired.agent, &desired.controller]
@@ -363,19 +403,15 @@ pub(super) fn assess_transition(current: &Observation, desired: &TransitionContr
     {
         return Transition::UnsupportedContract;
     }
-    // A completed attempt can be superseded by later drift. It is not
-    // resumable then, but a fresh deployment may take a new snapshot.
-    if current.attempt.as_ref().is_some_and(|a| {
-        !matches!(a.writer.as_str(), "inactive" | "failed")
-            || (a.phase != "complete" && a.recovery != Recovery::RetryPreparation)
-    }) {
-        return Transition::UnsettledAttempt;
-    }
-    if current.polling {
-        return Transition::PollingPredecessor;
-    }
-    if current.missing_dispatcher {
-        return Transition::MissingDispatcher;
+    if let Some(blocker) = installed_blocker(
+        current.polling,
+        current.missing_dispatcher,
+        current
+            .attempt
+            .as_ref()
+            .map(|a| (a.writer.as_str(), a.phase.as_str(), a.recovery)),
+    ) {
+        return blocker;
     }
     if current.agent.is_some() && current.agent != desired.agent {
         return Transition::AgentBindingChanged;

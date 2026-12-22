@@ -449,6 +449,245 @@ explicit validation, but the packaged `nixbot` command, NixOS module, workflows,
 move-command deployment adapter, and repository wrapper continue to use the
 existing Bash implementation until a separate cutover.
 
+### Inspect a deployment graph
+
+These **read-only** commands do not contact hosts, read provider state or enable
+deployment. They are separate from managed host planning, `run` and `deploy`.
+Standalone files need only AZ.
+
+```console
+az fleet targets
+az fleet stacks
+az fleet bindings
+az fleet graph
+az --json fleet graph --target production/site
+az fleet graph --manifest example.json --stack production
+```
+
+Use `--manifest PATH` after the command, or put exactly one `az.toml` or
+`az.json` in the current directory. JSON has the same keys and nesting. Example
+`az.toml`:
+
+```toml
+version = 1
+roots = ["production/site"]
+
+[stacks.platform.targets.dns]
+type = "terraform"
+directory = "infra/dns"
+outputs.zone = "string"
+
+[stacks.production]
+roots = ["site"]
+
+[stacks.production.targets.bundle]
+type = "artifact"
+builder = "nix"
+package = "site"
+outputs.path = "path"
+
+[stacks.production.targets.site]
+type = "terraform"
+directory = "infra/site"
+provider = "edge"
+services = ["website"]
+resources = ["worker"]
+inputs.bundle = { from = "bundle", output = "path" }
+inputs.zone = { from = "platform/dns", output = "zone" }
+```
+
+- Without stacks use `[targets.NAME]` and plain IDs. Stack-local references stay
+  local. Use `stack/name` for imports, project roots and CLI selection. `graph`
+  uses project roots unless given one `--stack` or repeatable `--target`.
+  Missing roots never select everything.
+- `requires` and input references select predecessors. `after` orders only
+  already selected targets. Each appears once, in dependency waves with ID
+  tie-breaking. Imports and their dependencies are `check_only` unless also
+  selected through their own scope. No view grants write access.
+- Terraform directories resolve from the manifest or flake directory (`engine`:
+  `tofu` by default or `terraform`). A `nixos` target requires `configuration`
+  and `connection.host` (literal or string output). An `artifact` declares
+  `builder = "nix"` and `package`. Optional `categories` are labels only.
+- Declare outputs as `string`, `number`, `bool` or `path`. An input may specify
+  a matching `type`. The graph reports references awaiting verification, never
+  live values, readiness or a saved plan.
+
+#### Read a Nix flake
+
+Use `--flake DIR` instead of `--manifest` for any of these commands. For
+example, add this output to a flake and run `az fleet graph --flake .`:
+
+```nix
+{
+  az.fleet = {
+    schemaVersion = 1;
+    roots = ["api"];
+    targets.api = { type = "terraform"; directory = "infra/api"; };
+  };
+}
+```
+
+This uses the standalone schema with `schemaVersion` instead of `version`. The
+[repository fold](../../../README.md#assemble-a-repository) can supply stacks.
+
+For a host-only graph, keep your existing `nixosConfigurations` and add just
+`az.fleet.hosts.web.target = "web.example.org";` to the outputs. For example, to
+include a database and make the web host the default root:
+
+```nix
+{
+  az.fleet = {
+    config.defaultHosts = "web";
+    hosts.db.target = "db.example.org";
+    hosts.web = { target = "web.example.org"; deps = ["db"]; };
+  };
+}
+```
+
+- Host keys are NixOS configuration names. `target` is a transport address, not
+  a graph ID. `deps` and `parent` select required hosts; `after` only orders
+  selected hosts. Shorthand defaults to schema version 1. Use the long form for
+  mixed graphs, alternate configuration names or computed addresses.
+- `targets` lists all declarations. `graph` honors `config.defaultGroup` and
+  `config.defaultHosts`, otherwise starting with all deployable hosts.
+  Repeatable `--target ID` replaces those defaults with exact IDs. Skipped hosts
+  cannot be roots. Required hosts cannot be excluded, skipped or non-strict.
+- `nixbot.hosts` and `nixbot.config` use the same reader. If both `az.fleet` and
+  `nixbot.hosts` exist, choose one, e.g.
+  `az fleet graph --flake . --inventory nixbot` or `--inventory az.fleet`. AZ
+  never merges inventories or falls back on error. The inspection views do not
+  inspect `nixosConfigurations`, `nixbot.plans` or `nixbot.deployDependencies`.
+- Use a trusted project with locked inputs. Nix may fetch inputs; AZ disables
+  lock updates, builds and import-from-derivation during inspection. On
+  non-NixOS systems set `AZ_NIX` to the absolute path to Nix or pass
+  `--nix-program` before `fleet`.
+
+#### Plan NixOS systems locally
+
+```console
+az fleet plan --flake . --host web
+az --json fleet plan --flake . --target web
+```
+
+With the inventory above, both commands list `db` before `web`. Only
+`plan --flake DIR` uses this local NixOS planner. Without either explicit
+source, `plan` still uses the managed host workflow and can contact hosts.
+
+- Use graph defaults, one exact `--host` from a host inventory, repeatable
+  `--target` IDs or one `--stack`. The same `--inventory` choices apply. Every
+  selected target must be NixOS with no unresolved input bindings. Use `graph`
+  to inspect mixed dependencies.
+- AZ evaluates only selected
+  `nixosConfigurations.<configuration>.config.system.build.toplevel` values. No
+  custom plan metadata, builds or SSH. A changed inventory between selection and
+  evaluation invalidates the plan.
+- Each JSON target adds `nixos.configuration`, `nixos.drv_path` and
+  `nixos.system_path` (desired output, not necessarily built). By default
+  `nixos.transition` is `not_assessed` and there is no generation comparison.
+
+To compare with an existing v1 `az --json fleet status` report, supply the saved
+file explicitly. Keep the report outside the flake source. The local planner
+never runs `status` or contacts a host. Collecting a fresh managed report is a
+separate, authenticated operation.
+
+```console
+az --json fleet plan --flake . --host web --status-file ../status.json
+```
+
+- Use a trusted report from the intended fleet. Match each target by exact ID
+  and configuration, not address or stack-local name. Duplicate hosts and
+  mismatched configurations are errors. Saved facts can be stale.
+- `nixos.comparison` shows the running (`current`) and persistent (`profile`)
+  paths. `change` is `unchanged` only if both match the desired system,
+  `change_required` if they agree on another system, `profile_drift` if they
+  disagree, or `unavailable` for missing observations or a missing profile.
+- A missing dispatcher, polling predecessor or unsettled activation blocks
+  independently of path equality. Missing observations or blockers on required
+  targets return nonzero with the per-target report. The plan determines which
+  targets are required, not the saved file. No report proves readiness or
+  authorizes activation or recovery.
+
+### Run a local deployment
+
+Use a **trusted** project. Put the verb first and choose one explicit source.
+Without `--manifest PATH` or `--flake DIR`, the existing managed commands keep
+their meanings. Never use local execution to bypass a managed deployment owner.
+
+```console
+az fleet graph --service production/website
+az fleet plan --manifest az.toml --service production/website
+az fleet status --manifest az.toml --resource production/worker
+az fleet deploy --manifest az.toml --target production/site --allow build:production/bundle --allow apply:production/site
+```
+
+- `bindings` lists scoped `resources` and `services`, their unique owner,
+  optional provider label and operation. Each selector addresses the **whole
+  target**, never a subset of a state file. Categories, provider labels and
+  service names are not capabilities, credentials or grants. Host-agent commands
+  are unchanged.
+- `plan --manifest` initializes and plans selected Terraform roots and checks
+  artifacts; hosts remain unobserved. `status` with either source also contacts
+  selected hosts. Neither applies, builds or switches. They can read state,
+  acquire locks and invoke providers. Local status is a graph report, not a
+  managed `--status-file` input.
+- `run` converges the selection. `deploy` additionally forbids applying a
+  Terraform prerequisite unless it is itself a root. Both require a separate
+  `--allow OPERATION:ID` for every necessary change. No wildcards or implicit
+  grants. To change an import, explicitly select it in its own scope too. Graph
+  and plan grants only preview authority. These operator choices do not replace
+  backend authorization or target admission.
+- In the example, `platform/dns` must already be current. If it needs changes,
+  review and run it separately. A verified repeat needs no grants. Inspect
+  `authority`, `selection`, `inputs` and `outcome` in JSON. Missing grants or
+  failed readiness block consumers and return nonzero. Check progress on stderr.
+  No global rollback or retry of an ambiguous mutation.
+- Set `inspectionOnly = true` at the top level of a long-form declaration for a
+  comparison view. It rejects grants, planning, status and execution.
+
+#### Terraform and artifacts
+
+- One target per root. Use `engine = "tofu"` (default) or `"terraform"`, on PATH
+  or via absolute `AZ_TOFU` or `AZ_TERRAFORM`. Optional `workspace` defaults to
+  `default`. `var_files` and `backend_config` are lists of paths relative to the
+  project. Use the native backend and credentials. A unique `state` label
+  identifies ownership; it does **not** configure or migrate state. Do not alias
+  one backend under multiple labels.
+- Keep provider lock files ready. AZ takes local directory locks, uses normal
+  backend locking and applies only its private saved plan. A fresh plan must
+  show no remaining changes. Inputs supply Terraform variables by name. Only
+  declared, type-checked, non-sensitive outputs may cross roots. Set
+  `readiness = "ready"` with `outputs.ready = "bool"` to require a true value.
+  Never use ordinary outputs for secrets.
+- Nix artifacts resolve a local package's `out` derivation and export its
+  absolute store path, not a published digest. Missing inputs leave consumers
+  waiting. Revalidation checks current producer outputs before use and again
+  before commit. Plans are not reusable approvals.
+
+#### Plain NixOS deployment and reversal
+
+```console
+az fleet status --flake . --host web
+az fleet deploy --flake . --host web --allow activate:db --allow activate:web
+```
+
+- Install Nix and OpenSSH. Literal destinations can use SSH aliases. Long form
+  accepts `connection.user` and `connection.port`; a dynamic `connection.host`
+  uses a bare address, not user SSH config. Require trusted host keys, Nix
+  transfer rights and non-interactive elevation. No credential bootstrap. Use
+  the managed workflow for controllers, managed owners, routed inventory or
+  parent provisioning.
+- AZ checks both generations, builds the selected output, copies it and uses
+  fleet's supervised switch, writer lock, admission and target receipt. Health
+  and both installed paths must agree before dependents proceed. On loss of
+  observation, inspect the latest attempt and health. Do not resubmit a switch
+  to recover missing evidence.
+- To reverse one **completed** switch, restore the exact previous declaration,
+  check the latest `HOST:RUN` in status progress and use
+  `az fleet deploy --flake . --host web --allow rollback:web:RUN`, replacing
+  `RUN` with the 32-hex attempt ID. This must be the sole grant and selection.
+  The target rechecks receipt ownership, generation pair and admission under
+  lock. An unsettled writer, stale receipt or changed ownership blocks reversal.
+
 ### Mixed generations
 
 AZ uses `.#az`, `.#az-cli` and `services.abird.az` in the requested checkout;

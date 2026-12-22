@@ -92,6 +92,25 @@ outputs = inputs @ {az, ...}:
   hosts, not a second evaluation. The consumer owns those declarations. AZ
   resolves placements, assembles module arguments and publishes lazy deployment
   plans.
+- To expose the
+  [deployment graph](pkgs/tools/az-cli/README.md#inspect-a-deployment-graph),
+  declare `deployment.targets` and optional `deployment.roots` on the owning
+  stacks. The repository fold returns `config.deployment` from canonical stacks
+  only, not their placement aliases. Pass it as `fleet.deployment` to `mkFlake`
+  or export `az.fleet = config.deployment;` directly. Add project defaults
+  explicitly, e.g.
+  `fleet.deployment = config.deployment // { roots = ["production/site"]; };`
+  inside `mkFlake`. Omitting the option keeps existing flake outputs unchanged.
+- For an ordinary NixOS flake, add just
+  `az.fleet.hosts.web.target = "web.example.org";` to its outputs. Inspect with
+  `az fleet graph --flake .`. Resolve the desired NixOS system with
+  `az fleet plan --flake . --host web` without building or contacting the host.
+  No AZ input or stack required. The
+  [host shorthand](pkgs/tools/az-cli/README.md#read-a-nix-flake) also accepts
+  `nixbot.hosts` during migration. For live checks and explicitly permitted
+  changes see
+  [local execution](pkgs/tools/az-cli/README.md#run-a-local-deployment). Each
+  write needs a separate grant; a selected import is check-only.
 
 ### Standalone consumers
 
@@ -124,7 +143,7 @@ Bash owns the installed `nixbot` and uses the matched AZ delegate and generation
 admission helper. The Rust compatibility binary is Cargo-tested only. Keep
 `bin/az`, its `libexec/az` worker and its matching Nix adapter together.
 
-Commands operate on the **infrastructure checkout**. Keep its
+Managed commands operate on the **infrastructure checkout**. Keep its
 `hosts/nixbot.nix`, controller policy, Terraform roots and service declarations
 there. Generated physical hosts use the bound `ab.system.storage.disko` and the
 consumer's `lib/profiles/disko.nix`. Bash also requires
@@ -140,7 +159,7 @@ variables to a user checkout or scratch directory. Failed Git removal preserves
 the unresolved checkout for inspection. Ordinary invocations no longer sweep
 other runs by age; explicit `clean` is a separate operation.
 
-Inventory commands require a Git worktree and its configured deployment
+Managed inventory commands require a Git worktree and its configured deployment
 dependencies. Outside NixOS, set `AZ_NIX` to the absolute Nix program for
 commands that evaluate inventory. The default is
 `/run/current-system/sw/bin/nix`. A version probe does not test this binding.

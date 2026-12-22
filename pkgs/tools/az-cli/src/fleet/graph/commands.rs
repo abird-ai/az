@@ -1,0 +1,441 @@
+use std::path::{Path, PathBuf};
+
+use anyhow::{Context, Result, bail};
+use clap::{Args, Parser};
+use serde_json::json;
+
+use super::Graph;
+use super::execution::{self, Mode, Outcome};
+use super::flake::{Flake, Source};
+use super::manifest::DeploymentSpec;
+use crate::fleet::deploy::{GenerationChange, SystemGeneration};
+use crate::fleet::plan::{BlockedPlan, Transition};
+use crate::progress::json_output;
+
+#[derive(Args)]
+struct Input {
+    /// Read this file instead of az.toml or az.json in the current directory.
+    #[arg(long, value_name = "PATH")]
+    manifest: Option<PathBuf>,
+    /// Read deployment declarations from this local flake instead of a manifest.
+    #[arg(long, value_name = "DIR", conflicts_with = "manifest")]
+    flake: Option<PathBuf>,
+    /// Choose one output when a flake declares both az.fleet and nixbot.hosts.
+    #[arg(long, requires = "flake", value_enum)]
+    inventory: Option<Source>,
+}
+
+impl Input {
+    fn load(self, nix: &Path) -> Result<DeploymentSpec> {
+        if let Some(root) = self.flake {
+            return Ok(Flake::read(&root, nix, self.inventory)?.spec);
+        }
+        let path = match self.manifest {
+            Some(path) => path,
+            None => default_manifest()?,
+        };
+        DeploymentSpec::load(&path)
+            .with_context(|| format!("read deployment manifest {}", path.display()))
+    }
+}
+
+#[derive(serde::Serialize)]
+struct Binding<'a> {
+    kind: &'static str,
+    id: String,
+    target: &'a str,
+    provider: Option<&'a str>,
+    operation: &'static str,
+}
+
+impl DeploymentSpec {
+    fn bindings(&self) -> impl Iterator<Item = Binding<'_>> {
+        self.targets.iter().flat_map(|(id, target)| {
+            [
+                ("resource", &target.resources),
+                ("service", &target.services),
+            ]
+            .into_iter()
+            .flat_map(move |(kind, labels)| {
+                labels.iter().map(move |label| Binding {
+                    kind,
+                    id: match super::scope(id) {
+                        Some(scope) => format!("{scope}/{label}"),
+                        None => label.clone(),
+                    },
+                    target: id,
+                    provider: target.provider.as_deref(),
+                    operation: target.operation(),
+                })
+            })
+        })
+    }
+}
+
+#[derive(Args)]
+struct Roots {
+    /// Select the owner of one exact scoped resource (the entire target).
+    #[arg(long, value_name = "ID", conflicts_with_all = ["stack", "target", "service"])]
+    resource: Option<String>,
+    /// Select the owner of one exact scoped service (the entire target).
+    #[arg(long, value_name = "ID", conflicts_with_all = ["stack", "target"])]
+    service: Option<String>,
+    /// Select an exact target ID instead of project roots. Repeat for multiple roots.
+    #[arg(long, value_name = "ID", conflicts_with = "stack")]
+    target: Vec<String>,
+    /// Inspect the declared roots of one stack.
+    #[arg(long, value_name = "NAME")]
+    stack: Option<String>,
+    /// Grant apply:ID, build:ID or activate:ID. For one completed switch: rollback:ID:RUN.
+    #[arg(long, value_name = "OPERATION:ID")]
+    allow: Vec<String>,
+}
+
+impl Roots {
+    fn resolve(&mut self, spec: &DeploymentSpec) -> Result<()> {
+        for (kind, id) in [("resource", &self.resource), ("service", &self.service)] {
+            if let Some(id) = id {
+                let owner = spec
+                    .bindings()
+                    .find(|b| b.kind == kind && &b.id == id)
+                    .with_context(|| format!("unknown {kind} binding {id}"))?;
+                self.target.push(owner.target.to_owned());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Parser)]
+#[command(bin_name = "az fleet")]
+enum Inspection {
+    /// List declared targets, including those outside the default roots.
+    Targets(Input),
+    /// List declared stacks and their roots.
+    Stacks(Input),
+    /// Show resource and service owners, provider instances and whole-target operations.
+    Bindings(Input),
+    /// Explain dependencies in order without evaluating providers or applying changes.
+    Graph {
+        #[command(flatten)]
+        input: Input,
+        #[command(flatten)]
+        roots: Roots,
+    },
+    /// Resolve selected flake systems or plan a standalone manifest without applying.
+    Plan {
+        #[command(flatten)]
+        input: Input,
+        /// Select one exact host from a host inventory.
+        #[arg(long, value_name = "NAME", conflicts_with_all = ["target", "stack", "resource", "service"])]
+        host: Option<String>,
+        /// Compare generations with a saved az --json fleet status report (no live reads).
+        #[arg(long, value_name = "PATH", requires = "flake")]
+        status_file: Option<PathBuf>,
+        #[command(flatten)]
+        roots: Roots,
+    },
+    /// Converge independently permitted targets and verify prerequisites.
+    Run(Execution),
+    /// Observe selected targets and verify readiness without building, activating or applying.
+    Status(Execution),
+    /// Deploy targets without implicitly applying upstream infrastructure.
+    Deploy(Execution),
+}
+
+#[derive(Args)]
+struct Execution {
+    #[command(flatten)]
+    input: Input,
+    #[command(flatten)]
+    roots: Roots,
+    /// Select one exact declared host.
+    #[arg(long, conflicts_with_all = ["target", "stack", "resource", "service"])]
+    host: Option<String>,
+}
+
+impl Execution {
+    fn execute(mut self, nix: &Path, mode: Mode) -> Result<()> {
+        let source = self
+            .input
+            .flake
+            .as_deref()
+            .map(|root| Flake::read(root, nix, self.input.inventory))
+            .transpose()?;
+        let standalone;
+        let spec = if let Some(flake) = &source {
+            &flake.spec
+        } else {
+            let path = self
+                .input
+                .manifest
+                .context("expected --manifest or --flake")?;
+            standalone = DeploymentSpec::load(&path)?;
+            &standalone
+        };
+        if spec.inspection_only {
+            bail!("inspection-only projection: use graph");
+        }
+        if mode == Mode::Status && !self.roots.allow.is_empty() {
+            bail!("status does not accept --allow");
+        }
+        self.roots.resolve(spec)?;
+        if let Some(host) = self.host {
+            if spec.inventory.is_none() {
+                bail!("--host requires a host inventory");
+            }
+            self.roots.target.push(host);
+        }
+        let mut graph = spec.graph(
+            &self.roots.target,
+            self.roots.stack.as_deref(),
+            &self.roots.allow,
+        )?;
+        execution::execute(spec, &mut graph, source.as_ref(), nix, mode)?;
+        show_graph(graph)
+    }
+}
+
+// Keep these commands out of legacy, forced-command and repository re-exec paths.
+pub fn dispatch(arguments: &[String], nix: &Path) -> Option<Result<()>> {
+    let first = arguments.first()?;
+    let verb = if first == "help" {
+        arguments.get(1)?
+    } else {
+        first
+    };
+    let explicit_source = matches!(first.as_str(), "plan" | "run" | "deploy" | "status")
+        && arguments
+            .iter()
+            .take_while(|arg| *arg != "--")
+            .any(|arg| matches!(arg.split('=').next(), Some("--flake" | "--manifest")));
+    (explicit_source || matches!(verb.as_str(), "targets" | "stacks" | "graph" | "bindings"))
+        .then(|| run(arguments, nix))
+}
+
+fn default_manifest() -> Result<PathBuf> {
+    let toml = Path::new("az.toml");
+    let json = Path::new("az.json");
+    // A broken symlink still counts as a declaration; never silently switch sources.
+    let present = |path: &Path| match path.symlink_metadata() {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(e),
+    };
+    match (present(toml)?, present(json)?) {
+        (true, false) => Ok(toml.into()),
+        (false, true) => Ok(json.into()),
+        (false, false) => bail!("no az.toml or az.json here; specify --manifest PATH"),
+        (true, true) => bail!("both az.toml and az.json exist; specify --manifest PATH"),
+    }
+}
+
+fn run(arguments: &[String], nix: &Path) -> Result<()> {
+    let query = match Inspection::try_parse_from(
+        std::iter::once("fleet").chain(arguments.iter().map(String::as_str)),
+    ) {
+        Ok(query) => query,
+        Err(error) if error.kind() == clap::error::ErrorKind::DisplayHelp => {
+            error.print()?;
+            return Ok(());
+        }
+        Err(error) => bail!("{error}"),
+    };
+    let result = match query {
+        Inspection::Targets(input) => {
+            let spec = input.load(nix)?;
+            if !json_output() {
+                for (id, target) in &spec.targets {
+                    println!("{id}  {}", target.kind());
+                }
+                return Ok(());
+            }
+            json!({"targets": spec.targets.iter().map(|(id, t)|
+                json!({"id": id, "type": t.kind(), "categories": t.categories})
+            ).collect::<Vec<_>>()})
+        }
+        Inspection::Stacks(input) => {
+            let spec = input.load(nix)?;
+            if !json_output() {
+                for (id, roots) in &spec.stacks {
+                    println!(
+                        "{id}  roots: {}",
+                        roots
+                            .iter()
+                            .map(String::as_str)
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    );
+                }
+                return Ok(());
+            }
+            json!({"stacks": spec.stacks})
+        }
+        Inspection::Bindings(input) => {
+            let spec = input.load(nix)?;
+            if !json_output() {
+                for b in spec.bindings() {
+                    println!(
+                        "{} {}  {}  {}  {}",
+                        b.kind,
+                        b.id,
+                        b.target,
+                        b.provider.unwrap_or("-"),
+                        b.operation
+                    );
+                }
+                return Ok(());
+            }
+            json!({"bindings": spec.bindings().collect::<Vec<_>>()})
+        }
+        Inspection::Status(query) => return query.execute(nix, Mode::Status),
+        Inspection::Graph { input, mut roots } => {
+            let spec = input.load(nix)?;
+            roots.resolve(&spec)?;
+            return show_graph(spec.graph(&roots.target, roots.stack.as_deref(), &roots.allow)?);
+        }
+        Inspection::Run(query) => return query.execute(nix, Mode::Run),
+        Inspection::Deploy(query) => return query.execute(nix, Mode::Deploy),
+        Inspection::Plan {
+            input,
+            host,
+            status_file,
+            mut roots,
+        } => {
+            let Some(flake) = &input.flake else {
+                return Execution { input, roots, host }.execute(nix, Mode::Plan);
+            };
+            let source = Flake::read(flake, nix, input.inventory)?;
+            if source.spec.inspection_only {
+                bail!("inspection-only projection: use graph");
+            }
+            roots.resolve(&source.spec)?;
+            if let Some(host) = host {
+                if source.spec.inventory.is_none() {
+                    bail!("--host requires a host inventory; use --target for long-form targets");
+                }
+                roots.target.push(host);
+            }
+            let mut graph = source.plan(&roots.target, roots.stack.as_deref(), &roots.allow)?;
+            if let Some(path) = status_file {
+                graph.compare_status(&source.spec, &path)?;
+            }
+            return show_graph(graph);
+        }
+    };
+    report(result)
+}
+
+fn show_graph(graph: Graph<'_>) -> Result<()> {
+    let blocked = graph
+        .targets
+        .iter()
+        .filter_map(|n| n.nixos.as_ref())
+        .any(|s| s.transition.blocks() && s.comparison.as_ref().is_some_and(|c| c.required))
+        || graph
+            .targets
+            .iter()
+            .any(|node| matches!(node.outcome, Some(Outcome::NeedsGrant | Outcome::NotReady)));
+    if json_output() {
+        if blocked {
+            return Err(BlockedPlan(json!(graph)).into());
+        }
+        return report(graph);
+    }
+    if graph.inspection_only {
+        println!("Inspection only; no execution authority");
+    }
+    for node in graph.targets {
+        println!("{}  {}  {}", node.id, node.kind, node.selection);
+        println!("  {}: {}", node.operation, node.authority.label());
+        if let Some(outcome) = node.outcome {
+            let detail = match outcome {
+                Outcome::Current => "verified current",
+                Outcome::Changed => "changed and verified",
+                Outcome::Planned => "change planned",
+                Outcome::Drift => "change required",
+                Outcome::Unobserved => "host not observed",
+                Outcome::Waiting => "waiting for verified prerequisites",
+                Outcome::NeedsGrant => "change needed; missing authority",
+                Outcome::NotReady => "readiness check failed",
+            };
+            println!("  {detail}");
+        }
+        if let Some(system) = node.nixos {
+            println!("  configuration: {}", system.configuration);
+            println!("  derivation: {}", system.drv_path.as_str());
+            println!("  desired: {}", system.system_path.as_str());
+            if let Some(comparison) = system.comparison {
+                let change = match comparison.change {
+                    GenerationChange::Unchanged => "unchanged",
+                    GenerationChange::ChangeRequired => "change required",
+                    GenerationChange::ProfileDrift => "profile drift",
+                    GenerationChange::Unavailable => "unavailable",
+                };
+                let current = comparison
+                    .current
+                    .as_ref()
+                    .map_or("unavailable", SystemGeneration::as_str);
+                let profile = comparison
+                    .profile
+                    .as_ref()
+                    .map_or("unavailable", SystemGeneration::as_str);
+                println!("  saved status: {change}");
+                println!("  running: {current}");
+                println!("  persistent: {profile}");
+                let transition = match system.transition {
+                    Transition::NotAssessed => "not assessed",
+                    Transition::Unavailable => "incomplete observation",
+                    blocker => blocker.reason(),
+                };
+                println!("  transition: {transition}");
+            } else {
+                println!("  change and transition: not assessed (no host observation)");
+            }
+        }
+        for id in node.requires {
+            println!("  requires: {id}");
+        }
+        for (key, input) in node.inputs {
+            let label = if matches!(node.outcome, None | Some(Outcome::Waiting)) {
+                "waiting"
+            } else {
+                "input"
+            };
+            println!("  {label}: {key} <- {}.{}", input.from, input.output);
+        }
+        for id in node.after {
+            println!("  after: {id}");
+        }
+    }
+    if blocked {
+        bail!("selected work has missing observations, readiness or authority");
+    }
+    Ok(())
+}
+
+fn report(result: impl serde::Serialize) -> Result<()> {
+    println!(
+        "{}",
+        json!({"schema_version":1, "ok":true, "result":result})
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn flake_planning_never_claims_managed_actions() {
+        for args in [
+            ["plan", "--host", "web"],
+            ["status", "--host", "web"],
+            ["plan", "--", "--flake"],
+            ["deploy", "--host", "web"],
+            ["run", "--group", "public"],
+        ] {
+            assert!(dispatch(&args.map(String::from), Path::new("/absent")).is_none());
+        }
+    }
+}

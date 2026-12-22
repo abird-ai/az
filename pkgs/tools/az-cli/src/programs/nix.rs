@@ -141,27 +141,67 @@ impl Nix {
         installable: &str,
         expression: &str,
     ) -> Result<Value> {
-        let result = immutable_flake_arguments(self.command().args([
-            "eval",
-            "--json",
-            installable,
-            "--apply",
-            expression,
-        ]))
-        .current_dir(repository)
-        .output()?;
-        if !result.success {
-            bail!("Nix installable evaluation failed: {}", result.stderr);
-        }
-        if result.stdout_truncated_bytes != 0 {
-            bail!("Nix installable evaluation exceeded the bounded capture limit");
-        }
-        serde_json::from_str(&result.stdout).context("parse applied Nix installable JSON")
+        self.eval_flake_json(repository, &[installable, "--apply", expression])
     }
 
     pub fn eval_installable_json(&self, repository: &Path, installable: &str) -> Result<Value> {
+        self.eval_flake_json(repository, &[installable])
+    }
+
+    /// Inspect declarations without allowing the flake to set policy or realize inputs.
+    pub(crate) fn eval_metadata_json(&self, repository: &Path, expression: &str) -> Result<Value> {
+        self.eval_metadata_at(repository, ".#.", expression)
+    }
+
+    pub(crate) fn copy_to_ssh(&self, path: &str, store: &str, options: &str) -> Result<()> {
+        let result = self
+            .command()
+            .env("NIX_SSHOPTS", options)
+            .args(["copy", "--to", store, path])
+            .output()?;
+        if !result.success {
+            bail!("Nix closure transfer failed");
+        }
+        Ok(())
+    }
+
+    pub(crate) fn has_output(&self, path: &str) -> Result<bool> {
+        let result = self.command().args(["path-info", path]).output()?;
+        Ok(result.success && result.stdout.trim() == path)
+    }
+
+    pub(crate) fn eval_metadata_at(
+        &self,
+        repository: &Path,
+        installable: &str,
+        expression: &str,
+    ) -> Result<Value> {
+        self.eval_flake_json(
+            repository,
+            &[
+                installable,
+                "--apply",
+                expression,
+                "--option",
+                "accept-flake-config",
+                "false",
+                "--option",
+                "allow-import-from-derivation",
+                "false",
+                "--option",
+                "pure-eval",
+                "true",
+                "--max-jobs",
+                "0",
+                "--builders",
+                "",
+            ],
+        )
+    }
+
+    fn eval_flake_json(&self, repository: &Path, arguments: &[&str]) -> Result<Value> {
         let result =
-            immutable_flake_arguments(self.command().args(["eval", "--json", installable]))
+            immutable_flake_arguments(self.command().args(["eval", "--json"]).args(arguments))
                 .current_dir(repository)
                 .output()?;
         if !result.success {

@@ -53,6 +53,15 @@ pub use super::transport::CommandSpec;
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize)]
 pub struct SystemGeneration(String);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum GenerationChange {
+    Unchanged,
+    ChangeRequired,
+    ProfileDrift,
+    Unavailable,
+}
+
 impl SystemGeneration {
     pub fn parse(value: &str) -> Result<Self> {
         if value.is_empty() || value.contains(char::is_whitespace) {
@@ -78,6 +87,16 @@ impl SystemGeneration {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    /// A switch is unchanged only if both installed generations match.
+    pub(super) fn compare(&self, current: &Self, profile: Option<&Self>) -> GenerationChange {
+        match profile {
+            None => GenerationChange::Unavailable,
+            Some(profile) if current != profile => GenerationChange::ProfileDrift,
+            Some(_) if current == self => GenerationChange::Unchanged,
+            Some(_) => GenerationChange::ChangeRequired,
+        }
     }
 }
 
@@ -147,7 +166,9 @@ impl GenerationSnapshot {
                 rollback_generation: None,
             },
             Self::Captured { current, profile }
-                if if_changed && current == desired && profile.as_ref() == Some(desired) =>
+                if if_changed
+                    && desired.compare(current, profile.as_ref())
+                        == GenerationChange::Unchanged =>
             {
                 DeployDecision::SkipUnchanged
             }

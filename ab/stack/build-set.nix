@@ -125,7 +125,8 @@
         withServiceRoles = roleOverrides:
           bindProjection (registryValue.withServiceRoles roleOverrides) projection placements;
       };
-    baseProjection = projectionFor definition;
+    # A placement is not another owner of the stack's deployment.
+    baseProjection = projectionFor definition // builtins.intersectAttrs {deployment = null;} definition;
     placementStacks =
       builtins.mapAttrs (
         name: placement: bindProjection placement (placementFor name) null

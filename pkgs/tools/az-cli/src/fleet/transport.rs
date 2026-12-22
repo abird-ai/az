@@ -36,6 +36,9 @@ pub enum TransportRole {
 #[serde(rename_all = "kebab-case")]
 pub enum HostKeyPolicy {
     Strict,
+    /// Explicit plain-host adapter only. Never accepted from managed routes.
+    #[serde(skip)]
+    OpenSshStrict,
     AcceptNew,
 }
 

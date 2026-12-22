@@ -94,7 +94,7 @@ pub fn select(inventory: &Inventory, options: &SelectionOptions) -> Result<Selec
     if expanded.is_empty() {
         bail!("no hosts selected after dependency exclusions");
     }
-    validate_dependency_policies(inventory, &expanded)?;
+    validate_dependency_policies(inventory, &expanded.iter().map(String::as_str).collect())?;
 
     let control_plane = inventory.control_plane_hosts()?;
     let ordered_with_skips = topological_order(
@@ -214,15 +214,17 @@ fn expand_dependencies(inventory: &Inventory, direct: &[String]) -> Result<Vec<S
     Ok(expanded)
 }
 
-fn validate_dependency_policies(inventory: &Inventory, selected: &[String]) -> Result<()> {
-    let selected = selected.iter().collect::<BTreeSet<_>>();
-    for name in &selected {
-        let host = &inventory.hosts[*name];
+pub(super) fn validate_dependency_policies(
+    inventory: &Inventory,
+    selected: &BTreeSet<&str>,
+) -> Result<()> {
+    for &name in selected {
+        let host = &inventory.hosts[name];
         if host.skip {
             continue;
         }
         for dependency in host.deps.iter().chain(host.parent.iter()) {
-            if !selected.contains(dependency) {
+            if !selected.contains(dependency.as_str()) {
                 continue;
             }
             let dependency_host = &inventory.hosts[dependency];

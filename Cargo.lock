@@ -189,6 +189,7 @@ dependencies = [
  "sha2 0.10.9",
  "ssh-key",
  "tempfile",
+ "toml",
  "uuid",
  "zeroize",
 ]

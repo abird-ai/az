@@ -1924,6 +1924,11 @@ fn execute_command(
             {
                 return result;
             }
+            if let Some(result) =
+                az_cli::fleet::graph::dispatch(&arguments, &repository_programs.nix)
+            {
+                return result;
+            }
             if let Some(help) = fleet_help(&arguments) {
                 help.print()?;
                 return Ok(());

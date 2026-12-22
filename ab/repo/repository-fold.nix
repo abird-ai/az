@@ -144,6 +144,15 @@
     (builtins.filter (familyName: validatedFamilies.${familyName} ? fabric) familyNames)
   );
   result = {
+    # Export only declared graphs from canonical owners, never placement aliases.
+    deployment = {
+      schemaVersion = 1;
+      stacks = builtins.listToAttrs (map (name: {
+          name = name;
+          value = stacks.${name}.deployment;
+        })
+        (builtins.filter (name: stacks.${name} ? deployment) (builtins.attrNames stacks)));
+    };
     inherit
       fabrics
       materializeScopeStacks

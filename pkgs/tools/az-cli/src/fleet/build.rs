@@ -24,7 +24,7 @@ use super::transport::{
 pub use super::transport::CommandSpec;
 
 /// A validated single Nix store path.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, serde::Serialize)]
 pub struct NixStorePath(String);
 
 impl NixStorePath {
