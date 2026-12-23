@@ -441,7 +441,7 @@ not synthesize readiness, clear holds or use a forced deploy to get past it.
 
 ## Fleet commands
 
-`az fleet` implements the complete Nixbot workflow: inventory and group listing,
+`az fleet` covers the following Nixbot operations: inventory and group listing,
 dependency checks, repository synchronization, builds, development builds,
 deployment, rollback, managed-user health convergence, bootstrap checks,
 OpenTofu phases, CI triggering, and bounded runtime cleanup. It is available for
@@ -702,6 +702,13 @@ az fleet deploy --flake . --host web --allow activate:db --allow activate:web
 AZ uses `.#az`, `.#az-cli` and `services.abird.az` in the requested checkout;
 Nixbot re-exec uses `.#nixbot`. Neither retries a failed operation under a
 different name. Use a revision that provides these interfaces.
+
+The native CI sender and compatibility binary use the same NUL-delimited Base64
+argument frame. One frame carries one complete request. Unframed SSH commands
+must fit on one line. For native re-exec the parent resolves a ref once, applies
+any staged input and passes the full commit ID. The workflow child verifies it
+against checkout HEAD without resolving the ref again, reapplying a patch or
+taking cleanup ownership.
 
 Health probes require `az-agent` on managed hosts. The **current**
 `az-agent-generation-preflight` owns admission, never a candidate substitute. A

@@ -21,7 +21,7 @@ use super::inventory::Inventory;
 use super::repository::{
     CiCleanMode, CiHostSelection, CiLogFormat, CiTriggerPlan, CiTriggerRequest, CommandOutput,
     CommandRequest, CommandRunner, CommitSha, DirtyForwarding, ProcessCommandRunner,
-    SSH_ARGV_PREFIX, StagedPatch, decode_argv, plan_ci_trigger,
+    SSH_ARGV_PREFIX, StagedPatch, encode_argv, plan_ci_trigger,
 };
 use super::system::{ResolvedHost, resolve_host};
 use super::transport::render_proxy_template;
@@ -1002,11 +1002,8 @@ fn validate_remote_command(plan: &CiTriggerPlan) -> Result<()> {
         .split_once(' ')
         .context("CI forced command is not Base64 framed")?;
     if prefix != SSH_ARGV_PREFIX
-        || encoded.is_empty()
-        || !encoded
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/' | b'='))
-        || decode_argv(encoded)? != plan.argv
+        || encoded != plan.encoded_argv
+        || encoded != encode_argv(&plan.argv)?
     {
         bail!("CI forced command does not match its Base64-framed argv");
     }

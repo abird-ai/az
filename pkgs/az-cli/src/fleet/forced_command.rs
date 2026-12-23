@@ -21,6 +21,9 @@ pub struct HydratedRequest {
 }
 
 pub fn encode_arguments<S: AsRef<str>>(arguments: &[S]) -> Result<String> {
+    if arguments.is_empty() {
+        bail!("empty argv cannot be framed");
+    }
     let mut framed = Vec::new();
     for argument in arguments {
         let argument = argument.as_ref();
@@ -51,6 +54,21 @@ pub fn decode_arguments(encoded: &str) -> Result<Vec<String>> {
         .collect()
 }
 
+fn decode_frame(arguments: &[String]) -> Result<Vec<String>> {
+    let [_, encoded] = arguments else {
+        bail!("expected exactly one encoded argv payload");
+    };
+    decode_arguments(encoded)
+}
+
+pub fn original_command() -> Result<Option<String>> {
+    match std::env::var("SSH_ORIGINAL_COMMAND") {
+        Ok(command) => Ok(Some(command)),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(std::env::VarError::NotUnicode(_)) => bail!("SSH_ORIGINAL_COMMAND must be UTF-8"),
+    }
+}
+
 pub fn hydrate_arguments(
     arguments: &[String],
     ssh_original_command: Option<&str>,
@@ -59,36 +77,24 @@ pub fn hydrate_arguments(
         .first()
         .is_some_and(|value| value == ARGUMENT_PREFIX)
     {
-        let encoded = arguments
-            .get(1)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| anyhow::anyhow!("empty encoded argv payload"))?;
         return Ok(HydratedRequest {
-            arguments: decode_arguments(encoded)?,
+            arguments: decode_frame(arguments)?,
             source: RequestSource::EncodedArguments,
         });
     }
 
-    if !arguments.is_empty() || ssh_original_command.is_none() {
+    let Some(command) = ssh_original_command.filter(|_| arguments.is_empty()) else {
         return Ok(HydratedRequest {
             arguments: arguments.to_vec(),
             source: RequestSource::LocalArguments,
         });
-    }
+    };
 
-    let command = ssh_original_command.unwrap_or_default();
-    let encoded_prefix = format!("{ARGUMENT_PREFIX} ");
-    if let Some(encoded) = command.strip_prefix(&encoded_prefix) {
-        if encoded.is_empty() {
-            bail!("empty forced-command argv payload");
-        }
+    if let Some((ARGUMENT_PREFIX, encoded)) = command.split_once(' ') {
         return Ok(HydratedRequest {
             arguments: decode_arguments(encoded)?,
             source: RequestSource::ForcedCommandEncoded,
         });
-    }
-    if command == ARGUMENT_PREFIX {
-        bail!("empty forced-command argv payload");
     }
     if command.chars().any(is_forbidden_shell_character) {
         bail!(
@@ -96,28 +102,15 @@ pub fn hydrate_arguments(
         );
     }
 
-    let mut decoded = command
-        .split_ascii_whitespace()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    if decoded.first().is_some_and(|argument| argument == "--") {
-        decoded.remove(0);
-    }
-    if decoded
-        .first()
-        .is_some_and(|argument| is_nixbot_name(argument))
-    {
-        decoded.remove(0);
-    }
+    let mut words = command.split_ascii_whitespace().peekable();
+    words.next_if_eq(&"--");
+    words.next_if(|word| is_nixbot_name(word));
+    let mut decoded = words.map(str::to_owned).collect::<Vec<_>>();
     if decoded
         .first()
         .is_some_and(|argument| argument == ARGUMENT_PREFIX)
     {
-        let encoded = decoded
-            .get(1)
-            .filter(|value| !value.is_empty())
-            .ok_or_else(|| anyhow::anyhow!("empty encoded argv payload"))?;
-        decoded = decode_arguments(encoded)?;
+        decoded = decode_frame(&decoded)?;
     }
     Ok(HydratedRequest {
         arguments: decoded,
@@ -132,6 +125,21 @@ fn is_nixbot_name(argument: &str) -> bool {
 fn is_forbidden_shell_character(character: char) -> bool {
     matches!(
         character,
-        '`' | '$' | '(' | ')' | '{' | '}' | ';' | '&' | '|' | '<' | '>' | '\\' | '\'' | '"'
+        '\r' | '\n'
+            | '\0'
+            | '`'
+            | '$'
+            | '('
+            | ')'
+            | '{'
+            | '}'
+            | ';'
+            | '&'
+            | '|'
+            | '<'
+            | '>'
+            | '\\'
+            | '\''
+            | '"'
     )
 }

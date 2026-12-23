@@ -46,10 +46,7 @@ impl<R: CommandRunner> RepositoryManager<R> {
     /// Keep native replacement semantics: reject differing bytes rather than
     /// silently disabling replacements or normalizing the execution checkout.
     pub fn commit_object(&mut self, root: &Path, revision: &CommitSha) -> Result<CommitObject> {
-        ensure!(
-            revision.as_str().len() == 40,
-            "full native commit ID required"
-        );
+        ensure!(revision.is_full(), "full native commit ID required");
         let bytes = object::read(self, root, object::Kind::Commit, revision.as_str())?;
         Ok(CommitObject {
             revision: revision.clone(),

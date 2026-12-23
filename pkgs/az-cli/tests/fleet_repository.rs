@@ -1410,7 +1410,7 @@ fn argv_codec_round_trips_nuls_spaces_unicode_and_empty_arguments() {
         "snowman-☃".to_owned(),
         String::new(),
     ];
-    let encoded = encode_argv(&argv);
+    let encoded = encode_argv(&argv).unwrap();
     assert!(!encoded.contains('\n'));
     assert_eq!(decode_argv(&encoded).unwrap(), argv);
     assert!(decode_argv("not base64!").is_err());
@@ -1441,6 +1441,10 @@ fn deploy_trigger() -> CiTriggerRequest {
 
 #[test]
 fn ci_trigger_plans_only_the_remote_contract_and_exact_patch_stdin() {
+    let mut malformed = deploy_trigger();
+    malformed.group = Some("prod\0extra".into());
+    assert!(plan_ci_trigger(&malformed).is_err());
+
     let group_only = plan_ci_trigger(&deploy_trigger()).unwrap();
     assert_eq!(
         group_only.argv[0..4],

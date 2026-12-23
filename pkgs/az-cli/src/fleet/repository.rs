@@ -12,8 +12,6 @@ use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use anyhow::{Context, Result, bail};
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
 
 use crate::programs::clear_git_repository_environment;
 
@@ -32,7 +30,10 @@ pub use projection::CheckoutProjection;
 pub use tree::{TreeEntry, TreeKind, TreeObject};
 pub use tree_inventory::{ObjectLimits, ObservedEntry, TreeInventory};
 
-pub const SSH_ARGV_PREFIX: &str = "__nixbot_argv64";
+pub use super::forced_command::{
+    ARGUMENT_PREFIX as SSH_ARGV_PREFIX, decode_arguments as decode_argv,
+    encode_arguments as encode_argv,
+};
 
 fn shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
@@ -272,9 +273,11 @@ pub fn select_repository_root(input: &RootSelectionInput) -> SelectedRepositoryR
 pub struct CommitSha(String);
 
 impl CommitSha {
+    const FULL_LENGTH: usize = 40;
+
     pub fn parse(value: impl Into<String>) -> Result<Self> {
         let value = value.into();
-        if !(7..=40).contains(&value.len())
+        if !(7..=Self::FULL_LENGTH).contains(&value.len())
             || !value
                 .bytes()
                 .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
@@ -286,6 +289,16 @@ impl CommitSha {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    pub(super) fn is_full(&self) -> bool {
+        self.0.len() == Self::FULL_LENGTH
+    }
+
+    /// A staged patch may name an abbreviated base. This is not proof of
+    /// identity for an inherited checkout.
+    pub(super) fn matches_prefix(&self, other: &Self) -> bool {
+        self.0.starts_with(&other.0) || other.0.starts_with(&self.0)
     }
 }
 
@@ -1093,7 +1106,7 @@ pub fn plan_ci_trigger(request: &CiTriggerRequest) -> Result<CiTriggerPlan> {
                 .sha
                 .as_ref()
                 .context("dirty-staged CI trigger requires a commit SHA")?;
-            if !same_revision_prefix(sha, &patch.base) {
+            if !sha.matches_prefix(&patch.base) {
                 bail!(
                     "dirty-staged patch base {} does not match trigger SHA {}",
                     patch.base.as_str(),
@@ -1113,7 +1126,7 @@ pub fn plan_ci_trigger(request: &CiTriggerRequest) -> Result<CiTriggerPlan> {
         }
     };
 
-    let encoded_argv = encode_argv(&argv);
+    let encoded_argv = encode_argv(&argv)?;
     let remote_command = format!("{SSH_ARGV_PREFIX} {encoded_argv}");
     Ok(CiTriggerPlan {
         argv,
@@ -1164,38 +1177,6 @@ fn append_flag(argv: &mut Vec<String>, enabled: bool, flag: &str) {
     if enabled {
         argv.push(flag.to_owned());
     }
-}
-
-fn same_revision_prefix(left: &CommitSha, right: &CommitSha) -> bool {
-    left.as_str().starts_with(right.as_str()) || right.as_str().starts_with(left.as_str())
-}
-
-pub fn encode_argv(argv: &[String]) -> String {
-    let mut payload = Vec::new();
-    for argument in argv {
-        payload.extend_from_slice(argument.as_bytes());
-        payload.push(0);
-    }
-    BASE64.encode(payload)
-}
-
-pub fn decode_argv(encoded: &str) -> Result<Vec<String>> {
-    let mut payload = BASE64
-        .decode(encoded)
-        .context("decode base64 argv payload")?;
-    if payload.is_empty() {
-        return Ok(Vec::new());
-    }
-    if payload.last() != Some(&0) {
-        bail!("encoded argv payload is not NUL terminated");
-    }
-    payload.pop();
-    payload
-        .split(|byte| *byte == 0)
-        .map(|argument| {
-            String::from_utf8(argument.to_vec()).context("encoded argv contains non-UTF-8 data")
-        })
-        .collect()
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

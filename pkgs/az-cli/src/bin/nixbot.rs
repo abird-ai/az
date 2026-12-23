@@ -2,7 +2,7 @@ use std::process::ExitCode;
 
 use az_cli::fleet::cli::Invocation;
 use az_cli::fleet::environment::{Environment, configure_github_nix_access};
-use az_cli::fleet::forced_command::hydrate_arguments;
+use az_cli::fleet::forced_command::{hydrate_arguments, original_command};
 use az_cli::fleet::runtime::{RuntimeConfig, run};
 use az_cli::progress::command_reporter;
 
@@ -30,8 +30,7 @@ fn dispatch() -> anyhow::Result<()> {
     az_cli::fleet::inventory_overlay::validate_public_environment()?;
     configure_github_nix_access()?;
     let arguments = std::env::args().skip(1).collect::<Vec<_>>();
-    let original_command = std::env::var("SSH_ORIGINAL_COMMAND").ok();
-    let request = hydrate_arguments(&arguments, original_command.as_deref())?;
+    let request = hydrate_arguments(&arguments, original_command()?.as_deref())?;
     if let Some(result) =
         az_cli::fleet::build_backend::agent::commands::dispatch(&request.arguments)
     {

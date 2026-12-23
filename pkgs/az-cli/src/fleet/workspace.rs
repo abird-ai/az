@@ -66,9 +66,14 @@ pub fn prepare_execution_workspace<R: CommandRunner>(
                 request.execution_root.display()
             );
         }
+        // Only the parent resolves a user ref and applies staged input. The
+        // child must observe the exact snapshot, not resolve a moving ref again.
         let commit = manager.resolve_commit(&request.execution_root, "HEAD")?;
-        if let Some(target) = &request.target {
-            manager.validate_staged_base(&request.execution_root, target, &commit)?;
+        if !commit.is_full() || request.target.as_deref() != Some(commit.as_str()) {
+            bail!("inherited execution worktree HEAD does not match the exact parent commit");
+        }
+        if request.managed.is_some() || request.staged_patch.is_some() {
+            bail!("inherited execution worktree cannot be synchronized or patched again");
         }
         return Ok(ExecutionWorkspace {
             source_root: request.source_root.clone(),
@@ -95,7 +100,7 @@ pub fn prepare_execution_workspace<R: CommandRunner>(
     };
 
     if let Some(patch) = &request.staged_patch
-        && !same_revision(&target, &patch.base)
+        && !target.matches_prefix(&patch.base)
     {
         bail!(
             "staged patch base {} does not match requested target {}",
@@ -149,8 +154,4 @@ pub fn cleanup_execution_workspace<R: CommandRunner>(
             .with_context(|| format!("remove checkout {}", workspace.root.display()))?;
     }
     Ok(())
-}
-
-fn same_revision(left: &CommitSha, right: &CommitSha) -> bool {
-    left.as_str().starts_with(right.as_str()) || right.as_str().starts_with(left.as_str())
 }

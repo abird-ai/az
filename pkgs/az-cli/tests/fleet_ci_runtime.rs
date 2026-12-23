@@ -647,17 +647,26 @@ fn configured_material_is_private_and_ssh_receives_only_safe_argv_and_exact_stdi
         }]),
         ..RecordingRunner::default()
     };
-    let report = execute_ci_trigger(
-        &plan,
-        &connection,
-        fixture.path(),
-        fixture.path(),
-        &CiPrograms::new("ssh"),
-        &mut runner,
-        &mut CopyMaterializer,
-    )
-    .unwrap();
+    let mut dispatch = |request: &repository::CiTriggerPlan| {
+        execute_ci_trigger(
+            request,
+            &connection,
+            fixture.path(),
+            fixture.path(),
+            &CiPrograms::new("ssh"),
+            &mut runner,
+            &mut CopyMaterializer,
+        )
+    };
+    let mut inconsistent = plan.clone();
+    inconsistent.argv.push("--force".into());
+    assert!(dispatch(&inconsistent).is_err());
+    inconsistent.argv.pop();
+    inconsistent.encoded_argv.clear();
+    assert!(dispatch(&inconsistent).is_err());
+    let report = dispatch(&plan).unwrap();
 
+    assert_eq!(runner.requests.len(), 1);
     assert_eq!(report.status, 17);
     assert!(report.dry_run);
     assert_eq!(report.stdin_bytes, patch.len());
@@ -990,7 +999,11 @@ fn ci_trigger_preserves_required_host_guard_through_encoded_dispatch() {
         &mut repository,
     )
     .unwrap();
-    let forwarded = repository::decode_argv(&prepared.plan.encoded_argv).unwrap();
+    let forwarded =
+        az_cli::fleet::forced_command::hydrate_arguments(&[], Some(&prepared.plan.remote_command))
+            .unwrap()
+            .arguments;
+    assert_eq!(forwarded, prepared.plan.argv);
     assert!(
         forwarded
             .windows(2)

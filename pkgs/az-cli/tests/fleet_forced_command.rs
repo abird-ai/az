@@ -43,6 +43,7 @@ fn forced_command_accepts_encoded_or_restricted_simple_forms() {
 #[test]
 fn forced_simple_form_rejects_shell_syntax() {
     for command in [
+        "nixbot build\n--dry",
         "nixbot deploy; id",
         "nixbot deploy $(id)",
         "nixbot deploy > /tmp/out",
@@ -72,6 +73,14 @@ fn malformed_encoded_payloads_fail_closed() {
         assert!(hydrate_arguments(&arguments, None).is_err());
     }
     assert!(hydrate_arguments(&[], Some(ARGUMENT_PREFIX)).is_err());
+    assert!(encode_arguments::<String>(&[]).is_err());
+    let encoded = encode_arguments(&["build"]).unwrap();
+    let extra = [ARGUMENT_PREFIX.into(), encoded.clone(), "--dry".into()];
+    assert!(hydrate_arguments(&extra, None).is_err());
+    for wrapper in ["", "-- /bin/nixbot "] {
+        let command = format!("{wrapper}{ARGUMENT_PREFIX} {encoded} --dry");
+        assert!(hydrate_arguments(&[], Some(&command)).is_err());
+    }
 }
 
 #[test]

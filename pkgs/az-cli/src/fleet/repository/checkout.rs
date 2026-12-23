@@ -290,7 +290,7 @@ impl<R: CommandRunner> RepositoryManager<R> {
         settings: &CheckoutSettings,
     ) -> Result<StandaloneCheckout> {
         ensure!(
-            source.is_absolute() && target.is_absolute() && commit.as_str().len() == 40,
+            source.is_absolute() && target.is_absolute() && commit.is_full(),
             "standalone checkout requires absolute paths and full commit"
         );
         // Exclusive creation, not an existence test followed by clone adoption.

@@ -205,19 +205,34 @@ fn inherited_execution_tree_is_never_removed_or_resynchronized() {
         .unwrap();
     fs::write(execution.join("sentinel"), "keep\n").unwrap();
 
-    let workspace = prepare_execution_workspace(
-        &mut manager,
-        &ExecutionWorkspaceRequest {
-            source_root: source,
-            execution_root: execution.clone(),
-            target: Some(head.clone()),
-            managed: None,
-            allow_dirty: false,
-            staged_patch: None,
-            inherited: true,
-        },
-    )
-    .unwrap();
+    let mut request = ExecutionWorkspaceRequest {
+        source_root: source,
+        execution_root: execution.clone(),
+        target: None,
+        managed: None,
+        allow_dirty: false,
+        staged_patch: None,
+        inherited: true,
+    };
+    for target in [
+        None,
+        Some("HEAD".into()),
+        Some(head[..8].into()),
+        Some("0".repeat(40)),
+    ] {
+        request.target = target;
+        let error = prepare_execution_workspace(&mut manager, &request).unwrap_err();
+        assert!(error.to_string().contains("exact parent commit"));
+    }
+    request.target = Some(head.clone());
+    request.staged_patch = Some(StagedPatch {
+        base: CommitSha::parse(head.clone()).unwrap(),
+        bytes: b"must not be applied twice".to_vec(),
+    });
+    let error = prepare_execution_workspace(&mut manager, &request).unwrap_err();
+    assert!(error.to_string().contains("patched again"));
+    request.staged_patch = None;
+    let workspace = prepare_execution_workspace(&mut manager, &request).unwrap();
     assert!(!workspace.is_owned());
     assert_eq!(workspace.commit.as_str(), head);
     cleanup_execution_workspace(&mut manager, &workspace).unwrap();

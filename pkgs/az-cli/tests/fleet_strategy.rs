@@ -155,7 +155,7 @@ fn real_forced_command_entrypoint_preserves_owned_selection() {
     let root = tempfile::tempdir().unwrap();
     let arguments = ["build", "--strategy=agent", "--dry"].map(str::to_owned);
     for original in [
-        format!("__nixbot_argv64 {}", encode_argv(&arguments)),
+        format!("__nixbot_argv64 {}", encode_argv(&arguments).unwrap()),
         "build --strategy=agent --dry".to_owned(),
     ] {
         let output = Command::new(env!("CARGO_BIN_EXE_nixbot"))

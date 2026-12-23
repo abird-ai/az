@@ -1235,7 +1235,7 @@ fn repository_root(git: &Path, current: &Path) -> Result<PathBuf> {
 }
 
 fn run_tofu(arguments: &[String], invocation: &Invocation, runtime: &RuntimeConfig) -> Result<()> {
-    let original_command = env::var("SSH_ORIGINAL_COMMAND").ok();
+    let original_command = super::forced_command::original_command()?;
     validate_tofu_wrapper_invocation(arguments, original_command.as_deref())?;
     let current_dir = env::current_dir().context("resolve tofu working directory")?;
     let context = super::terraform::resolve_wrapper_context(&current_dir, arguments)?;
