@@ -140,10 +140,9 @@ az fleet deploy --flake . --target web --target worker \
   --allow activate:db --allow activate:web --allow activate:worker
 ```
 
-[Host inventory](pkgs/tools/az-cli/README.md#read-a-nix-flake) ·
-[Compare with saved status](pkgs/tools/az-cli/README.md#plan-nixos-systems-locally)
-·
-[Switch and reversal](pkgs/tools/az-cli/README.md#plain-nixos-deployment-and-reversal)
+[Host inventory](pkgs/az-cli/README.md#read-a-nix-flake) ·
+[Compare with saved status](pkgs/az-cli/README.md#plan-nixos-systems-locally) ·
+[Switch and reversal](pkgs/az-cli/README.md#plain-nixos-deployment-and-reversal)
 
 ## The deployment graph
 
@@ -250,9 +249,8 @@ Grants don't carry over from a preview. AZ applies the saved plan it prepared
 for that invocation and checks for remaining changes. A failed readiness check
 blocks dependents. Each system retains its own recovery procedure.
 
-[Graph schema and selectors](pkgs/tools/az-cli/README.md#inspect-a-deployment-graph)
-·
-[Local execution and recovery](pkgs/tools/az-cli/README.md#run-a-local-deployment)
+[Graph schema and selectors](pkgs/az-cli/README.md#inspect-a-deployment-graph) ·
+[Local execution and recovery](pkgs/az-cli/README.md#run-a-local-deployment)
 
 ### Put it all in one flake
 
@@ -369,6 +367,7 @@ itself permission to change the platform or staging.
 ## Use the framework
 
 **AZ executes deployments. `ab` is a Nix library for defining what to deploy.**
+Bind `ab = inputs.az.lib;` rather than importing the [source](lib/) directly.
 Use either independently. A package can use the builders without a fleet. An
 application can use the service modules without adopting a new deployment
 workflow.
@@ -432,11 +431,11 @@ and deployment stacks independently. To expose a graph, declare
 `fleet.deployment = config.deployment;` to `mkFlake`, or export
 `az.fleet = config.deployment;` directly. No second inventory to maintain.
 
-[Package a web release](ab/core/packaging/web/README.md#http-releases) ·
-[Publish a website](ab/services/websites/README.md) ·
-[Allocate PostgreSQL databases](ab/services/postgres/README.md) ·
-[Collect signals](ab/services/observability/README.md) ·
-[Route analytics](ab/services/analytics/README.md)
+[Package a web release](lib/core/packaging/web/README.md#http-releases) ·
+[Publish a website](lib/services/websites/README.md) ·
+[Allocate PostgreSQL databases](lib/services/postgres/README.md) ·
+[Collect signals](lib/services/observability/README.md) ·
+[Route analytics](lib/services/analytics/README.md)
 
 ## The Studio fleet
 
@@ -666,11 +665,11 @@ Consider moving a stateful service between hosts. The old writer must stop
 before the new writer takes over, and a rollback must preserve writes made after
 the move.
 
-The [AZ controller](pkgs/tools/az-cli/README.md#workflow-authority) journals the
-move. The [host agent](pkgs/tools/az-agent/README.md#durable-operations)
-persists jobs and service holds across restarts. A
-[service move](pkgs/tools/az-cli/README.md#migration-commands-and-states) can
-seed data while the source is active, hold both writers for a final checkpoint,
+The [AZ controller](pkgs/az-cli/README.md#workflow-authority) journals the move.
+The [host agent](pkgs/az-agent/README.md#durable-operations) persists jobs and
+service holds across restarts. A
+[service move](pkgs/az-cli/README.md#migration-commands-and-states) can seed
+data while the source is active, hold both writers for a final checkpoint,
 switch traffic after verification and synchronize back before a reversal. The
 controller and agents are optional for ordinary local deployments.
 
@@ -694,15 +693,15 @@ resolution or TLS readiness.
 
 - [Architecture and source owners](.agents/docs/ARCHITECTURE.md) ·
   [Plan index](.agents/plans/TODO.md) · [Contributing](CONTRIBUTING.md)
-- [CLI and fleet workflows](pkgs/tools/az-cli/README.md) ·
-  [Graph implementation](pkgs/tools/az-cli/src/fleet/graph) ·
-  [Agent jobs and holds](pkgs/tools/az-agent/README.md)
-- [Component registry](ab/default.nix) · [Flake assembly](lib/flake) ·
+- [CLI and fleet workflows](pkgs/az-cli/README.md) ·
+  [Graph implementation](pkgs/az-cli/src/fleet/graph) ·
+  [Agent jobs and holds](pkgs/az-agent/README.md)
+- [Component registry](lib/default.nix) · [Flake assembly](lib/flake) ·
   [Isolated consumer tests](lib/tests) ·
-  [Update tasks](ab/repo/update/README.md)
-- [Rust packaging](ab/core/packaging/rust/README.md) ·
-  [Bun packaging](ab/core/packaging/bun/README.md) ·
-  [HTTP releases](ab/core/packaging/web/README.md)
+  [Update tasks](lib/repo/update/README.md)
+- [Rust packaging](lib/core/packaging/rust/README.md) ·
+  [Bun packaging](lib/core/packaging/bun/README.md) ·
+  [HTTP releases](lib/core/packaging/web/README.md)
 
 <!-- markdownlint-configure-file { "MD033": { "allowed_elements": ["details", "summary"] } } -->
 
@@ -798,7 +797,7 @@ Inspect `config.deploymentBindings."production/site".assets` and export
 ### Route a host-backed website
 
 In the owning stack, use the
-[website resolver](ab/services/websites/README.md#routing-and-access) and the
+[website resolver](lib/services/websites/README.md#routing-and-access) and the
 same public domain on both sides. These are fields on an existing NixOS proxy
 and Terraform edge target in `production`:
 
@@ -842,9 +841,10 @@ is `ab.services.az.module` on the bound registry.
   `hosts/nixbot.nix`, controller policy, Terraform roots and service
   declarations in the infrastructure repository. Generated physical hosts use
   `ab.system.storage.disko` and the consumer's `lib/profiles/disko.nix`.
-- For Bash re-execution, `pkgs/tools/nixbot/nixbot.sh` must dispatch the
-  selected worktree's own locked `#nixbot` app. Preserve the directory,
-  arguments, overlay selection and exit status. Never pick an ambient launcher.
+- For Bash re-execution, the consumer’s `pkgs/tools/nixbot/nixbot.sh` must
+  dispatch the selected worktree's own locked `#nixbot` app. Preserve the
+  directory, arguments, overlay selection and exit status. Never pick an ambient
+  launcher.
 - The creator waits and removes only its own checkout. A child borrows that
   worktree and allocates its own runtime and diagnostics. Never pass a user
   checkout or user state through internal handoff variables. Failed Git removal
@@ -858,10 +858,10 @@ is `ab.services.az.module` on the bound registry.
 ### Develop on x86_64-linux
 
 Run both the native workspace and flake checks. The
-[CLI](pkgs/tools/az-cli/default.nix) and
-[agent](pkgs/tools/az-agent/default.nix) reserve tests of trusted ancestors,
-ownership, ACLs and devices for a normal Linux host. In a sandbox that remaps
-root, the packaged worker must refuse the native adapter.
+[CLI](pkgs/az-cli/default.nix) and [agent](pkgs/az-agent/default.nix) reserve
+tests of trusted ancestors, ownership, ACLs and devices for a normal Linux host.
+In a sandbox that remaps root, the packaged worker must refuse the native
+adapter.
 
 ```bash
 nix develop -f dev.nix default

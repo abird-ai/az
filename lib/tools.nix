@@ -1,5 +1,5 @@
 {pkgs}: let
-  worktree = import ../ab/repo/worktree {pkgs = pkgs;};
+  worktree = import ./repo/worktree {pkgs = pkgs;};
 in {
   worktree = worktree;
   rust = pkgs.mkShell {
@@ -30,7 +30,7 @@ in {
       worktree
     ];
   };
-  update = import ../ab/repo/update {
+  update = import ./repo/update {
     pkgs = pkgs;
     policy = import ./update-policy.nix;
     imageQuery = null;

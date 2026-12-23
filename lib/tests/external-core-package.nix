@@ -42,7 +42,7 @@ in
       test -x ${package}/bin/external-core-python
       test "$(${package}/bin/external-core-python)" = "external ab-core fixture"
 
-      bash ${./audit-fixture-source.sh} 'ab/(runtime|services|repo|stack)|hosts/|config/|lib/flake' ${fixtureSource}
+      bash ${./audit-fixture-source.sh} 'lib/(runtime|services|repo|stack|flake)|hosts/|config/' ${fixtureSource}
 
       touch "$out"
     ''

@@ -132,7 +132,7 @@
       };
   };
   fold = deployment: shared:
-    import ../../ab/tests/fixtures/repository/fleet.nix {
+    import ./fixtures/repository/fleet.nix {
       inherit ab deployment;
       other.platform = {
         name = "platform";

@@ -1,5 +1,5 @@
 let
-  ab = import ./ab;
+  ab = import ./lib;
   source = ab.repo.flake.lockedSource ./flake.lock;
   pkgs = import (source "nixpkgs") {
     system = builtins.currentSystem;

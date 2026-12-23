@@ -1,8 +1,8 @@
 [workspace]
 resolver = "3"
 members = [
-    "pkgs/tools/az-agent",
-    "pkgs/tools/az-cli",
+    "pkgs/az-agent",
+    "pkgs/az-cli",
 ]
 
 [workspace.dependencies]

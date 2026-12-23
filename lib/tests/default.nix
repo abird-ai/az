@@ -5,7 +5,7 @@
   packages,
 }: let
   check = path: import path {pkgs = pkgs;};
-  update = check ../../ab/repo/update/tests;
+  update = check ../repo/update/tests;
   productPkgs = pkgs.extend (_final: _prev: packages);
   productCheck = path: import path {pkgs = productPkgs;};
   cli = packages.az-cli;
@@ -14,10 +14,10 @@
     packages.${name}.checks;
 in
   {
-    extraction = check ../../ab/tests/extraction.nix;
-    package-contracts = check ../../ab/tests/package-contracts.nix;
-    system-features = check ../../ab/tests/system-features.nix;
-    stack-assembly = import ../../ab/stack/tests/assembly.nix {
+    extraction = check ./extraction.nix;
+    package-contracts = check ./package-contracts.nix;
+    system-features = check ./system-features.nix;
+    stack-assembly = import ../stack/tests/assembly.nix {
       pkgs = pkgs;
       registry = ab.stack.registry;
     };
@@ -27,25 +27,25 @@ in
     external-runtime = check ./external-runtime.nix;
     external-services = check ./external-services.nix;
     external-stack = check ./external-stack.nix;
-    worktree = check ../../ab/repo/worktree/tests;
+    worktree = check ../repo/worktree/tests;
     update-helper = update.helper;
     update-images = update.images;
     update-runtime = update.runtime;
-    tailscale = check ../../ab/services/tailscale/tests;
+    tailscale = check ../services/tailscale/tests;
 
-    az-agent = productCheck ../../ab/services/az-agent/tests/az-agent.nix;
-    az-agent-generation = productCheck ../../ab/services/az-agent/tests/az-agent-generation.nix;
-    az-agent-transfer = productCheck ../../ab/services/az-agent/tests/az-agent-transfer.nix;
-    az-controller = productCheck ../../ab/services/az/tests/module.nix;
-    build-executor-control = productCheck ../../ab/services/az-agent/tests/build-executor-control.nix;
-    nixbot-module = productCheck ../../pkgs/tools/nixbot/tests/module.nix;
+    az-agent = productCheck ../services/az-agent/tests/az-agent.nix;
+    az-agent-generation = productCheck ../services/az-agent/tests/az-agent-generation.nix;
+    az-agent-transfer = productCheck ../services/az-agent/tests/az-agent-transfer.nix;
+    az-controller = productCheck ../services/az/tests/module.nix;
+    build-executor-control = productCheck ../services/az-agent/tests/build-executor-control.nix;
+    nixbot-module = productCheck ../../pkgs/nixbot/tests/module.nix;
     nixbot-helper = packages.nixbot.tests.helper;
     nixbot-runtime = packages.nixbot.tests.runtime;
     az-cli-publication = pkgs.runCommand "az-cli-publication-test" {} ''
       test -s ${packages.nixbot}/share/bash-completion/completions/nixbot
       ${packages.nixbot}/bin/nixbot version
       ${packages.az-agent}/bin/az-agent --help > /dev/null
-      bash ${../../pkgs/tools/az-cli/tests/package.sh} ${cli} ${pkgs.lib.makeBinPath cli.fleetRuntimeInputs}
+      bash ${../../pkgs/az-cli/tests/package.sh} ${cli} ${pkgs.lib.makeBinPath cli.fleetRuntimeInputs}
       ${
         if cli.buildNativeNix.version == "2.34.9"
         then ''
@@ -64,7 +64,7 @@ in
         ''
         else ''test ! -e ${cli}/libexec/libaz-nix.so''
       }
-      ${pkgs.python3}/bin/python3 ${../../pkgs/tools/az-cli/tests/service-bindings-smoke.py} ${cli}/bin/az --scratch "$TMPDIR"
+      ${pkgs.python3}/bin/python3 ${../../pkgs/az-cli/tests/service-bindings-smoke.py} ${cli}/bin/az --scratch "$TMPDIR"
       touch "$out"
     '';
   }

@@ -22,7 +22,7 @@
   };
   images = {
     sharedOnly = true;
-    sharedRoot = "ab/services";
+    sharedRoot = "lib/services";
     evenMinorStable = ["registry-1.docker.io/library/nginx" "docker.io/library/nginx"];
   };
 }

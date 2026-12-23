@@ -1,12 +1,12 @@
 {
   packages = {
-    az-agent = ./tools/az-agent;
+    az-agent = ./az-agent;
     az-cli = {
-      path = ./tools/az-cli;
+      path = ./az-cli;
       apps.az = [];
     };
     nixbot = {
-      path = ./tools/nixbot;
+      path = ./nixbot;
       rootApp = true;
     };
   };

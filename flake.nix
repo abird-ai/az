@@ -21,7 +21,7 @@
         withExtensions = additions: withFlake (registry.withExtensions additions);
         withRepository = repository: withFlake (registry.withRepository repository);
       };
-    ab = withFlake (import ./ab);
+    ab = withFlake (import ./lib);
     pkgs = import nixpkgs {
       inherit system;
       config = {};

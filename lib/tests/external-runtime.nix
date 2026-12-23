@@ -54,7 +54,7 @@ in
 
       bash ${./audit-component-source.sh} ${runtimeSource}
 
-      bash ${./audit-fixture-source.sh} 'ab/(services|repo|stack)|hosts/|config/|lib/flake|overlays/|pkgs/' ${fixtureSource}
+      bash ${./audit-fixture-source.sh} 'lib/(services|repo|stack|flake)|hosts/|config/|overlays/|pkgs/' ${fixtureSource}
 
       touch "$out"
     ''

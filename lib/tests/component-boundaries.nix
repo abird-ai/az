@@ -3,11 +3,12 @@
   system = pkgs.stdenv.hostPlatform.system;
   plainPkgs = import pkgs.path {inherit system;};
   sources = import ./isolated-sources.nix;
-  abSource = ../../ab;
   # Scan owner fixtures separately; the external consumers must still work without tests.
   ownerTestSource = pkgs.lib.fileset.toSource {
-    root = abSource;
-    fileset = pkgs.lib.fileset.fileFilter (file: file.hasExt "nix") abSource;
+    root = ../.;
+    fileset = pkgs.lib.fileset.unions (map
+      (name: pkgs.lib.fileset.fileFilter (file: file.hasExt "nix") (../. + "/${name}"))
+      sources.components);
   };
   coreSource = sources.component "core";
   runtimeSource = sources.component "runtime";
@@ -619,7 +620,8 @@
     };
   };
 in
-  assert builtins.pathExists (abSource + "/repo/update/helper.py");
+  assert builtins.pathExists (sources.registry + "/repo/update/helper.py");
+  assert !(builtins.pathExists (sources.registry + "/flake"));
   assert builtins.functionArgs coreLib.mk
   == {
     extensions = true;
@@ -1039,8 +1041,8 @@ in
         bash ${./audit-component-source.sh} "$source"
       done
 
-      if rg -n --glob '**/tests/**/*.nix' '(\.\./)+(lib|hosts|config|pkgs|overlays|data)(/|$)|/(home|Users)/[^/[:space:]]+/(src|spaces)/' \
-        ${ownerTestSource}/{core,runtime,services,repo,stack,system}; then
+      if rg -n --glob '**/tests/**/*.nix' '(\.\./)+(lib|flake|hosts|config|pkgs|overlays|data)(/|$)|/(home|Users)/[^/[:space:]]+/(src|spaces)/' \
+        ${ownerTestSource}; then
         exit 1
       else
         test "$?" = 1

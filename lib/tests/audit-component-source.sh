@@ -7,7 +7,7 @@ set -euo pipefail
 source_dir=${1:?expected isolated component source}
 if rg -n --glob '*.nix' --glob '!**/tests/**' \
 	-e '(\.\./)+core/' \
-	-e '(\.\./)+(runtime|services|repo|stack|system|lib|hosts|config|pkgs|overlays|data)([^[:alnum:]_.-]|$)' \
+	-e '(\.\./)+(runtime|services|repo|stack|system|lib|flake|hosts|config|pkgs|overlays|data)([^[:alnum:]_.-]|$)' \
 	-e '/(home|Users)/[^/[:space:]]+/(src|spaces)/' "$source_dir"; then
 	echo "unexpected sibling, repository or checkout path in $source_dir" >&2
 	exit 1

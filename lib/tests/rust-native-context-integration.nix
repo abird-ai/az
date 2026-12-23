@@ -4,8 +4,8 @@
   pkgs,
   snapshot ? null,
 }: let
-  tested = import ../../ab/core/packaging/rust/tests/native-context.nix {inherit pkgs snapshot;};
-  shellRegression = import ../../ab/core/packaging/rust/tests/native-shell.nix {inherit pkgs;};
+  tested = import ../core/packaging/rust/tests/native-context.nix {inherit pkgs snapshot;};
+  shellRegression = import ../core/packaging/rust/tests/native-shell.nix {inherit pkgs;};
 in
   assert (pkgs.craneLib or null) != null;
     pkgs.runCommand "rust-native-context-integration-test" {

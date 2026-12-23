@@ -76,7 +76,7 @@ in
 
       bash ${./audit-component-source.sh} ${servicesSource}
 
-      bash ${./audit-fixture-source.sh} 'ab/(runtime|repo|stack)|hosts/|config/|lib/flake|overlays/|pkgs/' ${fixtureSource}
+      bash ${./audit-fixture-source.sh} 'lib/(runtime|repo|stack|flake)|hosts/|config/|overlays/|pkgs/' ${fixtureSource}
 
       touch "$out"
     ''

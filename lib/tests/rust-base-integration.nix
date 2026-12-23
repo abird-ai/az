@@ -1,9 +1,9 @@
 # Cached real-Crane evaluation only. No compilation, fetch or IFD.
 {pkgs}: let
-  helper = import ../../ab/core/packaging/pkg-helper.nix {
+  helper = import ../core/packaging/pkg-helper.nix {
     projectRoot = ../..;
   };
-  fixture = ../../ab/core/packaging/rust/tests/fixtures/workspace;
+  fixture = ../core/packaging/rust/tests/fixtures/workspace;
   context = {
     inherit pkgs;
     src = fixture;
@@ -47,14 +47,14 @@
   chainContext =
     context
     // {
-      src = ../../ab/core/packaging/rust/tests/fixtures/bases;
+      src = ../core/packaging/rust/tests/fixtures/bases;
       deps = ["members/library-a"];
     };
   chainBase = helper.mkClosureBase chainContext;
   subsetContext =
     context
     // {
-      src = ../../ab/core/packaging/rust/tests/fixtures/base-chains;
+      src = ../core/packaging/rust/tests/fixtures/base-chains;
       deps = ["members/library-a" "members/library-b"];
     };
   leafContext =

@@ -1,1 +1,1 @@
-(import ../ab).core.project {projectRoot = ../.;}
+(import ./core).project {projectRoot = ../.;}

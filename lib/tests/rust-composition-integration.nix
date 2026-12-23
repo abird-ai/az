@@ -1,9 +1,9 @@
 # Cached real construction only: no compilation, reuse or resolved-unit claims.
 {pkgs}: let
-  helper = import ../../ab/core/packaging/pkg-helper.nix {
+  helper = import ../core/packaging/pkg-helper.nix {
     projectRoot = ../..;
   };
-  src = ../../ab/core/packaging/rust/tests/fixtures/composition;
+  src = ../core/packaging/rust/tests/fixtures/composition;
   context = {inherit pkgs src;};
   args = {
     projectDir = "members/application";
@@ -82,7 +82,7 @@
     selectorRejected = fails (compose "legacy");
     unsupportedLegacyModeRejected = fails (helper.mkRustComposition (context
       // {
-        src = ../../ab/core/packaging/rust/tests/fixtures/closures/config;
+        src = ../core/packaging/rust/tests/fixtures/closures/config;
         baseMode = "legacy";
       }));
     legacyExplicitBaseRejected = fails ((compose "legacy").mkRustDerivation (args // {base = base;})).drvPath;
@@ -139,7 +139,7 @@
         base = alternateLibraryFactory.baseFor args.projectDir;
         deps = ["members/branch" "members/leaf" "members/middle"];
       });
-    sourceMismatchRejected = rejects {src = ../../ab/core/packaging/rust/tests/fixtures/workspace;};
+    sourceMismatchRejected = rejects {src = ../core/packaging/rust/tests/fixtures/workspace;};
     opaqueExplicitRejected = rejects {base = opaque;};
     extraSourceRejected = rejects {deps = ["members/peer"];};
     extraInternalSourceRejected = rejects {internalDeps = [dependency "members/peer"];};

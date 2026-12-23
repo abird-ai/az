@@ -164,7 +164,7 @@ in
 
       bash ${./audit-component-source.sh} ${stackSource}
 
-      bash ${./audit-fixture-source.sh} 'ab/(runtime|services|repo)|hosts/|config/|lib/flake|overlays/|pkgs/' ${fixtureSource}
+      bash ${./audit-fixture-source.sh} 'lib/(runtime|services|repo|flake)|hosts/|config/|overlays/|pkgs/' ${fixtureSource}
 
       touch "$out"
     ''
