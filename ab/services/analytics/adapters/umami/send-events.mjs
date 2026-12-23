@@ -35,7 +35,8 @@ export function sendEvent(address, port, body) {
       socket.destroy();
       resolve(false);
     });
-    req.on('error', reject);
+    // Bun 1.3 closes an unsolicited upgrade itself instead of emitting 'upgrade'.
+    req.on('error', error => error.code === 'UnrequestedUpgrade' ? resolve(false) : reject(error));
     req.end(body);
   });
 }

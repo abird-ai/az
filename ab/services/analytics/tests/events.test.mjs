@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { channel } from 'node:diagnostics_channel';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
+import { createServer as createTcpServer } from 'node:net';
 import test from 'node:test';
 import { setImmediate as nextTurn } from 'node:timers/promises';
 import { sendEvent, createSender } from '../adapters/umami/send-events.mjs';
@@ -42,11 +43,20 @@ test('a 101 closes the upgraded socket, returns false, and permits the next send
 }, async t => {
   const closed = Promise.withResolvers();
   let requests = 0;
-  const port = await listen(t, (req, res) => {
-    if (++requests !== 1) return res.end(ack);
-    req.socket.once('close', closed.resolve);
-    req.socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: fixture\r\n\r\n');
-  });
+  // Observe peer closure on the wire, not a runtime's HTTP request wrapper.
+  const server = createTcpServer(socket => {
+    socket.once('data', () => {
+      if (++requests !== 1) {
+        socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${ack.length}\r\nConnection: close\r\n\r\n${ack}`);
+        return;
+      }
+      socket.once('close', closed.resolve);
+      socket.write('HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: fixture\r\n\r\n');
+    });
+  }).listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const port = server.address().port;
   assert.equal(await sendEvent('127.0.0.1', port, '{}'), false);
   await closed.promise;
   assert.equal(await sendEvent('127.0.0.1', port, '{}'), true);
