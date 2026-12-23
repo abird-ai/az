@@ -57,10 +57,11 @@ const DEFAULT_PODMAN: &str = "/run/current-system/sw/bin/podman";
 const DEFAULT_NIX_COLLECT_GARBAGE: &str = "/run/current-system/sw/bin/nix-collect-garbage";
 const DEFAULT_SSH_HOST_ED25519_PUBLIC_KEY: &str = "/etc/ssh/ssh_host_ed25519_key.pub";
 const JOB_SPEC_LIMIT: u64 = 4 * 1024 * 1024;
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct ResolvedJobInputs {
     services: Vec<ServiceTarget>,
     data_paths: Vec<PathBuf>,
+    data_root_plan: Vec<DataRootPlan>,
     argv: Option<Vec<String>>,
     readiness: Vec<ReadinessCheck>,
     transfer: Option<TransferDefinition>,
@@ -1577,16 +1578,9 @@ fn preflight_desired_active_resource(
         }
         return Ok(DesiredResourceAdmission::Converge);
     };
-    let activation_requirement_digest = desired
-        .activation_requirement_digest
-        .clone()
-        .context("activating a held resource requires an activation requirement digest")?;
-    let evidence = ActivationReleaseEvidence {
-        intent_digest: desired.intent_digest.clone(),
-        projection_digest: desired.projection_digest.clone(),
-        generation: desired.generation,
-        activation_requirement_digest: Some(activation_requirement_digest),
-    };
+    if desired.activation_requirement_digest.is_none() {
+        bail!("activating a held resource requires an activation requirement digest");
+    }
     let transaction_id = desired
         .transaction_id
         .as_deref()
@@ -1639,20 +1633,12 @@ fn preflight_desired_active_resource(
         }
         return Ok(DesiredResourceAdmission::Converge);
     }
-    let release = store
-        .declaration_release(&desired.id, &declaration_id)?
-        .with_context(|| {
-            format!(
-                "active resource {:?} has no exact projected release evidence",
-                desired.id
-            )
-        })?;
-    if release.transaction_id != transaction_id || release.projection != evidence {
-        bail!(
-            "active resource {:?} release does not match the exact desired projection",
-            desired.id
-        );
-    }
+    store.current_activation(
+        &desired.id,
+        transaction_id,
+        &declaration_id,
+        &desired_projection_evidence(desired),
+    )?;
     if let Some(existing) = activation_job_conflict.as_ref() {
         bail!(
             "activation job {:?} already exists with a different immutable specification and resource {:?} is already released",
@@ -1708,7 +1694,7 @@ fn defer_desired_active_resource(
         );
     }
     let services = run_resource_services(ServiceOperation::Status, &resource.services, systemctl)?;
-    if !services.iter().all(service_is_confirmed_inactive) {
+    if !services.iter().all(ServiceResult::confirmed_inactive) {
         bail!(
             "deferred active resource {:?} does not have confirmed inactive service state after enforcing its hold",
             desired.id
@@ -1740,14 +1726,8 @@ fn reconcile_desired_active_resource(
     if let Some(declaration_id) = desired.hold_declaration_id() {
         let activation_requirement_digest = desired
             .activation_requirement_digest
-            .clone()
+            .as_deref()
             .context("activating a held resource requires an activation requirement digest")?;
-        let evidence = ActivationReleaseEvidence {
-            intent_digest: desired.intent_digest.clone(),
-            projection_digest: desired.projection_digest.clone(),
-            generation: desired.generation,
-            activation_requirement_digest: Some(activation_requirement_digest.clone()),
-        };
         let activation_job = desired_activation_job_spec(desired, resource)?;
         let submitted = jobs.submit(activation_job.clone())?;
         let job = jobs.run_job(&activation_job.job_id, |spec| {
@@ -1769,18 +1749,12 @@ fn reconcile_desired_active_resource(
                 job.error.as_deref().unwrap_or("unknown activation failure")
             );
         }
-        let release = store
-            .declaration_release(&desired.id, &declaration_id)?
-            .with_context(|| {
-                format!(
-                    "canonical activation job {:?} retained no release evidence",
-                    activation_job.job_id
-                )
-            })?;
-        if release.transaction_id != activation_job.transaction_id || release.projection != evidence
-        {
-            bail!("canonical activation job retained mismatched release evidence");
-        }
+        let release = store.current_activation(
+            &desired.id,
+            &activation_job.transaction_id,
+            &declaration_id,
+            &desired_projection_evidence(desired),
+        )?;
         return Ok(json!({
             "release": release,
             "activation_job": job,
@@ -1996,7 +1970,7 @@ fn execute_agent_status(
         });
         let services =
             run_resource_services(ServiceOperation::Status, &resource.services, systemctl)?;
-        let all_inactive = services.iter().all(service_is_confirmed_inactive);
+        let all_inactive = services.iter().all(ServiceResult::confirmed_inactive);
         deferred_resources.push(json!({
             "resource": desired.id,
             "state": desired.state,
@@ -2430,17 +2404,7 @@ fn execute_resource(
     } else {
         run()?
     };
-    let all_active = results.iter().all(|result| result.success);
-    let all_inactive = results.iter().all(|result| !result.success);
-    match expected_state {
-        ExpectedState::Active if !all_active => {
-            bail!("resource {resource_id:?} is not fully active")
-        }
-        ExpectedState::Inactive if !all_inactive => {
-            bail!("resource {resource_id:?} is not fully inactive")
-        }
-        _ => {}
-    }
+    let (all_active, all_inactive) = check_service_state(&resource_id, &results, expected_state)?;
 
     Ok(CommandOutput {
         human: match operation {
@@ -2486,8 +2450,20 @@ fn run_resource_services(
         .collect()
 }
 
-fn service_is_confirmed_inactive(service: &ServiceResult) -> bool {
-    !service.success && service.exit_code == Some(3)
+fn check_service_state(
+    resource: &str,
+    results: &[ServiceResult],
+    expected: ExpectedState,
+) -> Result<(bool, bool)> {
+    let all_active = results.iter().all(|result| result.success);
+    let all_inactive = results.iter().all(ServiceResult::confirmed_inactive);
+    match expected {
+        ExpectedState::Active if !all_active => bail!("resource {resource:?} is not fully active"),
+        ExpectedState::Inactive if !all_inactive => {
+            bail!("resource {resource:?} is not fully inactive")
+        }
+        _ => Ok((all_active, all_inactive)),
+    }
 }
 
 fn operation_name(operation: ServiceOperation) -> &'static str {
@@ -2770,47 +2746,8 @@ fn materialize_job_spec(args: JobIntentArgs, resource_manifest_path: &Path) -> R
         .transpose()
         .context("parse immutable data-root plan")?
         .unwrap_or_default();
-    if data_root_plan.is_empty()
-        && matches!(
-            &operation,
-            JobOperation::Backup | JobOperation::RestoreBackup { .. }
-        )
-    {
-        let manifest = ResourceManifest::load(resource_manifest_path)?;
-        let roots = manifest.resource(&resource_id)?.effective_data_roots();
-        let restoring = matches!(&operation, JobOperation::RestoreBackup { .. });
-        data_root_plan = roots
-            .into_iter()
-            .zip(&inputs.resource_transfers)
-            .map(|(root, transfer)| DataRootPlan {
-                name: root.name,
-                source: if restoring {
-                    transfer.source.clone()
-                } else {
-                    root.path.clone()
-                },
-                target: if restoring {
-                    root.path
-                } else {
-                    transfer.destination.clone()
-                },
-                excludes: root.excludes,
-            })
-            .collect();
-    }
-    if data_root_plan.is_empty() && matches!(&operation, JobOperation::WipeData) {
-        let manifest = ResourceManifest::load(resource_manifest_path)?;
-        data_root_plan = manifest
-            .resource(&resource_id)?
-            .effective_data_roots()
-            .into_iter()
-            .map(|root| DataRootPlan {
-                name: root.name,
-                source: root.path.clone(),
-                target: root.path,
-                excludes: root.excludes,
-            })
-            .collect();
+    if data_root_plan.is_empty() {
+        data_root_plan = inputs.data_root_plan;
     }
     Ok(JobSpec {
         schema_version: 1,
@@ -2858,100 +2795,39 @@ fn read_job_spec(source: &str) -> Result<JobSpec> {
     serde_json::from_slice(&bytes).with_context(|| format!("parse job specification {source}"))
 }
 
-fn require_owned_inactive_hold(
+fn with_inactive_hold<T>(
     spec: &JobSpec,
     store: &StateStore,
     systemctl: &Systemctl,
     operation: &str,
-) -> Result<()> {
-    let hold = store.status(&spec.resource)?.hold.with_context(|| {
-        format!(
-            "{operation} requires resource {:?} to be held",
-            spec.resource
-        )
-    })?;
-    if hold.transaction_id != spec.transaction_id {
-        bail!(
-            "{operation} transaction {:?} does not own resource {:?} hold",
-            spec.transaction_id,
-            spec.resource
-        );
-    }
-    let statuses = run_resource_services(ServiceOperation::Status, &spec.services, systemctl)?;
-    if statuses.iter().any(|status| status.success) {
-        bail!("{operation} requires every resource service to be inactive");
-    }
-    Ok(())
+    run: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    store.with_held_resource(&spec.resource, operation, |hold| {
+        if hold.transaction_id != spec.transaction_id || hold.services != spec.services {
+            bail!(
+                "{operation} requires transaction {:?} to own the exact service hold for {:?}",
+                spec.transaction_id,
+                spec.resource
+            );
+        }
+        let statuses = run_resource_services(ServiceOperation::Status, &spec.services, systemctl)?;
+        if !statuses.iter().all(ServiceResult::confirmed_inactive) {
+            bail!("{operation} requires every resource service to be confirmed inactive");
+        }
+        run()
+    })
 }
 
-fn validate_materialized_backup_job(spec: &JobSpec, manifest_path: &Path) -> Result<()> {
+fn validate_local_data_job(spec: &JobSpec, manifest_path: &Path) -> Result<()> {
     let expected =
         resolve_job_inputs(&spec.operation, &spec.resource, &spec.job_id, manifest_path)?;
     if spec.services != expected.services
         || spec.data_paths != expected.data_paths
         || spec.resource_transfers != expected.resource_transfers
         || spec.backup_consistency != expected.backup_consistency
+        || spec.data_root_plan != expected.data_root_plan
     {
-        bail!("backup job inputs differ from the current immutable host declaration");
-    }
-    if matches!(
-        spec.operation,
-        JobOperation::Backup | JobOperation::RestoreBackup { .. }
-    ) {
-        let manifest = ResourceManifest::load(manifest_path)?;
-        let roots = manifest.resource(&spec.resource)?.effective_data_roots();
-        let restoring = matches!(spec.operation, JobOperation::RestoreBackup { .. });
-        let expected_plan = roots
-            .into_iter()
-            .zip(&expected.resource_transfers)
-            .map(|(root, transfer)| DataRootPlan {
-                name: root.name,
-                source: if restoring {
-                    transfer.source.clone()
-                } else {
-                    root.path.clone()
-                },
-                target: if restoring {
-                    root.path
-                } else {
-                    transfer.destination.clone()
-                },
-                excludes: root.excludes,
-            })
-            .collect::<Vec<_>>();
-        if spec.data_root_plan != expected_plan {
-            bail!("backup job data-root plan differs from the host declaration");
-        }
-    } else if !spec.data_root_plan.is_empty() {
-        bail!("backup deletion job cannot carry a data-root plan");
-    }
-    Ok(())
-}
-
-fn validate_materialized_wipe_job(spec: &JobSpec, manifest_path: &Path) -> Result<()> {
-    let expected = resolve_job_inputs(
-        &JobOperation::WipeData,
-        &spec.resource,
-        &spec.job_id,
-        manifest_path,
-    )?;
-    let roots = ResourceManifest::load(manifest_path)?
-        .resource(&spec.resource)?
-        .effective_data_roots();
-    let expected_plan = roots
-        .into_iter()
-        .map(|root| DataRootPlan {
-            name: root.name,
-            source: root.path.clone(),
-            target: root.path,
-            excludes: root.excludes,
-        })
-        .collect::<Vec<_>>();
-    if spec.services != expected.services
-        || spec.data_paths != expected.data_paths
-        || spec.data_root_plan != expected_plan
-    {
-        bail!("data-wipe job inputs differ from the current immutable host declaration");
+        bail!("local data job inputs differ from the current immutable host declaration");
     }
     Ok(())
 }
@@ -3094,17 +2970,8 @@ fn execute_job_spec_with_progress(
         JobOperation::Status => {
             let results =
                 run_resource_services(ServiceOperation::Status, &spec.services, systemctl)?;
-            let all_active = results.iter().all(|result| result.success);
-            let all_inactive = results.iter().all(|result| !result.success);
-            match spec.expected_state {
-                ExpectedState::Active if !all_active => {
-                    bail!("resource {:?} is not fully active", spec.resource)
-                }
-                ExpectedState::Inactive if !all_inactive => {
-                    bail!("resource {:?} is not fully inactive", spec.resource)
-                }
-                _ => {}
-            }
+            let (all_active, all_inactive) =
+                check_service_state(&spec.resource, &results, spec.expected_state)?;
             Ok(JobExecution::succeeded(json!({
                 "all_active": all_active,
                 "all_inactive": all_inactive,
@@ -3126,16 +2993,16 @@ fn execute_job_spec_with_progress(
             Ok(JobExecution::succeeded(json!({ "manifest": manifest })))
         }
         JobOperation::WipeData => {
-            validate_materialized_wipe_job(spec, resource_manifest_path)?;
-            require_owned_inactive_hold(spec, store, systemctl, "data wipe")?;
+            validate_local_data_job(spec, resource_manifest_path)?;
             let roots = spec
                 .data_root_plan
                 .iter()
                 .map(DataRootPlan::target_root)
                 .collect::<Vec<_>>();
-            Ok(JobExecution::succeeded(json!({
-                "wipe": wipe_data_roots(&roots, &mut progress)?,
-            })))
+            let wipe = with_inactive_hold(spec, store, systemctl, "data wipe", || {
+                wipe_data_roots(&roots, &mut progress)
+            })?;
+            Ok(JobExecution::succeeded(json!({ "wipe": wipe })))
         }
         JobOperation::Ready => {
             let services =
@@ -3182,70 +3049,32 @@ fn execute_job_spec_with_progress(
                 ))
             }
         }
-        JobOperation::Backup => {
-            validate_materialized_backup_job(spec, resource_manifest_path)?;
-            if matches!(&spec.operation, JobOperation::Backup)
-                && spec.backup_consistency == Some(BackupConsistency::Quiesced)
-            {
-                let hold = store.status(&spec.resource)?.hold.with_context(|| {
-                    format!(
-                        "quiesced backup requires resource {:?} to be held",
-                        spec.resource
-                    )
-                })?;
-                if hold.transaction_id != spec.transaction_id {
-                    bail!(
-                        "quiesced backup transaction {:?} does not own resource {:?} hold",
-                        spec.transaction_id,
-                        spec.resource
-                    );
-                }
-                let statuses =
-                    run_resource_services(ServiceOperation::Status, &spec.services, systemctl)?;
-                if statuses.iter().any(|status| status.success) {
-                    bail!("quiesced backup requires every resource service to be inactive");
-                }
+        JobOperation::Backup | JobOperation::RestoreBackup { .. } => {
+            validate_local_data_job(spec, resource_manifest_path)?;
+            let mut copy = || {
+                spec.resource_transfers
+                    .iter()
+                    .zip(&spec.data_root_plan)
+                    .map(|(transfer, root)| {
+                        transfer_with_excludes_progress(transfer, &root.excludes, &mut progress)
+                    })
+                    .collect::<Result<Vec<_>>>()
+            };
+            if matches!(spec.operation, JobOperation::RestoreBackup { .. }) {
+                let transfers = with_inactive_hold(spec, store, systemctl, "backup restore", copy)?;
+                return Ok(JobExecution::succeeded(
+                    json!({ "restored": true, "transfers": transfers }),
+                ));
             }
-            let transfers = spec
-                .resource_transfers
-                .iter()
-                .map(|transfer| {
-                    let excludes = spec
-                        .data_root_plan
-                        .iter()
-                        .find(|root| {
-                            root.source == transfer.source && root.target == transfer.destination
-                        })
-                        .map_or(&[][..], |root| root.excludes.as_slice());
-                    transfer_with_excludes_progress(transfer, excludes, &mut progress)
-                })
-                .collect::<Result<Vec<_>>>()?;
+            let transfers = if spec.backup_consistency == Some(BackupConsistency::Live) {
+                copy()?
+            } else {
+                with_inactive_hold(spec, store, systemctl, "quiesced backup", copy)?
+            };
             Ok(JobExecution::succeeded(json!({ "transfers": transfers })))
         }
-        JobOperation::RestoreBackup { .. } => {
-            validate_materialized_backup_job(spec, resource_manifest_path)?;
-            require_owned_inactive_hold(spec, store, systemctl, "backup restore")?;
-            let transfers = spec
-                .resource_transfers
-                .iter()
-                .map(|transfer| {
-                    let excludes = spec
-                        .data_root_plan
-                        .iter()
-                        .find(|root| {
-                            root.source == transfer.source && root.target == transfer.destination
-                        })
-                        .map_or(&[][..], |root| root.excludes.as_slice());
-                    transfer_with_excludes_progress(transfer, excludes, &mut progress)
-                })
-                .collect::<Result<Vec<_>>>()?;
-            Ok(JobExecution::succeeded(json!({
-                "restored": true,
-                "transfers": transfers,
-            })))
-        }
         JobOperation::DeleteBackup { .. } => {
-            validate_materialized_backup_job(spec, resource_manifest_path)?;
+            validate_local_data_job(spec, resource_manifest_path)?;
             let manifest = ResourceManifest::load(resource_manifest_path)?;
             let snapshot = spec
                 .data_paths
@@ -3525,97 +3354,42 @@ fn resolve_job_inputs(
     job_id: &str,
     resource_manifest_path: &Path,
 ) -> Result<ResolvedJobInputs> {
-    if let JobOperation::MigrateInstance { request } = operation {
-        return Ok(ResolvedJobInputs {
-            services: Vec::new(),
-            data_paths: Vec::new(),
-            argv: None,
-            readiness: Vec::new(),
-            transfer: None,
-            resource_transfers: Vec::new(),
-            backup_consistency: None,
-            file_state: None,
-            instance: None,
-            instance_migration: Some(request.clone()),
-            deployment: None,
-        });
+    match operation {
+        JobOperation::MigrateInstance { request } => {
+            return Ok(ResolvedJobInputs {
+                instance_migration: Some(request.clone()),
+                ..Default::default()
+            });
+        }
+        JobOperation::BackupInstance { request } => {
+            let manifest = ResourceManifest::load(resource_manifest_path)?;
+            validate_instance_backup(request, &manifest.backup_root, resource_id)?;
+            return Ok(ResolvedJobInputs::default());
+        }
+        JobOperation::ControlInstance { .. }
+        | JobOperation::Reserve
+        | JobOperation::Release
+        | JobOperation::BrokerCopy { .. }
+        | JobOperation::BrokerVerify { .. }
+        | JobOperation::NixbotDeploy { .. } => return Ok(ResolvedJobInputs::default()),
+        _ => {}
     }
-    if matches!(operation, JobOperation::ControlInstance { .. }) {
-        return Ok(ResolvedJobInputs {
-            services: Vec::new(),
-            data_paths: Vec::new(),
-            argv: None,
-            readiness: Vec::new(),
-            transfer: None,
-            resource_transfers: Vec::new(),
-            backup_consistency: None,
-            file_state: None,
-            instance: None,
-            instance_migration: None,
-            deployment: None,
-        });
-    }
-    if let JobOperation::BackupInstance { request } = operation {
-        let manifest = ResourceManifest::load(resource_manifest_path)?;
-        validate_instance_backup(request, &manifest.backup_root, resource_id)?;
-        return Ok(ResolvedJobInputs {
-            services: Vec::new(),
-            data_paths: Vec::new(),
-            argv: None,
-            readiness: Vec::new(),
-            transfer: None,
-            resource_transfers: Vec::new(),
-            backup_consistency: None,
-            file_state: None,
-            instance: None,
-            instance_migration: None,
-            deployment: None,
-        });
-    }
-    if matches!(
-        operation,
-        JobOperation::Reserve
-            | JobOperation::Release
-            | JobOperation::BrokerCopy { .. }
-            | JobOperation::BrokerVerify { .. }
-            | JobOperation::NixbotDeploy { .. }
-    ) {
-        return Ok(ResolvedJobInputs {
-            services: Vec::new(),
-            data_paths: Vec::new(),
-            argv: None,
-            readiness: Vec::new(),
-            transfer: None,
-            resource_transfers: Vec::new(),
-            backup_consistency: None,
-            file_state: None,
-            instance: None,
-            instance_migration: None,
-            deployment: None,
-        });
-    }
+
     let manifest = ResourceManifest::load(resource_manifest_path)?;
+    let snapshot_root = |name: &str| {
+        manifest
+            .backup_root
+            .join(digest_bytes(resource_id.as_bytes()))
+            .join(name)
+    };
     if let JobOperation::DeleteBackup { snapshot } = operation {
         validate_backup_snapshot_name(snapshot)?;
         return Ok(ResolvedJobInputs {
-            services: Vec::new(),
-            data_paths: vec![
-                manifest
-                    .backup_root
-                    .join(digest_bytes(resource_id.as_bytes()))
-                    .join(snapshot),
-            ],
-            argv: None,
-            readiness: Vec::new(),
-            transfer: None,
-            resource_transfers: Vec::new(),
-            backup_consistency: None,
-            file_state: None,
-            instance: None,
-            instance_migration: None,
-            deployment: None,
+            data_paths: vec![snapshot_root(snapshot)],
+            ..Default::default()
         });
     }
+
     let resource = manifest.resource(resource_id)?;
     match operation {
         JobOperation::Hold
@@ -3624,55 +3398,16 @@ fn resolve_job_inputs(
         | JobOperation::Start
         | JobOperation::Status => Ok(ResolvedJobInputs {
             services: resource.services.clone(),
-            data_paths: Vec::new(),
-            argv: None,
-            readiness: Vec::new(),
-            transfer: None,
-            resource_transfers: Vec::new(),
-            backup_consistency: None,
-            file_state: None,
-            instance: None,
-            instance_migration: None,
-            deployment: None,
+            ..Default::default()
         }),
-        JobOperation::Activate => Ok(ResolvedJobInputs {
+        JobOperation::Activate | JobOperation::Ready => Ok(ResolvedJobInputs {
             services: resource.services.clone(),
-            data_paths: Vec::new(),
-            argv: None,
             readiness: resource.readiness.clone(),
-            transfer: None,
-            resource_transfers: Vec::new(),
-            backup_consistency: None,
-            file_state: None,
-            instance: None,
-            instance_migration: None,
-            deployment: None,
-        }),
-        JobOperation::Ready => Ok(ResolvedJobInputs {
-            services: resource.services.clone(),
-            data_paths: Vec::new(),
-            argv: None,
-            readiness: resource.readiness.clone(),
-            transfer: None,
-            resource_transfers: Vec::new(),
-            backup_consistency: None,
-            file_state: None,
-            instance: None,
-            instance_migration: None,
-            deployment: None,
+            ..Default::default()
         }),
         JobOperation::Manifest => Ok(ResolvedJobInputs {
-            services: Vec::new(),
             data_paths: resource.data_paths.clone(),
-            argv: None,
-            readiness: Vec::new(),
-            transfer: None,
-            resource_transfers: Vec::new(),
-            backup_consistency: None,
-            file_state: None,
-            instance: None,
-            instance_migration: None,
-            deployment: None,
+            ..Default::default()
         }),
         JobOperation::WipeData => {
             let roots = resource.effective_data_roots();
@@ -3681,16 +3416,73 @@ fn resolve_job_inputs(
             }
             Ok(ResolvedJobInputs {
                 services: resource.services.clone(),
-                data_paths: roots.into_iter().map(|root| root.path).collect(),
-                argv: None,
-                readiness: Vec::new(),
-                transfer: None,
-                resource_transfers: Vec::new(),
-                backup_consistency: None,
-                file_state: None,
-                instance: None,
-                instance_migration: None,
-                deployment: None,
+                data_paths: roots.iter().map(|root| root.path.clone()).collect(),
+                data_root_plan: roots
+                    .into_iter()
+                    .map(|root| DataRootPlan {
+                        name: root.name,
+                        source: root.path.clone(),
+                        target: root.path,
+                        excludes: root.excludes,
+                    })
+                    .collect(),
+                ..Default::default()
+            })
+        }
+        JobOperation::Backup | JobOperation::RestoreBackup { .. } => {
+            let roots = resource.effective_data_roots();
+            if roots.is_empty() {
+                bail!("resource {resource_id:?} has no declared data paths");
+            }
+            let (snapshot, consistency) =
+                if let JobOperation::RestoreBackup { snapshot } = operation {
+                    validate_backup_snapshot_name(snapshot)?;
+                    (snapshot_root(snapshot), BackupConsistency::Quiesced)
+                } else {
+                    (snapshot_root(job_id), resource.backup_consistency)
+                };
+            // Derive the transfer and its immutable exclusions together, from
+            // one manifest read. Validation uses the same ordered pairs.
+            let data_paths = roots.iter().map(|root| root.path.clone()).collect();
+            let (data_root_plan, resource_transfers) = roots
+                .into_iter()
+                .map(|root| {
+                    let saved = snapshot.join(
+                        root.path
+                            .strip_prefix("/")
+                            .expect("validated absolute resource data path"),
+                    );
+                    let (source, target) = if matches!(operation, JobOperation::Backup) {
+                        (root.path, saved)
+                    } else {
+                        (saved, root.path)
+                    };
+                    let transfer = TransferDefinition {
+                        source: source.clone(),
+                        destination: target.clone(),
+                        rsync_program: manifest.rsync_program.clone(),
+                        remote_source: None,
+                        remote_destination: None,
+                        tar_program: manifest.tar_program.clone(),
+                        delete: true,
+                        fallback_copy: true,
+                    };
+                    let plan = DataRootPlan {
+                        name: root.name,
+                        source,
+                        target,
+                        excludes: root.excludes,
+                    };
+                    (plan, transfer)
+                })
+                .unzip();
+            Ok(ResolvedJobInputs {
+                services: resource.services.clone(),
+                data_paths,
+                data_root_plan,
+                resource_transfers,
+                backup_consistency: Some(consistency),
+                ..Default::default()
             })
         }
         JobOperation::Named { name } => {
@@ -3698,117 +3490,17 @@ fn resolve_job_inputs(
                 format!("operation {name:?} is not allowlisted for resource {resource_id:?}")
             })?;
             Ok(ResolvedJobInputs {
-                services: Vec::new(),
-                data_paths: Vec::new(),
                 argv: Some(operation.argv.clone()),
-                readiness: Vec::new(),
-                transfer: None,
-                resource_transfers: Vec::new(),
-                backup_consistency: None,
-                file_state: None,
-                instance: None,
-                instance_migration: None,
-                deployment: None,
+                ..Default::default()
             })
         }
-        JobOperation::RestoreBackup { snapshot } => {
-            validate_backup_snapshot_name(snapshot)?;
-            let roots = resource.effective_data_roots();
-            if roots.is_empty() {
-                bail!("resource {resource_id:?} has no declared data paths");
-            }
-            let snapshot_root = manifest
-                .backup_root
-                .join(digest_bytes(resource_id.as_bytes()))
-                .join(snapshot);
-            let resource_transfers = roots
-                .iter()
-                .map(|root| TransferDefinition {
-                    source: snapshot_root.join(
-                        root.path
-                            .strip_prefix("/")
-                            .expect("validated absolute resource data path"),
-                    ),
-                    destination: root.path.clone(),
-                    rsync_program: manifest.rsync_program.clone(),
-                    remote_source: None,
-                    remote_destination: None,
-                    tar_program: manifest.tar_program.clone(),
-                    delete: true,
-                    fallback_copy: true,
-                })
-                .collect();
-            Ok(ResolvedJobInputs {
-                services: resource.services.clone(),
-                data_paths: roots.iter().map(|root| root.path.clone()).collect(),
-                argv: None,
-                readiness: Vec::new(),
-                transfer: None,
-                resource_transfers,
-                backup_consistency: Some(BackupConsistency::Quiesced),
-                file_state: None,
-                instance: None,
-                instance_migration: None,
-                deployment: None,
-            })
-        }
-        JobOperation::DeleteBackup { .. } => unreachable!(),
         JobOperation::Transfer { name } | JobOperation::VerifyTransfer { name } => {
             let transfer = resource.transfers.get(name).with_context(|| {
                 format!("transfer {name:?} is not declared for resource {resource_id:?}")
             })?;
             Ok(ResolvedJobInputs {
-                services: Vec::new(),
-                data_paths: Vec::new(),
-                argv: None,
-                readiness: Vec::new(),
                 transfer: Some(transfer.clone()),
-                resource_transfers: Vec::new(),
-                backup_consistency: None,
-                file_state: None,
-                instance: None,
-                instance_migration: None,
-                deployment: None,
-            })
-        }
-        JobOperation::Backup => {
-            let roots = resource.effective_data_roots();
-            if roots.is_empty() {
-                bail!("resource {resource_id:?} has no declared data paths");
-            }
-            let snapshot_root = manifest
-                .backup_root
-                .join(digest_bytes(resource_id.as_bytes()))
-                .join(job_id);
-            let resource_transfers = roots
-                .iter()
-                .map(|root| TransferDefinition {
-                    source: root.path.clone(),
-                    destination: snapshot_root.join(
-                        root.path
-                            .strip_prefix("/")
-                            .expect("validated absolute resource data path"),
-                    ),
-                    rsync_program: manifest.rsync_program.clone(),
-                    remote_source: None,
-                    remote_destination: None,
-                    tar_program: manifest.tar_program.clone(),
-                    delete: true,
-                    fallback_copy: true,
-                })
-                .collect();
-            Ok(ResolvedJobInputs {
-                services: resource.services.clone(),
-                data_paths: roots.iter().map(|root| root.path.clone()).collect(),
-                argv: None,
-                readiness: Vec::new(),
-                transfer: None,
-                resource_transfers,
-                backup_consistency: Some(resource.backup_consistency),
-                file_state: None,
-                instance: None,
-                instance_migration: None,
-                deployment: None,
+                ..Default::default()
             })
         }
         JobOperation::FileState { name } => {
@@ -3816,17 +3508,8 @@ fn resolve_job_inputs(
                 format!("file state {name:?} is not declared for resource {resource_id:?}")
             })?;
             Ok(ResolvedJobInputs {
-                services: Vec::new(),
-                data_paths: Vec::new(),
-                argv: None,
-                readiness: Vec::new(),
-                transfer: None,
-                resource_transfers: Vec::new(),
-                backup_consistency: None,
                 file_state: Some(state.clone()),
-                instance: None,
-                instance_migration: None,
-                deployment: None,
+                ..Default::default()
             })
         }
         JobOperation::Provision { name } => {
@@ -3834,45 +3517,26 @@ fn resolve_job_inputs(
                 format!("instance {name:?} is not declared for resource {resource_id:?}")
             })?;
             Ok(ResolvedJobInputs {
-                services: Vec::new(),
-                data_paths: Vec::new(),
-                argv: None,
-                readiness: Vec::new(),
-                transfer: None,
-                resource_transfers: Vec::new(),
-                backup_consistency: None,
-                file_state: None,
                 instance: Some(instance.clone()),
-                instance_migration: None,
-                deployment: None,
+                ..Default::default()
             })
-        }
-        JobOperation::MigrateInstance { .. }
-        | JobOperation::ControlInstance { .. }
-        | JobOperation::BackupInstance { .. } => {
-            unreachable!()
         }
         JobOperation::Deploy { name } => {
             let deployment = resource.deployments.get(name).with_context(|| {
                 format!("deployment {name:?} is not declared for resource {resource_id:?}")
             })?;
             Ok(ResolvedJobInputs {
-                services: Vec::new(),
-                data_paths: Vec::new(),
-                argv: None,
-                readiness: Vec::new(),
-                transfer: None,
-                resource_transfers: Vec::new(),
-                backup_consistency: None,
-                file_state: None,
-                instance: None,
-                instance_migration: None,
                 deployment: Some(deployment.clone()),
+                ..Default::default()
             })
         }
-        JobOperation::Release => unreachable!(),
-        JobOperation::Reserve => unreachable!(),
-        JobOperation::BrokerCopy { .. }
+        JobOperation::MigrateInstance { .. }
+        | JobOperation::ControlInstance { .. }
+        | JobOperation::BackupInstance { .. }
+        | JobOperation::DeleteBackup { .. }
+        | JobOperation::Release
+        | JobOperation::Reserve
+        | JobOperation::BrokerCopy { .. }
         | JobOperation::BrokerVerify { .. }
         | JobOperation::NixbotDeploy { .. } => unreachable!(),
     }
@@ -5161,7 +4825,7 @@ esac
 
         write_executable(
             &temp.path().join("systemctl"),
-            "#!/bin/sh\ncase \"$*\" in *is-active*) exit 3;; esac\nexit 0\n",
+            "#!/bin/sh\ncase \"$*\" in *is-active*) echo inactive; exit 3;; esac\nexit 0\n",
         )
         .unwrap();
         let output = execute_desired_resource_states_with_mode(
@@ -5205,13 +4869,171 @@ esac
     }
 
     #[test]
+    fn provider_switch_recovers_backup_without_reviving_an_old_activation() {
+        use DesiredResourceStateKind::{Active, Held};
+
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let data = dir.join("data");
+        fs::create_dir(&data).unwrap();
+        let database = data.join("database");
+        fs::write(&database, "original").unwrap();
+        let manifest = dir.join("resources.json");
+        let systemctl_path = dir.join("systemctl");
+        write_executable(
+            &systemctl_path,
+            r#"#!/bin/sh
+case "$*" in
+  *is-active*) echo inactive; exit 3 ;;
+  *start*replacement.service*) exit 19 ;;
+esac
+exit 0
+"#,
+        )
+        .unwrap();
+        let systemctl = Systemctl::new(&systemctl_path);
+        fs::write(
+            &manifest,
+            serde_json::to_vec(&json!({
+                "schema_version": 1,
+                "backup_root": dir.join("backups"),
+                "rsync_program": crate::test_support::executable_in_path("rsync"),
+                "resources": [{
+                    "id": "service:zulip",
+                    "services": [{"scope": "system", "unit": "zulip.service"}],
+                    "data_paths": [data],
+                    "backup_consistency": "quiesced"
+                }, {
+                    "id": "service:replacement",
+                    "services": [{"scope": "system", "unit": "replacement.service"}]
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let store = StateStore::new(dir.join("state"));
+        let jobs = JobStore::new(store.root());
+        let receipts = DesiredResourceStateReceiptStore::new(store.root());
+        let reconcile = |resources| {
+            let path = dir.join("desired.json");
+            fs::write(
+                &path,
+                serde_json::to_vec(&DesiredResourceStateManifest {
+                    schema_version: 1,
+                    resources,
+                })
+                .unwrap(),
+            )
+            .unwrap();
+            execute_desired_resource_states_with_mode(
+                &path,
+                &manifest,
+                &store,
+                &jobs,
+                &receipts,
+                &systemctl,
+                false,
+                true,
+                DesiredResourceConvergenceMode::DeferHeld,
+            )
+            .unwrap()
+        };
+        let snapshot = |job_id: &str, operation: &[&str]| {
+            let cli = Cli::try_parse_from(
+                [
+                    "az-agent",
+                    "job",
+                    "_materialize",
+                    "--job-id",
+                    job_id,
+                    "--transaction",
+                    "move-1--item-001",
+                    "--resource",
+                    "service:zulip",
+                ]
+                .into_iter()
+                .chain(operation.iter().copied()),
+            )
+            .unwrap();
+            let Command::Job {
+                command: JobCommand::Materialize(args),
+            } = cli.command
+            else {
+                unreachable!()
+            };
+            let spec = materialize_job_spec(*args, &manifest).unwrap();
+            execute_job_spec_with_progress(&spec, &store, &systemctl, &manifest, |_| Ok(()), |_| {})
+        };
+
+        reconcile(vec![desired_resource(1, Held, Some("original"))]);
+        let original = desired_resource(2, Active, Some("original"));
+        reconcile(vec![original.clone()]);
+        let grant = store.activation_authorization_path(&original.id);
+        assert!(grant.exists());
+        let old_job = jobs
+            .status(original.activation_job_id.as_deref().unwrap())
+            .unwrap();
+        let source = desired_resource(3, Held, Some("switch"));
+        let mut target = desired_resource(3, Held, Some("replacement"));
+        target.id = "service:replacement".into();
+        target.transaction_id = Some("move-1--item-002".into());
+        reconcile(vec![source.clone(), target.clone()]);
+        assert!(!grant.exists());
+        snapshot("save", &["--backup"]).unwrap();
+        fs::write(&database, "changed").unwrap();
+
+        let target = DesiredResourceState {
+            id: target.id,
+            transaction_id: target.transaction_id,
+            activation_job_id: Some("activate-replacement".into()),
+            ..desired_resource(4, Active, Some("replacement"))
+        };
+        let output = reconcile(vec![source.clone(), target.clone()]);
+        assert_eq!(
+            output.value["result"]["resources"][1]["outcome"],
+            "deferred_held"
+        );
+        assert!(store.status(&target.id).unwrap().held);
+        assert!(execute_job_spec(&old_job.spec, &store, &systemctl).is_err());
+
+        let restore = || snapshot("recover", &["--restore-backup", "save"]);
+        // systemctl also exits 3 while a service is still stopping.
+        for status in ["echo inactive; exit 4", "echo deactivating; exit 3"] {
+            write_executable(&systemctl_path, format!("#!/bin/sh\n{status}\n")).unwrap();
+            assert!(restore().is_err(), "{status}");
+            assert_eq!(fs::read_to_string(&database).unwrap(), "changed");
+        }
+        write_executable(
+            &systemctl_path,
+            "#!/bin/sh\ncase \"$*\" in *is-active*) echo inactive; exit 3;; esac\nexit 0\n",
+        )
+        .unwrap();
+        restore().unwrap();
+        assert_eq!(fs::read_to_string(&database).unwrap(), "original");
+        assert!(store.status(&source.id).unwrap().held);
+        assert!(!grant.exists());
+
+        let mut rollback = desired_resource(5, Active, Some("switch"));
+        rollback.activation_job_id = Some("activate-original".into());
+        rollback.activation_requirement_digest = Some("c".repeat(64));
+        reconcile(vec![rollback.clone(), target.clone()]);
+        assert!(store.status(&target.id).unwrap().held);
+        assert!(!store.activation_authorization_path(&target.id).exists());
+        assert!(!store.status(&source.id).unwrap().held);
+        assert!(execute_job_spec(&old_job.spec, &store, &systemctl).is_err());
+        let current: ActivationReleaseEvidence =
+            serde_json::from_slice(&fs::read(grant).unwrap()).unwrap();
+        assert_eq!(current, desired_projection_evidence(&rollback));
+    }
+
+    #[test]
     fn deployment_convergence_defers_failed_service_activation_and_keeps_strict_evidence() {
         let temp = tempfile::tempdir().unwrap();
         let resource_manifest = write_reconcile_resource_manifest(temp.path());
         let systemctl_path = temp.path().join("systemctl");
         write_executable(
             &systemctl_path,
-            "#!/bin/sh\ncase \"$*\" in start\\ --\\ *|*\" start -- \"*) exit 19;; *is-active*) exit 3;; esac\nexit 0\n",
+            "#!/bin/sh\ncase \"$*\" in start\\ --\\ *|*\" start -- \"*) exit 19;; *is-active*) echo inactive; exit 3;; esac\nexit 0\n",
         )
         .unwrap();
         let systemctl = Systemctl::new(systemctl_path);
@@ -5280,7 +5102,7 @@ esac
 
         write_executable(
             &temp.path().join("systemctl"),
-            "#!/bin/sh\ncase \"$*\" in *is-active*) exit 3;; esac\nexit 0\n",
+            "#!/bin/sh\ncase \"$*\" in *is-active*) echo inactive; exit 3;; esac\nexit 0\n",
         )
         .unwrap();
         let mut retry = desired_resource(3, DesiredResourceStateKind::Active, Some("target"));
@@ -5310,7 +5132,7 @@ esac
         let systemctl_path = temp.path().join("systemctl");
         write_executable(
             &systemctl_path,
-            "#!/bin/sh\ncase \"$*\" in start\\ --\\ *|*\" start -- \"*) exit 19;; *is-active*) exit 3;; esac\nexit 0\n",
+            "#!/bin/sh\ncase \"$*\" in start\\ --\\ *|*\" start -- \"*) exit 19;; *is-active*) echo inactive; exit 3;; esac\nexit 0\n",
         )
         .unwrap();
         let systemctl = Systemctl::new(systemctl_path);
@@ -5769,17 +5591,27 @@ esac
             .unwrap();
         assert_eq!(controller_job.status, JobStatus::Succeeded);
 
-        execute_desired_resource_states(
-            &write_desired_manifest(temp.path(), active.clone()),
-            &resource_manifest,
-            &store,
-            &jobs,
-            &receipts,
-            &systemctl,
-            false,
-        )
-        .unwrap();
+        let manifest = write_desired_manifest(temp.path(), active.clone());
+        let reconcile = || {
+            execute_desired_resource_states(
+                &manifest,
+                &resource_manifest,
+                &store,
+                &jobs,
+                &receipts,
+                &systemctl,
+                false,
+            )
+        };
+        reconcile().unwrap();
         assert_eq!(receipts.read(&active.id).unwrap().unwrap().desired, active);
+
+        // The successful job and receipt survive a later hold; its grant does not.
+        store
+            .acquire_and_apply(&active.id, "later", spec.services.clone(), |_| Ok(()))
+            .unwrap();
+        store.release(&active.id, "later").unwrap();
+        assert!(reconcile().is_err());
         assert_eq!(jobs.status(&spec.job_id).unwrap().attempts, 1);
     }
 
@@ -7027,12 +6859,6 @@ esac
             &manifest_path,
         )
         .unwrap();
-        let root = ResourceManifest::load(&manifest_path)
-            .unwrap()
-            .resource("service:zulip")
-            .unwrap()
-            .effective_data_roots()
-            .remove(0);
         let spec = JobSpec {
             schema_version: 1,
             job_id: "wipe-1".to_owned(),
@@ -7043,12 +6869,7 @@ esac
             expected_state: ExpectedState::Any,
             services: inputs.services,
             data_paths: inputs.data_paths,
-            data_root_plan: vec![DataRootPlan {
-                name: root.name,
-                source: root.path.clone(),
-                target: root.path,
-                excludes: root.excludes,
-            }],
+            data_root_plan: inputs.data_root_plan,
             argv: None,
             readiness: Vec::new(),
             transfer: None,
@@ -7084,7 +6905,15 @@ esac
             &store,
             &systemctl,
             &manifest_path,
-            |_| Ok(()),
+            |_| {
+                let lock = fs::File::open(state_dir.join("state.lock"))?;
+                assert!(matches!(
+                    lock.try_lock(),
+                    Err(std::fs::TryLockError::WouldBlock)
+                ));
+                lock.try_lock_shared()?;
+                Ok(())
+            },
             |_| {},
         )
         .unwrap();

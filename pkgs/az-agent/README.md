@@ -105,8 +105,10 @@ while the resource is held.
 
 Runtime holds have one transaction owner. Projected holds additionally require
 the exact epoch and projection evidence; a runtime command cannot release one.
-Boot applies desired holds before enforcing all durable holds. There is no
-bootstrap declaration or ownership handoff.
+An interrupted start can resume after release only with the current activation
+grant. A historical release or cached job success cannot replace a grant revoked
+by a newer hold. Boot applies desired holds before enforcing all durable holds.
+There is no bootstrap declaration or ownership handoff.
 
 ## Durable operations
 
@@ -141,11 +143,14 @@ processes emit framed JSON progress on stderr; the controller parses it
 concurrently with bounded diagnostics and keeps final structured JSON on stdout.
 
 Local backups store job-scoped snapshots below the manifest's backup root. A
-quiesced local backup is rejected unless its transaction owns the resource hold
-and every declared service is inactive. Backup destinations are exactly
-reconciled on retry, then treated as immutable after success. Data-only
-resources may still acquire a persistent hold even when they declare no systemd
-units; the hold remains the cold-start and writer-ownership gate.
+quiesced local backup, restore or wipe requires the transaction to hold the
+exact declared services. Each must report `inactive` with exit code 3.
+Transitional, failed and unknown states do not qualify. A shared state lock
+keeps the hold in place through verification; status and progress remain
+readable while hold changes wait. Backup destinations are exactly reconciled on
+retry, then treated as immutable after success. Data-only resources may still
+acquire a persistent hold even when they declare no systemd units; the hold
+remains the cold-start and writer-ownership gate.
 
 Manager-submitted restore jobs derive the source snapshot and target data roots
 again from the current manifest, require the same transaction to own the hold,

@@ -1,6 +1,13 @@
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+pub(crate) fn executable_in_path(name: &str) -> PathBuf {
+    std::env::split_paths(&std::env::var_os("PATH").expect("test PATH"))
+        .map(|directory| directory.join(name))
+        .find(|candidate| candidate.is_file())
+        .unwrap_or_else(|| panic!("{name} is not available in the test PATH"))
+}
 
 /// Publish an executable fixture without opening its inode for writing in the
 /// parallel Rust test process.

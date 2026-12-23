@@ -1845,12 +1845,7 @@ mod tests {
     use super::*;
     use crate::manifest::create_manifest;
 
-    fn executable_in_path(name: &str) -> PathBuf {
-        std::env::split_paths(&std::env::var_os("PATH").expect("test PATH"))
-            .map(|directory| directory.join(name))
-            .find(|candidate| candidate.is_file())
-            .unwrap_or_else(|| panic!("{name} is not available in the test PATH"))
-    }
+    use crate::test_support::executable_in_path;
 
     #[test]
     fn filesystem_fallback_copies_deletes_and_verifies() {

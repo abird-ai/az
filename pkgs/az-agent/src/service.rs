@@ -158,6 +158,15 @@ pub struct ServiceResult {
     pub stderr: String,
 }
 
+impl ServiceResult {
+    pub fn confirmed_inactive(&self) -> bool {
+        // is-active also exits 3 for transitional and failed states.
+        self.operation == ServiceOperation::Status
+            && self.exit_code == Some(3)
+            && self.stdout == "inactive"
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct Systemctl {
     executable: PathBuf,

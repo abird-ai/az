@@ -217,7 +217,51 @@ impl StateStore {
     ) -> Result<Option<DeclarationRelease>> {
         validate_identifier("resource", resource)?;
         validate_identifier("declaration ID", declaration_id)?;
-        self.with_lock(|| self.read_declaration_release_unlocked(resource, declaration_id))
+        let _lock = self.read_lock()?;
+        self.read_declaration_release_unlocked(resource, declaration_id)
+    }
+
+    /// A release records history. Only an unheld resource with the matching
+    /// start grant is still admitted, including on a cache hit in the job store.
+    pub(crate) fn current_activation(
+        &self,
+        resource: &str,
+        transaction_id: &str,
+        declaration_id: &str,
+        evidence: &ActivationReleaseEvidence,
+    ) -> Result<DeclarationRelease> {
+        validate_identifier("resource", resource)?;
+        validate_identifier("declaration ID", declaration_id)?;
+        let _lock = self.read_lock()?;
+        if self.read_hold_unlocked(resource)?.is_some() {
+            bail!("resource {resource:?} is still held");
+        }
+        self.current_activation_unlocked(resource, transaction_id, declaration_id, evidence)
+    }
+
+    fn current_activation_unlocked(
+        &self,
+        resource: &str,
+        transaction_id: &str,
+        declaration_id: &str,
+        evidence: &ActivationReleaseEvidence,
+    ) -> Result<DeclarationRelease> {
+        let release = self
+            .read_declaration_release_unlocked(resource, declaration_id)?
+            .with_context(|| {
+                format!("resource {resource:?} has no exact projected release evidence")
+            })?;
+        if release.transaction_id != transaction_id || &release.projection != evidence {
+            bail!("resource {resource:?} release does not match the exact activation job");
+        }
+        let grant = fs::read(self.activation_authorization_path(resource))
+            .with_context(|| format!("read current activation grant for {resource:?}"))?;
+        let current: ActivationReleaseEvidence = serde_json::from_slice(&grant)
+            .with_context(|| format!("parse current activation grant for {resource:?}"))?;
+        if &current != evidence {
+            bail!("resource {resource:?} no longer has this activation grant");
+        }
+        Ok(release)
     }
 
     pub fn acquire_and_apply<F>(
@@ -388,19 +432,7 @@ impl StateStore {
 
         self.with_lock(|| {
             let Some(hold) = self.read_hold_unlocked(resource)? else {
-                let release = self
-                    .read_declaration_release_unlocked(resource, declaration_id)?
-                    .with_context(|| {
-                        format!(
-                            "resource {resource:?} has neither its exact hold nor release evidence"
-                        )
-                    })?;
-                if release.transaction_id != transaction_id || release.projection != evidence {
-                    bail!(
-                        "resource {resource:?} release does not match the exact activation job"
-                    );
-                }
-                self.write_activation_authorization_unlocked(resource, &evidence)?;
+                self.current_activation_unlocked(resource, transaction_id, declaration_id, &evidence)?;
                 let result = match apply() {
                     Ok(result) => result,
                     Err(error) => {
@@ -760,18 +792,34 @@ impl StateStore {
 
     pub fn status(&self, resource: &str) -> Result<HoldStatus> {
         validate_identifier("resource", resource)?;
-        self.with_lock(|| {
-            let hold = self.read_hold_unlocked(resource)?;
-            Ok(HoldStatus {
-                resource: resource.to_owned(),
-                held: hold.is_some(),
-                hold,
-            })
+        let _lock = self.read_lock()?;
+        let hold = self.read_hold_unlocked(resource)?;
+        Ok(HoldStatus {
+            resource: resource.to_owned(),
+            held: hold.is_some(),
+            hold,
         })
     }
 
     pub fn list(&self) -> Result<Vec<HoldRecord>> {
-        self.with_lock(|| self.list_unlocked())
+        let _lock = self.read_lock()?;
+        self.list_unlocked()
+    }
+
+    /// Prevent release between the inactivity check and the last filesystem
+    /// write. Status readers can still inspect holds and job progress.
+    pub(crate) fn with_held_resource<T>(
+        &self,
+        resource: &str,
+        operation: &str,
+        run: impl FnOnce(&HoldRecord) -> Result<T>,
+    ) -> Result<T> {
+        validate_identifier("resource", resource)?;
+        let _lock = self.read_lock()?;
+        let hold = self
+            .read_hold_unlocked(resource)?
+            .with_context(|| format!("{operation} requires resource {resource:?} to be held"))?;
+        run(&hold)
     }
 
     pub fn apply<F>(&self, resource: Option<&str>, mut apply: F) -> Result<Vec<HoldRecord>>
@@ -830,17 +878,28 @@ impl StateStore {
         })
     }
 
-    fn with_lock<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
+    fn open_lock(&self) -> Result<File> {
         self.prepare_directories()?;
-        let lock_path = self.root.join("state.lock");
-        let lock = OpenOptions::new()
+        let path = self.root.join("state.lock");
+        OpenOptions::new()
             .create(true)
             .truncate(false)
             .read(true)
             .write(true)
             .mode(0o600)
-            .open(&lock_path)
-            .with_context(|| format!("open state lock {}", lock_path.display()))?;
+            .open(&path)
+            .with_context(|| format!("open state lock {}", path.display()))
+    }
+
+    fn read_lock(&self) -> Result<File> {
+        let lock = self.open_lock()?;
+        lock.lock_shared()
+            .with_context(|| format!("read-lock state directory {}", self.root.display()))?;
+        Ok(lock)
+    }
+
+    fn with_lock<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
+        let lock = self.open_lock()?;
         lock.lock()
             .with_context(|| format!("lock state directory {}", self.root.display()))?;
         operation()
