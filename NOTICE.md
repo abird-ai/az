@@ -3,7 +3,7 @@
 AZ is licensed under the [MIT License](LICENSE). Third-party material retains
 its original licenses and notices.
 
-- Initial framework (`ab/` in Z, now `lib/`), isolated consumer checks and
+- Initial framework (now in [`lib/`](lib/)), isolated consumer checks and
   Nixpkgs pin: abird-ai/z `eec01ebdd81d53d107cec823369dcaa22ee2f5bc`, Prasanna
   Loganathar and Peter John Bushnell. The latter's web bundling change is
   `3d2b5fc4e60d8426543ae4d5c1d0f32bbc8ac208` (2026-11-28).
