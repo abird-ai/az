@@ -28,9 +28,10 @@
       }
     ];
   };
-  fixture =
+  compose = settings:
     (private.extendModules {
       modules = [
+        {docs.websites = settings;}
         (analytics.adapters.goatcounter.module {
           inherit servicesPath;
           stackName = "docs";
@@ -68,6 +69,7 @@
                 search = {
                   api = pkgs.ripgrep;
                   origin = origin;
+                  requiredPolicy = "staff";
                   publish.exact = ["/search"];
                 };
                 archive = websites.instances.mk {static = pkgs.emptyDirectory;};
@@ -88,12 +90,33 @@
         })
       ];
     }).config;
+  fixture = compose {};
+  invalid = settings: let
+    cfg = compose settings;
+  in
+    !(lib.all (check: check.assertion) cfg.assertions)
+    && !(builtins.tryEval cfg.docs.websites.publishedOrigins.docs).success;
   inherit (fixture.docs.websites) projection signalInventory;
   inherit (fixture.systemd) services;
 in
   assert lib.all (check: check.assertion) private.config.assertions;
   assert builtins.attrNames private.config.systemd.services == ["worker"];
   assert lib.all (check: check.assertion) fixture.assertions;
+  assert fixture.docs.websites.publishedOrigins == {docs = origin;};
+  assert invalid {sites.docs.access.policy = lib.mkForce null;};
+  assert invalid {
+    policies.visitors.identity = "staff";
+    sites.docs.access.policy = lib.mkForce "visitors";
+  };
+  assert invalid {policies.staff.identity = lib.mkForce "missing";};
+  assert invalid {sites.docs.browserPageviews = ["/guide"];};
+  assert invalid {
+    sites.docs = {
+      access.policy = lib.mkForce null;
+      browserPageviews = ["/search"];
+      routes."/search".access.policy = "staff";
+    };
+  };
   assert builtins.attrNames projection.staticSites == ["docs"];
   assert projection.staticSites.docs.authRequest.upstream == "127.0.0.1:4180";
   assert builtins.attrNames services == ["search" "worker"];

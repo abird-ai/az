@@ -49,6 +49,7 @@
         services.example.websites.instances.manual = {
           static = root;
           origin = "https://docs.example.test";
+          browserPageviews = ["/guide"];
         };
       }
     ];
@@ -152,6 +153,10 @@ in
   assert lib.hasInfix (builtins.unsafeDiscardStringContext "${root}:/srv/manual:ro") (files site.config)."compose.override.yml".text;
   assert maintenanceOff site.config && site.config.services.example.websites.pageLogFiles == {};
   assert !(lib.hasInfix ".analytics.jsonl" (vhosts site.config));
+  assert !(site.config.services.example.websites.signalInventory.manual ? browserRoutes);
+  assert attached.services.example.websites.signalInventory.manual.browserRoutes == ["/guide"];
+  assert attached.services.example.connections.pageConsumers.${reader}.settings.browserRoutes == ["/guide"];
+  assert site.config.services.example.websites.publishedOrigins == attached.services.example.websites.publishedOrigins;
   assert lib.hasInfix "access_log /var/log/nginx/manual.analytics.jsonl static_analytics" (vhosts attached);
   assert builtins.elem "f ${pageLog} 0640 web web -" attached.systemd.tmpfiles.rules;
   assert observed.services.example.observability.nginx.requestsActive && observed.services.vector-agent.enable;

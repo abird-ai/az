@@ -37,7 +37,6 @@
     })
     sites;
   credentialDirectories = lib.unique (lib.concatMap (site: site.credentialDirectories) (builtins.attrValues resolved));
-in {
   assertions =
     lib.mapAttrsToList (name: site: {
       assertion =
@@ -54,9 +53,15 @@ in {
       assertion = false;
       message = message;
     }) (nginx.rootHostnameConflicts {staticSites = sites;})
+    ++ lib.mapAttrsToList (name: site: {
+      assertion = site.access.policy == null || (site.browserPageviews or []) == [] || (pageLogs.${name} or null) == null;
+      message = "Website ${name}: browser telemetry requires a public static site.";
+    })
+    sites
     ++ access.assertions
     ++ routes.assertions
     ++ lib.concatMap (site: site.assertions) (builtins.attrValues resolved);
+  valid = builtins.all (check: lib.assertMsg check.assertion check.message) assertions;
   projection = {
     hosts = hosts;
     staticSites = lib.mapAttrs (name: site:
@@ -78,4 +83,11 @@ in {
     nginxRoutes = lib.concatMapAttrs (_: site: site.nginxRoutes) resolved;
     inherit credentialDirectories;
   };
+in {
+  inherit assertions projection;
+  # Check the static-site contract too, without rendering nginx or resolving credentials.
+  publishedOrigins = lib.mapAttrs (name: site:
+    assert valid;
+      builtins.seq projection.staticSites.${name} site.origin)
+  sites;
 }

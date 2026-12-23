@@ -21,7 +21,7 @@
   instances = import ./instances.nix {
     inherit aliasesFor lib support;
     inherit (schema) siteOptions routeOptions;
-    inherit (schema.backendOptions) clientMaxBodySize;
+    inherit (schema.backendOptions) clientMaxBodySize requiredPolicy;
   };
   connectionsModule = import ./connections.nix {
     lib = lib;

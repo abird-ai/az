@@ -108,12 +108,15 @@
       lib.mapAttrs (path: route: let
         result = targets.${path};
         origin = result.target.origin or null;
+        required = result.target.requiredPolicy or null;
+        meetsPolicy = required == null || effectivePolicy site route == required;
       in {
         assertion =
           !(result ? error)
           && validPath path
           && (origin == null || origin == site.origin)
           && (site.access.policy == null || effectivePolicy site route == site.access.policy)
+          && meetsPolicy
           && routePolicies.${path} != null
           && !(reserved path (route.match == "prefix"))
           && !(builtins.any (redirect: covers path (route.match == "prefix") redirect.from) site.redirects)
@@ -128,6 +131,8 @@
                 then "${route.service}.${route.endpoint}"
                 else route.backend
               } requires origin ${origin}, but the site has origin ${site.origin}."
+              else if !meetsPolicy
+              then "endpoint requires access policy ${required}."
               else "check path, access policy and overlapping/reserved paths."
             )
           );
@@ -136,7 +141,7 @@
     render = path: route: let
       check = routeChecks.${path};
       resolved = assert lib.assertMsg check.assertion check.message;
-        (builtins.removeAttrs targets.${path}.target ["origin"])
+        (builtins.removeAttrs targets.${path}.target ["origin" "requiredPolicy"])
         // {
           inherit path;
           mode = "upstream";
@@ -168,6 +173,15 @@
     nginxRoutes = lib.listToAttrs (lib.concatLists (lib.mapAttrsToList render site.routes));
     assertions =
       [
+        {
+          assertion = builtins.all (path:
+            !(site.routes ? ${path})
+            && !(prefixOwner path)
+            && !(reserved path false)
+            && !(builtins.any (redirect: redirect.from == path) site.redirects))
+          (site.browserPageviews or []);
+          message = "Website ${name}: browser pageviews must belong to static pages, not endpoints, callbacks or redirects.";
+        }
         {
           assertion = namespacesValid;
           message = "Website ${name}: different identities claim overlapping callback namespaces; reuse one identity per namespace.";

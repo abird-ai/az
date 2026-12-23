@@ -5,6 +5,11 @@
   backendOptions =
     nginx.backendOptions
     // {
+      requiredPolicy =
+        accessPolicy
+        // {
+          description = "Named website access policy required on every mount of this HTTP endpoint.";
+        };
       origin = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;

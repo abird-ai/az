@@ -52,6 +52,12 @@ in {
         type = lib.types.str;
         description = "Directory containing the host-side page request logs.";
       };
+      publishedOrigins = lib.mkOption {
+        type = lib.types.attrsOf lib.types.str;
+        readOnly = true;
+        default = resolved.publishedOrigins;
+        description = "Canonical HTTPS origins after checking host ownership, endpoint and access policy bindings.";
+      };
       projection = lib.mkOption {
         type = lib.types.attrs;
         internal = true;

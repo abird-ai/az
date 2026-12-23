@@ -103,6 +103,7 @@ in {
       lib.mapAttrs (_: upstreams: {
         upstreams = upstreams;
         inherit (app) origin clientMaxBodySize;
+        requiredPolicy = app.requiredPolicy or null;
         upstreamHost = (support.httpsOrigin app.origin).authority;
         useUpstreamCsp = true;
       }) ({http = [(listener app)];} // named))

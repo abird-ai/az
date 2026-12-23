@@ -107,6 +107,14 @@ Application lifecycle, concrete packages, network topology and volume ownership
 are not part of this model. Whole-site authorization cannot be weakened by a
 mount. No protected asset, SPA fallback or download is public.
 
+An API instance or named backend can set `requiredPolicy = "staff";`. Every
+mount must select that policy via route or whole-site `access.policy`. This does
+not select a policy for you, publish a route or grant application roles. A
+private API needs no identity installation until mounted. For an edge offer,
+read `publishedOrigins.<site>` from the module or resolver: selecting the
+canonical HTTPS origin checks ownership, endpoint bindings and trust first. Use
+`projection.hosts` for inventory, not publication.
+
 Origin-bound mounted HTTP endpoints and uauth policy selection require canonical
 origin handling. A route selects exactly one named backend or service and named
 endpoint. The HTTP service owns its process and publishes its endpoints using
@@ -141,6 +149,12 @@ preserves operational telemetry without re-enabling inherited raw access logs.
 The renderer shares effective auth namespace definitions with website
 resolution, caches the normalized request URI before internal redirects, and
 never counts upstream HTML as a static pageview.
+
+With a page log, `signalInventory.<site>.browserRoutes` lists the optional
+browser-owned paths passed to readers. Other pages use document requests.
+Browser paths must be static, not redirects, callbacks or backend mounts.
+Browser intake requires a public site. An unobserved site needs neither a page
+log nor a collector.
 
 The binder may supply resolved native uauth facts. A named identity with
 `uauthInstance = "customers"` derives its adapter, listener, public origin and

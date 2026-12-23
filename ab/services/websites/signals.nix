@@ -5,13 +5,17 @@
 }: let
   feedsBySite = lib.groupBy (feed: feed.website) cfg.resolvedFeeds;
   siteTelemetry = cfg.projection.requestTelemetry;
-  inventory = name: telemetry: {
-    inherit telemetry;
+  inventory = name: telemetry: let
     pageLog = builtins.hasAttr name cfg.pageLogFiles;
-    feeds =
-      map (feed: builtins.removeAttrs feed ["website"])
-      (lib.sort (a: b: [a.name a.collector] < [b.name b.collector]) (feedsBySite.${name} or []));
-  };
+    browserRoutes = cfg.pageSources.${name}.browserRoutes or [];
+  in
+    {
+      inherit telemetry pageLog;
+      feeds =
+        map (feed: builtins.removeAttrs feed ["website"])
+        (lib.sort (a: b: [a.name a.collector] < [b.name b.collector]) (feedsBySite.${name} or []));
+    }
+    // lib.optionalAttrs (pageLog && browserRoutes != []) {inherit browserRoutes;};
   requested = lib.genAttrs cfg.requestedPageLogs (_: true);
   loggedSites = lib.filterAttrs (name: site: site.pageLog || requested ? ${name}) cfg.enabledSites;
 in {

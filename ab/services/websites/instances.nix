@@ -7,10 +7,11 @@
   siteOptions,
   routeOptions,
   clientMaxBodySize,
+  requiredPolicy,
 }: let
   staticOptions = lib.getAttrs ["aliases" "index" "singlePageApp" "notFoundPage" "redirects" "routes" "pageLog" "pageLogLanguage" "browserPageviews"] siteOptions;
   apiOptions = {
-    inherit clientMaxBodySize;
+    inherit clientMaxBodySize requiredPolicy;
     listenAddress = lib.mkOption {
       type = support.privateIPv4Type;
       description = "Private listener address.";
