@@ -1,0 +1,120 @@
+# Local deployments
+
+Base: `cc2f3fe`
+
+## Committed
+
+### `1476a99` — Library and package layout
+
+- Move the registry and six components into `lib/` and flatten `pkgs/tools/`.
+  Keep `inputs.az.lib`, package names and the consumer's Bash re-exec path.
+
+### `957a69a` — Incus manager assignments
+
+- Compare controller, project and actual instance across managers without
+  changing local resource names.
+
+### `8767a66` — Deployment declarations and graph exports
+
+- Resolve a granted machine address into a NixOS connection. Check public CNAME
+  ownership across zones without changing claim strings or consulting DNS.
+- Compare declared Terraform owners and addresses. Reject competing owners. Keep
+  graph publication opt-in and preserve inspection-only exports.
+
+### `07e616c` — Recovery holds
+
+- Confirm inactivity and retain the transaction's hold through quiesced backup,
+  restore and wipe. Check current grants on interrupted starts and cached
+  success.
+
+### `e259ea3` — Local execution progress
+
+- Preserve partial results on driver errors. Distinguish failed checks,
+  unconfirmed changes and work not attempted. Report cold-plan blockers and
+  recheck indirect producers before releasing consumers.
+
+### `2247b2f` — Native checkout handoff
+
+- Share CI and forced-command argument framing. Verify the parent's exact commit
+  before borrowing its checkout. Reject a second patch or sync. Installed
+  launchers and callers remain unchanged.
+
+## Uncommitted
+
+- [ ] Managed loss of transport during preparation, promotion and health.
+      Compare the target attempt before retrying. The local rollback fixture
+      does not establish this.
+- [ ] Owner-approved controller and fabric comparison and Worker/R2 backend
+      plan. Do not apply or migrate state.
+- [ ] Installed native admission, restricted callers, move adapter and recovery
+      acceptance before any Bash cutover.
+- [ ] Hosted Z consumer qualification before adoption. The NATS exporter stays
+      in Z. No consumer pin or service transfer in this batch.
+
+## Tests and verification
+
+Local x86_64-linux checks during implementation through `2247b2f`. The sandbox
+and external qualification limits below still apply.
+
+### Layout and local graph baseline
+
+- [x] The isolated registry contains only `lib/default.nix` and the six
+      components, without tests, flake assembly or release tooling. All three
+      child flakes at root pins matched the root package outputs.
+      `child-refs --check` passed.
+- [x] `python3 -B -m unittest discover` on a disposable copy: 65 Rust layout,
+      mirror and self-flake tests passed. Locked Cargo metadata, Rust
+      formatting, Bash syntax, Alejandra and Markdown checks passed.
+- [x] Isolated `cargo test --locked -p az-cli --test fleet_binary` graph and
+      flake plan filters: 8 passed. A lost apply result and a failed
+      verification retained one redacted failure report, stopped consumers and
+      did not replay. Cold plans named only missing hard dependencies. Indirect
+      producer drift stopped a prepared change before apply.
+- [x] `deployment-bindings` initially accepted one alias in two zones. After the
+      fix the rejection and distinct-name control passed along with six
+      component, fold and external consumer checks.
+- [x] `cargo clippy --workspace --locked --all-targets -- -D warnings` passed.
+      The packaged CLI and standalone ELF passed isolated OpenTofu 1.11.14
+      cold-plan and preflight checks with local, provider-free roots. The ELF
+      also selected a service without Nix or the store. No infrastructure apply.
+
+### Recovery and framework checks
+
+- [x] Isolated agent filters: 90 passed. First reproduced a restore during
+      `deactivating` (exit 3) and acceptance of a cached activation after
+      revocation. Both now fail closed. The original provider recovered, the
+      failed replacement remained held, and wipe progress allowed status reads
+      but excluded hold changes.
+- [x] Evaluated all 99 Linux check derivations offline with IFD disabled.
+      Sequential groups with one VM expression at a time kept peak evaluator
+      memory below 4 GiB. No VM builds.
+- [x] Offline Nix: component boundaries, external runtime and stack, stack
+      assembly and deployment bindings passed. Duplicate controller claims
+      rejected, including stopped guests. Cross-stack address resolution
+      selected a check-only producer and preserved the SSH user and port. The
+      bound host initially accepted an extra runtime input; rejection now passes
+      in the Nix fold.
+- [x] Deployment bindings, external repo and component boundaries passed.
+      Synthetic Worker/R2 annotations preserved the unannotated graph, artifact
+      input, routing and grants. No live provider or state reads.
+- [x] Offline `nix build --no-link`: all 41 selected checks passed, including
+      isolated consumers, package and update tests, agent generation, transfers
+      and both Clippy checks. The packaged CLI, standalone CLI, agent and Bash
+      Nixbot retained their store paths. Rustfmt, Alejandra, deadnix, Statix,
+      Markdown and link checks passed.
+- [x] Agent sandbox: 524 passed, plus three nested runs; 3 ignored and 41
+      filtered. The package layout check passed with the expected sandbox
+      refusal, not installed native admission.
+- [x] CLI sandbox: 1,246 passed, plus two nested runs; 3 ignored and 1 filtered.
+      Includes CI framing, required host coverage, stubbed move and re-execution
+      paths and refusal of an unpinned checkout or a second patch. Neither suite
+      reported failures. Native exclusions still apply.
+- [x] The external consumer first accepted a stripped inspection marker. After
+      the guard, downgrade rejection, legacy and opt-out assertions passed. Ten
+      offline extraction, component, package and consumer checks passed.
+- [x] Passed the public library's combined state and host-address projection to
+      the standalone ELF without the store, network or Nix. Selecting the
+      service checked its machine provider; an activation grant was refused.
+
+Not run: unrestricted host workspace, full flake check, Terraform binary rerun,
+release qualification or live operations.

@@ -4,6 +4,71 @@ Start with the [plan queue](../plans/TODO.md). Read the owning plan and its TODO
 before editing. Check the working tree for concurrent changes. Only the
 coordinator updates the shared checklist.
 
+## Local AZ work
+
+The [local deployments TODO](../plans/local-deployments/TODO.md) tracks the
+implementation and remaining qualification work. The framework lives in
+[`lib/`](../../lib/); `az-cli`, `az-agent` and `nixbot` live directly under
+[`pkgs/`](../../pkgs/). Consumers still use `ab = inputs.az.lib`. Keep the
+consumer's Bash re-exec path unchanged.
+
+- Driver errors retain the selected graph and earlier outcomes. Inspect native
+  state before retrying an unconfirmed change. Cold plans name unavailable
+  direct prerequisites in `waiting_for`. The CLI rechecks indirect producers
+  too.
+- The inspection-only fold rejects competing public CNAMEs across zones without
+  changing the full claims. It does not observe DNS.
+- All 41 selected offline checks passed with the consolidated library. The four
+  product outputs were unchanged. The standalone CLI inspected the combined host
+  and resource graph without the Nix store and refused an activation grant. See
+  the [test scope](../plans/local-deployments/TODO.md#tests-and-verification)
+  before making any native or release claims.
+
+## Existing CLI and framework contracts
+
+- **Deployment recovery.** In a synthetic provider switch the agent kept the
+  failed replacement held while restoring the original from a real local
+  snapshot. Neither a historical release nor a successful cached job replaces
+  the current grant. Quiesced backup, restore and wipe retain the exact hold
+  through verification. Transitional and unknown service states block them. The
+  [agent test](../../pkgs/az-agent/src/cli.rs) covers local recovery, not
+  transport loss, managed rollout or live provider qualification.
+- **Multi-host.** Compare evaluated Incus manager declarations by controller,
+  project and actual instance name. The
+  [host identity notes](ARCHITECTURE.md#host-identity) describe the offline
+  adapter and the granted NixOS address binding. Live controller inventory,
+  fabric equivalence and moves are not qualified.
+- **Resource compatibility.** The
+  [state owner map](../../README.md#compare-existing-terraform-owners) retains
+  native addresses outside v1. A synthetic Worker, route and R2 bucket preserved
+  the existing graph and grants. This is declaration equivalence, not a
+  no-change plan against a real backend.
+- **Native Nixbot.** CI and forced-command parsing share one codec. Native
+  execution children require the parent's full commit; the parent alone
+  synchronizes, patches and owns cleanup. See the
+  [native boundary](ARCHITECTURE.md#native-compatibility-boundary). The
+  [ledger](../../pkgs/nixbot/tests/abird/TEST-DISPOSITION.md) covers 338 cases,
+  not end-to-end acceptance. Restricted callers, sync, CI, moves, installed
+  packaging and recovery still need separate cutover approval.
+- **Framework extraction.** The
+  [external consumer](../../lib/tests/external-repo.nix) exposed a dropped
+  `inspectionOnly` marker. `mkFlake` now refuses that downgrade. Graph export is
+  still opt-in, including with local extensions. Hosted Z qualification (E4) is
+  deferred, not waived. The exporter rehearsal (E6) did not move the real NATS
+  exporter out of Z.
+
+## Remaining boundaries
+
+- Keep the next provider baseline read-only. An actual Worker/R2 no-op needs the
+  owning consumer's configuration and backend access, not more synthetic state.
+  Similarly, compare actual controller and fabric assignments before attempting
+  a placement change.
+- Keep managed transport loss, promotion and health recovery, installed caller
+  qualification, consumer upgrades and live service transfers separate. Studio
+  describes possible runtimes, not implementation order.
+
+## References
+
 - [Architecture](ARCHITECTURE.md) maps public interfaces to source owners.
 - [Build status](BUILD-STATUS.md) distinguishes local checks, native tests,
   release qualification and deployment.

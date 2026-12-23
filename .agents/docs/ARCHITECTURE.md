@@ -2,31 +2,72 @@
 
 ## From declarations to a selection
 
-- [File manifests](../../pkgs/tools/az-cli/src/fleet/graph/manifest.rs) and
-  [flake inventory](../../pkgs/tools/az-cli/src/fleet/graph/flake.rs) feed the
-  [same graph](../../pkgs/tools/az-cli/src/fleet/graph.rs). Choose one input. A
+- [File manifests](../../pkgs/az-cli/src/fleet/graph/manifest.rs) and
+  [flake inventory](../../pkgs/az-cli/src/fleet/graph/flake.rs) feed the
+  [same graph](../../pkgs/az-cli/src/fleet/graph.rs). Choose one input. A
   service or resource selects a whole owner. An ordering edge does not add a
   target. A cross-stack import is a check, not an implicit write grant.
-- [Graph commands](../../pkgs/tools/az-cli/src/fleet/graph/commands.rs) expose
-  the selection.
-  [Local execution](../../pkgs/tools/az-cli/src/fleet/graph/execution.rs)
-  verifies prerequisites and applies explicit grants. Keep the
-  [local CLI contract](../../pkgs/tools/az-cli/README.md#run-a-local-deployment)
+- [Graph commands](../../pkgs/az-cli/src/fleet/graph/commands.rs) expose the
+  selection. [Local execution](../../pkgs/az-cli/src/fleet/graph/execution.rs)
+  rechecks hard ancestors in graph order before use and before committing a
+  change. A driver error preserves earlier outcomes, not output values or
+  reusable authority. Keep the
+  [local CLI contract](../../pkgs/az-cli/README.md#run-a-local-deployment)
   distinct from managed command defaults.
-- [Host jobs and holds](../../pkgs/tools/az-agent/README.md#durable-operations)
+- [Host jobs and holds](../../pkgs/az-agent/README.md#durable-operations)
   outlive the caller. After a lost response, reconcile with the target's
-  recorded attempt and actual state before another mutation.
+  recorded attempt and actual state before another mutation. Reusing a
+  successful activation job requires its release and the current start grant. A
+  later hold revokes the grant, not the job history.
+- [Local data jobs](../../pkgs/az-agent/src/cli.rs) derive the root plan,
+  exclusions and transfers together at materialization and revalidate them from
+  the current declaration. Quiesced backup, restore and wipe share the state
+  lock from the service check through verification. Only `inactive` with exit
+  code 3 counts; a unit may still be stopping at that exit code.
 
 ## From Nix components to the graph
 
-- [Registry](../../ab/default.nix): bind reusable builders and services to a
+Consumers bind `ab = inputs.az.lib`, not a checkout path. The registry and its
+six components live directly in `lib/`.
+[Isolated sources](../../lib/tests/isolated-sources.nix) exclude AZ's own flake
+assembly and release tooling. Product packages live directly under `pkgs/`. The
+Bash path `pkgs/tools/nixbot/nixbot.sh` belongs to the selected consumer
+checkout, not AZ.
+
+- [Registry](../../lib/default.nix): bind reusable builders and services to a
   package set. Consumers extend the registry locally.
-- [Stack declarations](../../ab/stack/deployment.nix) and
+- [Stack declarations](../../lib/stack/deployment.nix) and
   [fleet assembly](../../lib/flake/fleet.nix): derive deployment data from
   canonical stacks. Do not turn placement aliases into duplicate targets.
 - [Binding tests](../../lib/tests/deployment-bindings.nix): an offer, grant and
   matching consumer describe intended access. They cannot verify live IAM or
   reachability. Keep the complete export inspection-only when required.
+  [Flake assembly](../../lib/flake/fleet.nix) rejects a downgraded export. State
+  addresses stay in `config.deploymentStateOwners`, not CLI inputs.
+
+### Host identity
+
+- [Incus assignments](../../lib/runtime/incus/lib.nix):
+  `ab.runtime.incus.helpers.instanceAssignments` on the package-bound library
+  takes managers keyed by inventory name, each with an explicit `controller` and
+  evaluated NixOS `config`. Use one controller identity for managers sharing an
+  Incus namespace. Do not use `global.controllerId`: that marks an individual
+  manager's ownership for garbage collection. The controller, project and actual
+  instance name must be unique together, including stopped instances. This
+  offline comparison neither schedules nor observes placement.
+- [Address bindings](../../lib/repo/deployment.nix) project a granted
+  `host-address` to the existing v1 `connection.host`. Switching a machine
+  provider need not change the consuming NixOS identity. This is the only
+  runtime input for a bound host, not an SSH trust decision.
+
+### Native compatibility boundary
+
+- [CI planning](../../pkgs/az-cli/src/fleet/repository.rs) and
+  [forced commands](../../pkgs/az-cli/src/fleet/forced_command.rs) share an argv
+  codec. Staged bytes stay on stdin, separate from host selection.
+- A [borrowed execution checkout](../../pkgs/az-cli/src/fleet/workspace.rs) must
+  match the full commit passed by the native parent. Only the parent may
+  synchronize, patch or clean it. This does not change the Bash launcher.
 
 ## Distribution
 
