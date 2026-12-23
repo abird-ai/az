@@ -2657,12 +2657,96 @@ fn inspection_does_not_confuse_failures_with_missing_optional_metadata() {
     }
 }
 
+const RESUME_ATTEMPT: &str = "0123456789abcdef0123456789abcdef";
+
+fn resume_command(root: &Path, phase: &str) -> Command {
+    let unit = az_cli::fleet::deploy::deploy_unit_name(RESUME_ATTEMPT, "app", 1);
+    let fixture = remote_distribution_command(
+        root,
+        "deploy",
+        r#"#!/bin/sh
+set -eu
+argv=$(awk '/^done <<.*NIXBOT_ARGV/{p=1;next} /^NIXBOT_ARGV$/{p=0} p' |
+  while IFS= read -r arg; do printf '%s' "$arg" | base64 -d; printf ' '; done)
+case "$argv" in
+  *'AZ-OBSERVE '*)
+    old=/nix/store/abc-nixos-system-old
+    current=$CLOSURE
+    profile=$CLOSURE
+    previous=$old
+    admitted=1
+    active=inactive
+    outcome=success
+    rc=0
+    phase=complete
+    case "$CASE" in
+      preparation)
+        if [ ! -e "$FIXTURE/disconnected" ]; then
+          touch "$FIXTURE/disconnected"
+          printf 'AZ-OBSERVE %s\n' "$old"; printf 'Broken pipe\n' >&2; exit 255
+        fi
+        current=$old; profile=$old; phase=preparation; admitted=0; outcome=running; rc=255 ;;
+      promotion-loss|changed-candidate)
+        if [ ! -e "$FIXTURE/promoted" ]; then
+          phase=promotion; profile=$old; outcome=running; rc=255
+        elif [ "$CASE" = changed-candidate ]; then
+          CLOSURE=/nix/store/def-nixos-system-other; current=$CLOSURE; profile=$CLOSURE
+        fi ;;
+      changed-preimage) if [ -e "$FIXTURE/healthy" ]; then previous=/nix/store/def-nixos-system-other; fi ;;
+      switching|status) phase=switching; outcome=running; rc=255 ;;
+      active) if [ ! -e "$FIXTURE/waiting" ]; then touch "$FIXTURE/waiting"; active=active; phase=switching; outcome=running; rc=255; fi ;;
+      superseded) if [ -e "$FIXTURE/healthy" ]; then UNIT="$ROLLBACK"; fi ;;
+    esac
+    printf 'AZ-OBSERVE %s\n' "$current" "$profile" - - false false
+    printf 'AZ-RESULT %s\n' OutcomeSource=marker SchemaVersion=2 "DeploymentUnit=$UNIT" Goal=switch \
+      "RequestedSystemPath=$CLOSURE" "PreviousSystemPath=$previous" \
+      "PreviousProfilePath=$old" "Phase=$phase" "Admitted=$admitted" \
+      "Result=$outcome" "ExecMainStatus=$rc" "ActiveState=$active" Promotion=profile-only ;;
+  *'receipt[Phase]} == promotion'*)
+    test ! -e "$FIXTURE/promoted" || { touch "$FIXTURE/unexpected"; exit 1; }
+    touch "$FIXTURE/promoted"
+    if [ "$CASE" = promotion-loss ]; then exit 255; fi ;;
+  *'healthcheck_unit()'*)
+    if [ "$CASE" = health-loss ] && [ ! -e "$FIXTURE/disconnected" ]; then
+      touch "$FIXTURE/disconnected"
+      printf 'partial-private-health-output\n'; exit 255
+    fi
+    printf 'status-absent\n'; touch "$FIXTURE/healthy" ;;
+  *'hold list'*) printf 'hold-absent\n' ;;
+  *'nixbot-release-candidate-lease'*) test -f "$FIXTURE/healthy"; touch "$FIXTURE/released" ;;
+  *) touch "$FIXTURE/unexpected"; exit 1 ;;
+esac
+"#,
+    );
+    let mut az = json_fleet(&fixture);
+    let id = if phase == "other-attempt" {
+        "a".repeat(32)
+    } else {
+        RESUME_ATTEMPT.to_owned()
+    };
+    if phase == "status" {
+        az.args(["status", "--host=app"]);
+    } else {
+        az.args(["deploy", "--resume", &format!("app:{id}")]);
+    }
+    az.arg("--config=hosts.nix")
+        .env("UNIT", &unit)
+        .env("CASE", phase)
+        .env(
+            "ROLLBACK",
+            az_cli::fleet::deploy::rollback_unit_name(RESUME_ATTEMPT, "app"),
+        );
+    if phase == "conflict" {
+        az.arg("--host=app");
+    }
+    az
+}
+
 #[test]
 fn resume_joins_a_retained_target_without_building_or_resubmitting() {
-    let attempt = "0123456789abcdef0123456789abcdef";
-    let unit = az_cli::fleet::deploy::deploy_unit_name(attempt, "app", 1);
     for phase in [
         "switching",
+        "preparation",
         "complete",
         "active",
         "other-attempt",
@@ -2672,56 +2756,12 @@ fn resume_joins_a_retained_target_without_building_or_resubmitting() {
     ] {
         let temp = tempdir();
         let root = temp.path();
-        let fixture = remote_distribution_command(
-            root,
-            "deploy",
-            r#"#!/bin/sh
-set -eu
-argv=$(awk '/^done <<.*NIXBOT_ARGV/{p=1;next} /^NIXBOT_ARGV$/{p=0} p' |
-  while IFS= read -r arg; do printf '%s' "$arg" | base64 -d; printf ' '; done)
-case "$argv" in
-  *'AZ-OBSERVE '*)
-    active=inactive
-    outcome=success
-    rc=0
-    phase=complete
-    case "$CASE" in
-      switching|status) phase=switching; outcome=running; rc=255 ;;
-      active) if [ ! -e "$FIXTURE/waiting" ]; then touch "$FIXTURE/waiting"; active=active; phase=switching; outcome=running; rc=255; fi ;;
-      superseded) if [ -e "$FIXTURE/healthy" ]; then UNIT="$ROLLBACK"; fi ;;
-    esac
-    printf 'AZ-OBSERVE %s\n' "$CLOSURE" "$CLOSURE" - - false false
-    printf 'AZ-RESULT %s\n' OutcomeSource=marker SchemaVersion=2 "DeploymentUnit=$UNIT" Goal=switch \
-      "RequestedSystemPath=$CLOSURE" PreviousSystemPath=/nix/store/abc-nixos-system-old \
-      PreviousProfilePath=/nix/store/abc-nixos-system-old "Phase=$phase" Admitted=1 \
-      "Result=$outcome" "ExecMainStatus=$rc" "ActiveState=$active" Promotion=profile-only ;;
-  *'healthcheck_unit()'*) printf 'status-absent\n'; touch "$FIXTURE/healthy" ;;
-  *'hold list'*) printf 'hold-absent\n' ;;
-  *'nixbot-release-candidate-lease'*) test -f "$FIXTURE/healthy"; touch "$FIXTURE/released" ;;
-  *) touch "$FIXTURE/unexpected"; exit 1 ;;
-esac
-"#,
-        );
-        let mut az = json_fleet(&fixture);
-        let id = if phase == "other-attempt" {
-            "a".repeat(32)
-        } else {
-            attempt.to_owned()
-        };
-        if phase == "status" {
-            az.args(["status", "--host=app"]);
-        } else {
-            az.args(["deploy", "--resume", &format!("app:{id}")]);
-        }
-        az.arg("--config=hosts.nix")
-            .env("UNIT", &unit)
-            .env("CASE", phase)
-            .env(
-                "ROLLBACK",
-                az_cli::fleet::deploy::rollback_unit_name(attempt, "app"),
-            );
-        if phase == "conflict" {
-            az.arg("--host=app");
+        let mut az = resume_command(root, phase);
+        if phase == "preparation" {
+            let lost = az.output().unwrap();
+            assert!(!lost.status.success());
+            assert!(String::from_utf8_lossy(&lost.stdout).contains("activation outcome unknown"));
+            assert!(!root.join("promoted").exists());
         }
         let result = az.output().unwrap();
         let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
@@ -2734,13 +2774,17 @@ esac
         match phase {
             "status" => {
                 let retained = &report["result"]["hosts"][0]["observed"]["attempt"];
-                assert_eq!(retained["id"], format!("app:{id}"));
+                assert_eq!(retained["id"], format!("app:{RESUME_ATTEMPT}"));
                 assert_eq!(retained["recovery"], "blocked");
             }
             "active" | "complete" => assert_eq!(report["result"]["health"], "verified"),
             "other-attempt" | "superseded" => {
                 assert!(report.to_string().contains("superseded"), "{report}")
             }
+            "preparation" => assert!(
+                report.to_string().contains("new admitted deployment"),
+                "{report}"
+            ),
             "switching" => assert!(report.to_string().contains("unsafe to resume"), "{report}"),
             _ => assert!(report.to_string().contains("cannot override"), "{report}"),
         }
@@ -2750,12 +2794,65 @@ esac
             matches!(phase, "complete" | "active" | "superseded")
         );
         assert_eq!(root.join("waiting").exists(), phase == "active");
+        assert!(!root.join("promoted").exists());
         assert_eq!(
             root.join("released").exists(),
             matches!(phase, "complete" | "active")
         );
         let log = fs::read_to_string(root.join("nix.log")).unwrap_or_default();
         assert!(!log.contains("nixbot.plans") && !log.contains("build "));
+    }
+}
+
+#[test]
+fn resume_reobserves_after_lost_promotion_or_health_reply() {
+    for (phase, reason) in [
+        ("promotion-loss", "promotion unconfirmed"),
+        ("health-loss", "health unconfirmed"),
+    ] {
+        let temp = tempdir();
+        let root = temp.path();
+        let mut az = resume_command(root, phase);
+        let lost = az.output().unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&lost.stdout).unwrap();
+        assert!(!lost.status.success(), "{phase}: {report}");
+        assert!(!report.to_string().contains("partial-private"), "{report}");
+        assert!(!String::from_utf8_lossy(&lost.stderr).contains("partial-private"));
+        assert!(
+            report["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(reason),
+            "{report}"
+        );
+        assert!(!root.join("released").exists());
+        assert!(!root.join("healthy").exists());
+        assert_eq!(root.join("promoted").exists(), phase == "promotion-loss");
+
+        // The target committed promotion before the reply was lost. A new
+        // invocation can verify it, but must never submit promotion twice.
+        let retry = az.output().unwrap();
+        assert!(
+            retry.status.success(),
+            "{phase}: {}",
+            String::from_utf8_lossy(&retry.stdout)
+        );
+        assert!(root.join("released").exists());
+        assert!(!root.join("unexpected").exists());
+    }
+}
+
+#[test]
+fn resume_rejects_a_changed_receipt_under_the_same_attempt_id() {
+    for phase in ["changed-candidate", "changed-preimage"] {
+        let temp = tempdir();
+        let root = temp.path();
+        let result = resume_command(root, phase).output().unwrap();
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        assert!(!result.status.success(), "{phase}: {report}");
+        assert!(report.to_string().contains("changed"), "{report}");
+        assert!(!root.join("released").exists());
+        assert!(!root.join("unexpected").exists());
     }
 }
 

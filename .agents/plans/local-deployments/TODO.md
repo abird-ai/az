@@ -39,13 +39,21 @@ Base: `cc2f3fe`
   before borrowing its checkout. Reject a second patch or sync. Installed
   launchers and callers remain unchanged.
 
-## Uncommitted
+### Managed recovery
 
-- [ ] Managed loss of transport during preparation, promotion and health.
-      Compare the target attempt before retrying. The local rollback fixture
-      does not establish this.
-- [ ] Owner-approved controller and fabric comparison and Worker/R2 backend
-      plan. Do not apply or migrate state.
+- Reconcile resume observations across preparation, promotion and health. Reject
+  contradictory receipts and withhold partial probe output.
+
+## Remaining qualification
+
+- [ ] Two-host rehearsal with real connection loss on approved isolated targets.
+      Check writer settlement, external fencing and dependent admission. Do not
+      replay a switch or infer rollback authority from a disconnect.
+- [ ] M0: compare actual controller, instance, capacity and fabric assignments
+      with the owner's approval. Read-only; no placement changes.
+- [ ] R0: confirm Worker/R2 owners, routes and state addresses with the consumer
+      owner. A no-change plan needs backend access. Do not apply or migrate
+      state.
 - [ ] Installed native admission, restricted callers, move adapter and recovery
       acceptance before any Bash cutover.
 - [ ] Hosted Z consumer qualification before adoption. The NATS exporter stays
@@ -53,10 +61,26 @@ Base: `cc2f3fe`
 
 ## Tests and verification
 
-Local x86_64-linux checks during implementation through `2247b2f`. The sandbox
-and external qualification limits below still apply.
+### Managed resume after `63c95ec`
+
+- [x] Reproduced false verification of a changed candidate and a partial health
+      response in JSON. After the fix, 24 focused Cargo tests passed in a
+      networkless namespace. The stubbed SSH peer dropped replies during
+      preparation, promotion and health. A fresh resume verified the completed
+      switch without repeating promotion. Interrupted preparation required a
+      fresh admission. Changed preimages and regressing checkpoints were
+      rejected. No live transport, target or fence.
+- [x] Offline `nix build --no-link`: `az-cli-test` passed 1,248 tests plus two
+      nested one-test runs; 0 failed, 3 ignored, 1 filtered at the top level.
+      `az-cli-lint`, `az-cli-publication` and `deployment-bindings` passed.
+      Verified CLI, standalone and Bash Nixbot outputs. Without Nix or the
+      store, the standalone CLI selected the check-only producer and refused an
+      activation grant. Installed native admission and release qualification
+      remain separate.
 
 ### Layout and local graph baseline
+
+Local x86_64-linux checks during implementation through `2247b2f`.
 
 - [x] The isolated registry contains only `lib/default.nix` and the six
       components, without tests, flake assembly or release tooling. All three

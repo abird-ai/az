@@ -212,12 +212,10 @@ where
             health_hold_probe_task(target, parent),
         )?;
         if !hold_output.succeeded() {
-            // Report status and stdout only: the target's stderr can carry
-            // unrelated secret material that must not reach progress output.
+            // Partial probe output can contain private hold or service data.
             bail!(
-                "managed health hold probe failed with {:?}: {}",
-                hold_output.status,
-                hold_output.stdout.trim()
+                "managed health hold probe failed with {:?}",
+                hold_output.status
             );
         }
         let probe = parse_hold_probe(&hold_output.stdout)?;
@@ -229,13 +227,7 @@ where
             health_probe_task(target, parent),
         )?;
         if !output.succeeded() {
-            // Stdout only, matching the hold probe: target stderr must not
-            // reach progress output (full output stays in diagnostics).
-            bail!(
-                "managed health collector failed with {:?}: {}",
-                output.status,
-                output.stdout.trim()
-            );
+            bail!("managed health collector failed with {:?}", output.status);
         }
         let mut observation = parse_observation(&output.stdout)?;
         events.apply(&mut observation, probe.holds(), ignored_system_units);

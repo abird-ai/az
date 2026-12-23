@@ -209,8 +209,7 @@ impl NativeFleetEffects<'_> {
                 self.settings.remote_activation_runtime_max_seconds
                     + self.settings.remote_activation_stop_timeout_seconds,
             );
-        let mut promoted = false;
-        let mut verified = None;
+        let mut prior = None;
         let target = self.inspection_target(host)?;
         loop {
             self.check_forward_work()?;
@@ -220,8 +219,11 @@ impl NativeFleetEffects<'_> {
                 "{id}: observation deadline reached; writer settlement is unknown"
             );
             let receipt = self
-                .observe_transition(&target)?
-                .context("target unreachable; activation outcome unknown")?
+                .observe_transition(&target)
+                .map_err(|_| {
+                    anyhow::anyhow!("{id}: target observation failed; inspect fleet status")
+                })?
+                .with_context(|| format!("{id}: target unreachable; activation outcome unknown"))?
                 .attempt
                 .context("no retained deployment on target")?;
             anyhow::ensure!(receipt.id == id, "{id} superseded by {}", receipt.id);
@@ -229,12 +231,13 @@ impl NativeFleetEffects<'_> {
                 !receipt.rollback,
                 "{id}: superseded by rollback; inspect fleet status"
             );
-            if let Some(verified_generation) = &verified {
+            if let Some(previous) = &prior {
                 anyhow::ensure!(
-                    receipt.recovery == Recovery::Verify
-                        && verified_generation == &receipt.requested,
-                    "{id}: generation changed during verification"
+                    receipt.continues(previous),
+                    "{id}: activation receipt changed during recovery; inspect fleet status"
                 );
+            }
+            if prior.is_some_and(|previous| previous.recovery == Recovery::Verify) {
                 // The original controller may have left this exact candidate
                 // rooted when it lost the observer. Never remove a foreign pin.
                 let release =
@@ -270,7 +273,7 @@ impl NativeFleetEffects<'_> {
                     self.host_runtime
                         .wait(remaining.min(Duration::from_secs(2)));
                 }
-                Recovery::ResumePromotion if !promoted => {
+                Recovery::ResumePromotion => {
                     let command = deploy::resume_promotion_command(
                         &receipt.unit,
                         &receipt.requested,
@@ -283,17 +286,16 @@ impl NativeFleetEffects<'_> {
                             self.settings.state_lock_timeout_seconds,
                         )),
                     )?;
-                    let output = self.host_runtime.execute_remote_root_command_bounded(
+                    let promoted = self.host_runtime.execute_remote_root_command_bounded(
                         &target,
                         &command,
                         EffectKind::Mutation,
                         InternalTask::new(format!("resume-promotion-{host}")),
-                    )?;
+                    );
                     anyhow::ensure!(
-                        output.succeeded(),
+                        promoted.is_ok_and(|output| output.succeeded()),
                         "{id}: profile promotion unconfirmed; inspect fleet status"
                     );
-                    promoted = true;
                 }
                 Recovery::Verify => {
                     let ignored = self.inventory.hosts[host]
@@ -306,21 +308,26 @@ impl NativeFleetEffects<'_> {
                         &mut self.host_runtime,
                         &target,
                         &ignored,
-                    )?;
+                    )
+                    .map_err(|_| {
+                        anyhow::anyhow!(
+                            "{id}: post-switch health unconfirmed; inspect fleet status"
+                        )
+                    })?;
                     anyhow::ensure!(
                         matches!(report.decision, health::HealthDecision::Healthy { .. }),
                         "{id}: post-switch health failed; no speculative rollback"
                     );
-                    verified = Some(receipt.requested);
                 }
                 Recovery::RetryPreparation => {
                     bail!("{id}: preparation never switched; request a new admitted deployment")
                 }
-                _ => bail!(
+                Recovery::Blocked => bail!(
                     "{id}: unsafe to resume phase {}; no activation replayed",
                     receipt.phase
                 ),
             }
+            prior = Some(receipt);
         }
     }
 }

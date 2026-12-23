@@ -18,11 +18,12 @@ consumer's Bash re-exec path unchanged.
   too.
 - The inspection-only fold rejects competing public CNAMEs across zones without
   changing the full claims. It does not observe DNS.
-- All 41 selected offline checks passed with the consolidated library. The four
-  product outputs were unchanged. The standalone CLI inspected the combined host
-  and resource graph without the Nix store and refused an activation grant. See
-  the [test scope](../plans/local-deployments/TODO.md#tests-and-verification)
-  before making any native or release claims.
+- [Managed resume](../../pkgs/az-cli/README.md#recover-a-native-switch) now
+  rejects a replaced generation or preimage under the same attempt ID. An
+  unconfirmed promotion or health check does not release the candidate lease.
+  Partial health output stays out of the error report. The
+  [test scope](../plans/local-deployments/TODO.md#tests-and-verification)
+  distinguishes synthetic SSH loss from a real two-host recovery.
 
 ## Existing CLI and framework contracts
 
@@ -63,9 +64,11 @@ consumer's Bash re-exec path unchanged.
   owning consumer's configuration and backend access, not more synthetic state.
   Similarly, compare actual controller and fabric assignments before attempting
   a placement change.
-- Keep managed transport loss, promotion and health recovery, installed caller
-  qualification, consumer upgrades and live service transfers separate. Studio
-  describes possible runtimes, not implementation order.
+- The next recovery gate needs approved isolated targets. Interrupt the real
+  connection during preparation, promotion and health, check writer settlement
+  and external fences, and verify the dependent host cannot advance on an
+  unknown result. Installed callers, consumer upgrades and service transfers
+  stay separate. Studio is not the implementation queue.
 
 ## References
 

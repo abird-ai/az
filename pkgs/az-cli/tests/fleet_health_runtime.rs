@@ -902,7 +902,7 @@ fn failed_hold_probe_stays_hidden_protocol() {
         FakeRunner {
             outputs: VecDeque::from([ProcessOutput {
                 status: ProcessStatus::Code(1),
-                stdout: String::new(),
+                stdout: "partial-hold-response=must-not-be-progress".into(),
                 stderr: "OPENAI_API_KEY=must-not-be-progress".into(),
                 skipped: false,
             }]),

@@ -205,9 +205,38 @@ pub(super) struct Attempt {
     pub previous: SystemGeneration,
     pub previous_profile: Option<SystemGeneration>,
     pub recovery: Recovery,
+    #[serde(skip)]
+    profile_only: bool,
 }
 
 impl Attempt {
+    // Supervisor order; observers can miss checkpoints while disconnected.
+    const CHECKPOINTS: [&'static str; 6] = [
+        "preparation",
+        "switching",
+        "promotion",
+        "bootloader",
+        "managed",
+        "complete",
+    ];
+
+    /// The writer can advance its checkpoint, not replace the transition.
+    /// After promotion or a healthy probe only a completed switch is valid.
+    pub(super) fn continues(&self, prior: &Self) -> bool {
+        let rank = |phase: &str| Self::CHECKPOINTS.iter().position(|&p| p == phase);
+        self.unit == prior.unit
+            && self.goal == prior.goal
+            && self.requested == prior.requested
+            && self.previous == prior.previous
+            && self.previous_profile == prior.previous_profile
+            && self.profile_only == prior.profile_only
+            && match prior.recovery {
+                Recovery::Reattach => rank(&self.phase) >= rank(&prior.phase),
+                Recovery::ResumePromotion | Recovery::Verify => self.recovery == Recovery::Verify,
+                Recovery::Blocked | Recovery::RetryPreparation => false,
+            }
+    }
+
     fn parse(
         host: &str,
         output: &str,
@@ -253,18 +282,11 @@ impl Attempt {
         let result = field("Result")?;
         let active = field("ActiveState")?;
         let promotion = field("Promotion")?;
+        let profile_only = promotion == "profile-only";
         ensure!(
             matches!(goal, "switch" | "test" | "boot" | "dry-activate")
                 && matches!(promotion, "supervisor" | "profile-only")
-                && matches!(
-                    phase,
-                    "preparation"
-                        | "switching"
-                        | "promotion"
-                        | "bootloader"
-                        | "managed"
-                        | "complete"
-                )
+                && Self::CHECKPOINTS.contains(&phase)
                 && sample.admitted == Some(phase != "preparation")
                 && sample.successful() == (phase == "complete")
                 && (sample.settled()
@@ -288,7 +310,7 @@ impl Attempt {
             Recovery::Verify
         } else if !rollback
             && phase == "promotion"
-            && promotion == "profile-only"
+            && profile_only
             && original_profile.is_some()
             && (profile == original_profile || profile == Some(requested.as_str()))
         {
@@ -302,6 +324,7 @@ impl Attempt {
             requested,
             previous,
             previous_profile,
+            profile_only,
             goal: goal.into(),
             phase: phase.into(),
             result: result.into(),
@@ -515,6 +538,12 @@ mod tests {
             .replace("Phase=promotion", "Phase=complete")
             .replace("Result=running", "Result=success")
             .replace("Status=255", "Status=0");
+        // A still-active writer can settle, but a stale promotion report
+        // must not send the controller back behind a completed switch.
+        let read = |raw: &str| Attempt::parse("app", raw, NEW, Some(NEW)).unwrap().unwrap();
+        let finishing = read(&completed.replace("inactive", "active"));
+        assert!(read(&completed).continues(&finishing));
+        assert!(!read(&record).continues(&finishing));
         let desired = TransitionContract {
             schema_version: 1,
             agent: None,

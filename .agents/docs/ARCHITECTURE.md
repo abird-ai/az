@@ -14,6 +14,11 @@
   reusable authority. Keep the
   [local CLI contract](../../pkgs/az-cli/README.md#run-a-local-deployment)
   distinct from managed command defaults.
+- [Managed resume](../../pkgs/az-cli/src/fleet/native/transition.rs) checks each
+  [receipt](../../pkgs/az-cli/src/fleet/plan.rs) against its predecessor. A
+  writer may advance without changing the unit, goal, candidate, preimage or
+  promotion mode. After health succeeds, confirm the completed switch again
+  before releasing the matching lease.
 - [Host jobs and holds](../../pkgs/az-agent/README.md#durable-operations)
   outlive the caller. After a lost response, reconcile with the target's
   recorded attempt and actual state before another mutation. Reusing a

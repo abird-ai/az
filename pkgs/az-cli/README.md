@@ -781,6 +781,12 @@ retains a versioned checkpoint, not a new workflow journal. `--resume` selects
 one attempt; do not combine it with another host selection, revision, goal or
 recovery override. It never submits another switch or guesses a rollback.
 
+During resume, each observation must match the same goal, candidate, previous
+system and profile, and promotion mode. A repeated attempt ID alone is not
+enough. If an observation goes backwards or a promotion or health reply is lost,
+inspect `az fleet status` before resuming. An unavailable health probe is not a
+failed health verdict.
+
 - `reattach`: observe the active unit within a finite budget. SSH loss or a
   deadline is not proof that the writer stopped.
 - `retry_preparation`: the switch was not entered and both generations still
