@@ -10,6 +10,10 @@
   inherit (fleet) config;
   inherit (ab.core.validation.mk "invalid fleet") require;
   inherit (ab.stack.serviceStack) isServiceStack;
+  # Only force the folded graph when the consumer opts into publication.
+  deployment = assert require (!(config.deployment.inspectionOnly or false) || (fleet.deployment.inspectionOnly or false))
+  "fleet.deployment must retain inspectionOnly from config.deployment";
+    fleet.deployment;
   inventory =
     if builtins.isFunction fleet.inventory
     then fleet.inventory {inherit (config) stacks;}
@@ -143,7 +147,11 @@
 in
   {
     inherit nixbot nixosConfigurations;
-    az = azApi // lib.optionalAttrs (fleet ? deployment) {fleet = fleet.deployment;};
+    az =
+      azApi
+      // lib.optionalAttrs (fleet ? deployment) {
+        fleet = deployment;
+      };
   }
   // lib.optionalAttrs (fleet ? images) {
     nixosImages = fleet.images (systems // {hosts = nixosConfigurations;});

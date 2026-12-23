@@ -729,7 +729,9 @@ Component `testing` attributes are for integration tests.
   `checks` also has host and output context. Refer to sibling checks lazily.
 - `fleet` takes `config`, an inventory or function of canonical stacks, and a
   host factory. The same hosts feed image generation. Only canonical stacks
-  export deployment targets, never their placement aliases. See
+  export deployment targets, never their placement aliases. If the folded graph
+  is inspection-only, `mkFlake` rejects an export that drops that restriction.
+  Omit `fleet.deployment` to export no graph. See
   [fleet assembly](lib/flake/fleet.nix).
 
 To try tracked edits from a local checkout, add
@@ -794,6 +796,45 @@ application readiness. An existing external resource can use
 Inspect `config.deploymentBindings."production/site".assets` and export
 `config.deployment` intact: the graph is **inspection-only**.
 
+### Compare existing Terraform owners
+
+On an existing Terraform target with a provider and explicit `state`, map
+resource names from `resources` or `provides` to native addresses:
+
+```nix
+state = "cloudflare-platform";
+stateAddresses.assets = [
+  ''module.cloudflare_platform.cloudflare_r2_bucket.bucket["assets"]''
+];
+```
+
+Inspect `config.deploymentStateOwners."platform/assets"` for the target,
+provider, state and addresses. An address can belong to only one resource in
+that state. Addresses are opaque declarations, not live state lookups or
+partial-apply selectors. Adding this metadata alone makes the exported graph
+inspection-only; it does not change the root, workspace or inputs.
+
+### Resolve a managed host address
+
+A NixOS target names its own provider and requests one address from the machine
+provider:
+
+```nix
+provider = "hosts";
+bindings."connection.host" = {
+  resource = "platform/worker";
+  provider = "compute";
+  kind = "host-address";
+  operation = "resolve";
+};
+```
+
+The Terraform owner must offer a string output, boolean readiness and a
+`resolve` grant for that exact target. The fold keeps the NixOS configuration,
+SSH user and port. It rejects a second address, other bindings and extra runtime
+inputs on that host. Selecting the host only checks the cross-stack producer; it
+cannot apply it. See the [machine fixture](lib/tests/deployment-bindings.nix).
+
 ### Route a host-backed website
 
 In the owning stack, use the
@@ -820,6 +861,10 @@ and Terraform edge target in `production`:
 The offer requires the exact canonical HTTPS host on the default port. Its
 `requiredClaim` rules out a missing or remapped route. Only `route` is offered:
 forwarding HTTP does not authorize API operations, model use or tool calls.
+
+For DNS, `ab.stack.deployment.publicCname` requires a name below its zone. Two
+zones cannot claim the same public alias, even if one is a child of the other.
+The fold checks declarations, not live delegation or record ownership.
 
 </details>
 

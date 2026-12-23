@@ -146,6 +146,39 @@
   rejects = site: shared: !(builtins.tryEval (builtins.deepSeq (fold site shared).deployment true)).success;
   denied = fields: rejects (override {website.bindings.assets = fields;}) platform;
   invalidOffer = fields: rejects production (platform // {cloudflare-platform = storage // {provides.assets = assets // fields;};});
+  # Same native Worker, route and R2 declarations, before and after annotation.
+  apps = {state = "cloudflare-apps";};
+  buckets = {
+    state = "cloudflare-platform";
+    directory = "tf/cloudflare-platform";
+  };
+  workerAddresses = [
+    ''module.cloudflare_apps.cloudflare_worker.worker["site"]''
+    ''module.cloudflare_apps.cloudflare_worker_version.version["site"]''
+    ''module.cloudflare_apps.cloudflare_workers_deployment.deployment["site"]''
+    ''module.cloudflare_apps.cloudflare_workers_route.route["site/route/www"]''
+  ];
+  bucketAddress = ''module.cloudflare_platform.cloudflare_r2_bucket.bucket["assets"]'';
+  annotated = override {
+    website = apps // {stateAddresses.worker = workerAddresses;};
+  };
+  shared =
+    platform
+    // {
+      cloudflare-platform = storage // buckets // {stateAddresses.assets = [bucketAddress];};
+    };
+  compared = fold annotated shared;
+  legacy = fold (override {website = apps;}) (platform // {cloudflare-platform = storage // buckets;});
+  # Address-only annotations must not disappear into an executable v1 graph.
+  addressOnly = fold {
+    targets.site =
+      project "cloudflare-apps" "cf"
+      // apps
+      // {
+        resources = ["worker"];
+        stateAddresses.worker = workerAddresses;
+      };
+  } {};
   # Same site and edge with customer DNS. No DNS target or synthetic output.
   customerZone = {
     kind = "zone";
@@ -181,11 +214,54 @@
       dns.bindings.www.provider = "alternate";
     })
     platform;
-  competing =
+  # A parent and delegated zone cannot both publish the same public alias.
+  alias = zone: name:
     (routes {
-      name = "WWW.Example.Test";
-      dns.zone = "Example.Test";
+      inherit name;
+      dns.zone = zone;
     }).dns.bindings.www;
+  competing = alias "Example.Test" "WWW.Example.Test";
+  delegated = name:
+    override {
+      dns.bindings = {
+        parent = alias "example.test" "docs.team.example.test";
+        child = alias "team.example.test" name;
+      };
+    };
+  # A machine provider owns the address, not the NixOS configuration or SSH policy.
+  machine = provider:
+    project "machine" provider
+    // export "address"
+    // {
+      provides.worker = {
+        kind = "host-address";
+        output = "address";
+        operations.resolve."production/worker" = {
+          identity = "deployer";
+          policy = "read-endpoint";
+        };
+      };
+    };
+  worker = provider: {
+    type = "nixos";
+    configuration = "worker";
+    provider = "hosts";
+    connection = {
+      user = "deployer";
+      port = 2222;
+    };
+    bindings."connection.host" = {
+      resource = "platform/worker";
+      kind = "host-address";
+      operation = "resolve";
+      provider = provider;
+    };
+  };
+  machines = platform // {machine = machine "compute";};
+  onMachine = provider: fold (override {worker = worker provider;}) (platform // {machine = machine provider;});
+  resolved = onMachine "compute";
+  workerTarget = resolved.deployment.stacks.production.targets.worker;
+  rejectsWorker = fields: rejects (override {worker = pkgs.lib.recursiveUpdate (worker "compute") fields;}) machines;
   # Host publication is a hard dependency, not an invented Terraform output.
   domain = config.stacks.production.publicDomains.site;
   websites = (ab.forPkgs {inherit pkgs;}).services.websites;
@@ -267,6 +343,38 @@ in
     })
     platform).deployment
   == graph;
+  assert compared.deployment.inspectionOnly && compared.deployment == legacy.deployment;
+  assert addressOnly.deployment.inspectionOnly;
+  assert !(addressOnly.deployment.stacks.production.targets.site ? stateAddresses);
+  assert compared.deployment.stacks.production.targets.website.inputs
+  == {
+    bundle = website.inputs.bundle;
+    assets = {
+      from = "platform/cloudflare-platform";
+      output = "bucket";
+      type = "string";
+    };
+  };
+  assert compared.deploymentBindings == config.deploymentBindings;
+  assert compared.deploymentStateOwners
+  == {
+    "platform/assets" = {
+      owner = "platform/cloudflare-platform";
+      provider = "cf";
+      state = "cloudflare-platform";
+      addresses = [bucketAddress];
+    };
+    "production/worker" = {
+      owner = "production/website";
+      provider = "cf";
+      state = "cloudflare-apps";
+      addresses = workerAddresses;
+    };
+  };
+  assert rejects (override {website.stateAddresses.worker = workerAddresses;}) platform;
+  assert rejects (override {website = apps // {stateAddresses.other = workerAddresses;};}) platform;
+  assert rejects (override {website.state = "cloudflare-platform";}) shared;
+  assert rejects (pkgs.lib.recursiveUpdate annotated {targets.website.stateAddresses.origin = [(builtins.head workerAddresses)];}) shared;
   assert external.deployment.inspectionOnly && external.deploymentBindings."production/edge".zone.owner == null;
   assert !(external.deployment.stacks.production.targets ? dns);
   assert external.deployment.stacks.production.targets.website == graph.stacks.production.targets.website;
@@ -294,6 +402,9 @@ in
   assert rejects production (platform // {cloudflare-platform = builtins.removeAttrs storage ["readiness"];});
   assert rejects production (platform // {gpu = platform.gpu // {resources = ["assets"];};});
   assert rejects (override {dns.bindings.competing = competing;}) platform;
+  assert rejects (delegated "DOCS.team.example.test") platform;
+  assert (fold (delegated "blog.team.example.test") platform).deploymentBindings."production/dns".child.claim
+  == "dns:public:team.example.test:blog.team.example.test:CNAME";
   assert rejects (override (routes config.stacks.production.publicDomains.primary)) platform;
   assert rejects (override {edge.provides.gateway.kind = "private-address";}) platform;
   assert rejects (override {website.provides.origin.kind = "tcp";}) platform;
@@ -304,12 +415,36 @@ in
   assert rejects (changeRoute {kind = "mcp";}) platform;
   assert (fold (tools "search") platform).deploymentBindings."production/access".docs.policy == "docs-only";
   assert rejects (tools "write") platform;
+  assert workerTarget.connection
+  == {
+    user = "deployer";
+    port = 2222;
+    host = {
+      from = "platform/machine";
+      output = "address";
+      type = "string";
+    };
+  };
+  assert workerTarget == (onMachine "alternate").deployment.stacks.production.targets.worker;
+  assert resolved.deploymentBindings."production/worker"."connection.host".provider == "compute";
+  assert (onMachine "alternate").deploymentBindings."production/worker"."connection.host".provider == "alternate";
+  assert resolved.deployment.stacks.platform.targets.data == platform.data;
+  assert rejectsWorker {connection.host = "literal";};
+  assert rejectsWorker {inputs.bundle = website.inputs.bundle;};
+  assert rejectsWorker {bindings."connection.host".provider = "alternate";};
+  assert rejectsWorker {bindings.address = (worker "compute").bindings."connection.host";};
+  assert rejects (override {other = worker "compute";}) machines;
+  assert rejects (override {worker = pkgs.lib.recursiveUpdate (worker "compute") {bindings."connection.host".kind = "bucket";};})
+  (pkgs.lib.recursiveUpdate machines {machine.provides.worker.kind = "bucket";});
   assert !(hostGraph.stacks.production.targets.edge ? inputs);
     pkgs.runCommand "deployment-bindings" {nativeBuildInputs = [cli pkgs.jq];} ''
       set -euo pipefail
       graph() { az --json fleet graph --manifest ${manifestFor graph} "$@"; }
       az --json fleet graph --manifest ${manifestFor hostGraph} --target production/edge |
         jq -e '.result | .inspection_only and [.targets[].id] == ["production/proxy","production/edge"]'
+      az --json fleet graph --manifest ${manifestFor resolved.deployment} --target production/worker |
+        jq -e '.result | .inspection_only and [.targets[].id] == ["platform/machine","production/worker"] and
+          .targets[0].selection == "check_only" and .targets[1].inputs["connection.host"].output == "address"'
       graph --service production/site >site
       graph --service production/static-assets | cmp site -
       graph --resource production/worker | cmp site -

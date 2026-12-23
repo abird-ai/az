@@ -62,10 +62,12 @@
       directory = "infra/api";
     };
   };
-  config = import (sources.fixture "repository" + "/fleet.nix") {
-    ab = selected;
-    deployment = deployment;
-  };
+  repositoryConfig = deployment:
+    import (sources.fixture "repository" + "/fleet.nix") {
+      ab = selected;
+      deployment = deployment;
+    };
+  config = repositoryConfig deployment;
   withFleet = attrs:
     selected.mkFlake (consumerArgs
       // {
@@ -78,6 +80,24 @@
           // attrs;
       });
   projected = withFleet {inherit (config) deployment;};
+  # The consumer still opts in. Reassembling only schemaVersion and stacks
+  # must not accidentally turn its annotated graph into an executable one.
+  annotated = repositoryConfig (pkgs.lib.recursiveUpdate deployment {
+    targets.api = {
+      provider = "fixture";
+      state = "api";
+      resources = ["service"];
+      stateAddresses.service = ["module.api.example_service.main"];
+    };
+  });
+  rich = withFleet {
+    config = annotated;
+    inherit (annotated) deployment;
+  };
+  stripped = withFleet {
+    config = annotated;
+    deployment = builtins.removeAttrs annotated.deployment ["inspectionOnly"];
+  };
 
   packageSet = fixture.packages.packages;
   base = packageSet.base;
@@ -90,6 +110,9 @@ in
   assert !((withFleet {}).az ? fleet);
   assert projected.az ? serviceBindingsFor && projected.nixbot ? plans;
   assert !(config.scopeStacks.production-live ? deployment);
+  assert !((withFleet {config = annotated;}).az ? fleet);
+  assert rich.az.fleet.inspectionOnly && rich.az.fleet == annotated.deployment;
+  assert !(builtins.tryEval stripped.az.fleet).success;
   assert projected.az.fleet
   == {
     schemaVersion = 1;

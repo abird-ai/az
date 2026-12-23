@@ -14,8 +14,40 @@
   stacks;
   declared =
     builtins.any (stack: stack ? external) (attrValues stacks)
-    || builtins.any (entry: entry.target ? provides || entry.target ? bindings) targets;
-  hasCapabilities = deploymentBindings != {} || builtins.any (resource: resource != null) (attrValues resources);
+    || builtins.any (entry: entry.target ? provides || entry.target ? bindings || entry.target ? stateAddresses) targets;
+  hasCapabilities = deploymentBindings != {} || stateOwners != {} || builtins.any (resource: resource != null) (attrValues resources);
+
+  # Native addresses are opaque within a state. They identify the existing
+  # owner for comparison; they are not selectors for a partial apply.
+  plain = value: builtins.isString value && !builtins.hasContext value && builtins.match "[^[:space:]](.*[^[:space:]])?" value != null;
+  ownedResources = target: (target.resources or []) ++ attrNames (target.provides or {});
+  stateOwnersFor = {
+    id,
+    scope,
+    target,
+  }: let
+    inherit (target) stateAddresses;
+    owned = ownedResources target;
+    addresses = collect (name: values:
+      assert require (label name && elem name owned) "${id}: unknown state resource ${name}";
+      assert require (builtins.isList values && values != [] && builtins.all plain values) "${id}: expected native addresses for ${name}"; values)
+    stateAddresses;
+  in
+    assert require (target.type or null == "terraform" && label (target.provider or null) && plain (target.state or null)) "${id}: native addresses need a Terraform provider and explicit state";
+    assert require (builtins.isAttrs stateAddresses && stateAddresses != {}) "${id}: expected a non-empty state address map";
+      builtins.seq (uniqueStrings "${id}: state addresses" addresses)
+      (map (name: {
+        name = "${scope}/${name}";
+        value = {
+          inherit (target) provider state;
+          owner = id;
+          addresses = stateAddresses.${name};
+        };
+      }) (attrNames stateAddresses));
+  # The resource and state checks below already enforce unique ownership.
+  stateOwners =
+    builtins.listToAttrs (concatMap stateOwnersFor
+      (builtins.filter (entry: entry.target ? stateAddresses) targets));
 
   # Only explicit offers export capabilities. A v1 selection label is not one.
   offer = id: owner: declaration: let
@@ -104,6 +136,7 @@
     source = resources.${qualified} or null;
     operation = binding.operation or null;
     grant = source.operations.${operation}.${consumer} or null;
+    host = target.type or null == "nixos";
   in
     assert require (builtins.isAttrs binding) "${context}: expected a binding";
     assert requireOnly ["resource" "provider" "kind" "operation" "claim"] binding context;
@@ -114,7 +147,14 @@
     assert require (source.owner != consumer) "${context}: use native references inside one root";
     assert require (grant != null) "${context}: ${operation} not granted by ${qualified}";
     assert require (source.requiredClaim == null || source.requiredClaim == (binding.claim or null)) "${context}: claim does not match ${qualified}";
-    assert require (!(target.inputs or {} ? ${input})) "${context}: binding shadows an input"; {
+    assert if host
+    then
+      require (input == "connection.host" && kind == "host-address" && operation == "resolve" && source.output != null) "${context}: expected a managed connection.host address"
+      && require (!(target.connection or {} ? host)) "${context}: binding shadows a connection host"
+      && require ((target.inputs or {}) == {}) "${context}: NixOS only accepts connection.host at runtime"
+    else
+      require (input != "connection.host") "${context}: connection.host is reserved for NixOS"
+      && require (!(target.inputs or {} ? ${input})) "${context}: binding shadows an input"; {
       inherit kind operation;
       inherit (source) owner output provider;
       inherit (grant) identity policy;
@@ -128,7 +168,7 @@
     then [
       {
         name = id;
-        value = assert require (target.type or null == "terraform" && label (target.provider or null)) "${id}: bindings need a Terraform root and provider instance";
+        value = assert require (elem (target.type or null) ["terraform" "nixos"] && label (target.provider or null)) "${id}: bindings need a Terraform root or NixOS host and a provider instance";
           mapAttrs (resolve scope id target) target.bindings;
       }
     ]
@@ -140,6 +180,16 @@
       then []
       else [binding.claim]) (attrValues bindings)) (attrValues deploymentBindings);
 
+  # The zone identifies the writer, not a second public name. Preserve the
+  # full claim for inspection and check the alias across zone boundaries.
+  publicAliases = concatMap (claim: let
+    cname = builtins.match "dns:public:[^:]+:([^:]+):CNAME" claim;
+  in
+    if cname == null
+    then []
+    else [(validation.toLower (builtins.head cname))])
+  (uniqueStrings "exclusive claims" claims);
+
   project = scope: name: target: let
     bindings = deploymentBindings."${scope}/${name}" or {};
     # A host-backed service requires its activation unit, not a Terraform output.
@@ -147,7 +197,7 @@
       if binding.owner != null && binding.output == null
       then [binding.owner]
       else []) (attrValues bindings);
-    inputs = collect (key: binding:
+    inputs = builtins.listToAttrs (collect (key: binding:
       if binding.output == null
       then []
       else [
@@ -160,12 +210,12 @@
           };
         }
       ])
-    bindings;
+    bindings);
   in
-    removeAttrs target ["bindings" "provides"]
+    removeAttrs target ["bindings" "provides" "stateAddresses"]
     // (
       if (target.provides or {}) != {}
-      then {resources = (target.resources or []) ++ attrNames target.provides;}
+      then {resources = ownedResources target;}
       else {}
     )
     // (
@@ -176,9 +226,11 @@
       }
     )
     // (
-      if inputs == []
+      if inputs == {}
       then {}
-      else {inputs = (target.inputs or {}) // builtins.listToAttrs inputs;}
+      else if inputs ? "connection.host"
+      then {connection = (target.connection or {}) // {host = inputs."connection.host";};}
+      else {inputs = (target.inputs or {}) // inputs;}
     );
   graph = {
     schemaVersion = 1;
@@ -196,8 +248,8 @@ in
   then {deployment = graph;}
   else
     builtins.deepSeq {
-      inherit deploymentBindings resources;
-      ownership = uniqueStrings "exclusive claims" claims;
+      inherit deploymentBindings resources stateOwners;
+      ownership = uniqueStrings "public CNAME owners" publicAliases;
       services = uniqueStrings "service owners" (concatMap (entry: map (name: "${entry.scope}/${name}") (entry.target.services or [])) targets);
       states = uniqueStrings "Terraform states" (concatMap (entry:
         if entry.target ? state
@@ -206,6 +258,7 @@ in
       targets);
     } {
       deploymentBindings = deploymentBindings;
+      deploymentStateOwners = stateOwners;
       # v1 cannot verify external facts or enforce workload policy at execution.
       deployment = graph // {inspectionOnly = true;};
     }
