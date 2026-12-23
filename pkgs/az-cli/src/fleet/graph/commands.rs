@@ -191,7 +191,16 @@ impl Execution {
             self.roots.stack.as_deref(),
             &self.roots.allow,
         )?;
-        execution::execute(spec, &mut graph, source.as_ref(), nix, mode)?;
+        if let Err(error) = execution::execute(spec, &mut graph, source.as_ref(), nix, mode) {
+            for node in &mut graph.targets {
+                node.outcome.get_or_insert(Outcome::NotAttempted);
+            }
+            if json_output() {
+                return Err(error.context(super::PartialExecution(json!(graph))));
+            }
+            print_graph(graph);
+            return Err(error);
+        }
         show_graph(graph)
     }
 }
@@ -342,6 +351,14 @@ fn show_graph(graph: Graph<'_>) -> Result<()> {
         }
         return report(graph);
     }
+    print_graph(graph);
+    if blocked {
+        bail!("selected work has missing observations, readiness or authority");
+    }
+    Ok(())
+}
+
+fn print_graph(graph: Graph<'_>) {
     if graph.inspection_only {
         println!("Inspection only; no execution authority");
     }
@@ -358,6 +375,9 @@ fn show_graph(graph: Graph<'_>) -> Result<()> {
                 Outcome::Waiting => "waiting for verified prerequisites",
                 Outcome::NeedsGrant => "change needed; missing authority",
                 Outcome::NotReady => "readiness check failed",
+                Outcome::CheckFailed => "check failed before change",
+                Outcome::Unconfirmed => "change unconfirmed; inspect before retry",
+                Outcome::NotAttempted => "not attempted",
             };
             println!("  {detail}");
         }
@@ -394,10 +414,15 @@ fn show_graph(graph: Graph<'_>) -> Result<()> {
             }
         }
         for id in node.requires {
-            println!("  requires: {id}");
+            let label = if node.waiting_for.contains(id.as_str()) {
+                "waiting for"
+            } else {
+                "requires"
+            };
+            println!("  {label}: {id}");
         }
         for (key, input) in node.inputs {
-            let label = if matches!(node.outcome, None | Some(Outcome::Waiting)) {
+            let label = if node.outcome.is_none() || node.waiting_for.contains(input.from) {
                 "waiting"
             } else {
                 "input"
@@ -408,10 +433,6 @@ fn show_graph(graph: Graph<'_>) -> Result<()> {
             println!("  after: {id}");
         }
     }
-    if blocked {
-        bail!("selected work has missing observations, readiness or authority");
-    }
-    Ok(())
 }
 
 fn report(result: impl serde::Serialize) -> Result<()> {

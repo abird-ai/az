@@ -36,6 +36,9 @@ pub(super) enum Outcome {
     Waiting,
     NeedsGrant,
     NotReady,
+    CheckFailed,
+    Unconfirmed,
+    NotAttempted,
 }
 
 // Only this coordinator calls commit. A driver owns its prepared plan, state
@@ -47,6 +50,7 @@ trait Driver {
 }
 
 struct Owner<'a> {
+    order: usize,
     driver: Box<dyn Driver + 'a>,
     outputs: Option<Values>,
 }
@@ -62,12 +66,23 @@ impl OutputType {
     }
 }
 
-fn dependencies<'a>(node: &Node<'a>) -> BTreeSet<&'a str> {
-    node.requires
-        .iter()
-        .map(String::as_str)
-        .chain(node.inputs.values().map(|i| i.from))
-        .collect()
+// A current intermediary can still be using a stale input. Check each hard
+// ancestor once per pass, in the original graph order, never following "after".
+fn prerequisites<'a>(
+    spec: &'a DeploymentSpec,
+    id: &str,
+    owners: &BTreeMap<&str, Owner<'_>>,
+) -> Vec<&'a str> {
+    let mut ordered = BTreeSet::new();
+    let mut pending = vec![id];
+    while let Some(target) = pending.pop() {
+        for dep in spec.targets[target].hard_edges().map(String::as_str) {
+            if ordered.insert((owners[dep].order, dep)) {
+                pending.push(dep);
+            }
+        }
+    }
+    ordered.into_iter().map(|(_, id)| id).collect()
 }
 
 fn bind(node: &Node<'_>, owners: &BTreeMap<&str, Owner<'_>>) -> Result<Values> {
@@ -92,7 +107,7 @@ fn bind(node: &Node<'_>, owners: &BTreeMap<&str, Owner<'_>>) -> Result<Values> {
         .collect()
 }
 
-fn revalidate(deps: &BTreeSet<&str>, owners: &mut BTreeMap<&str, Owner<'_>>) -> Result<()> {
+fn revalidate(deps: &[&str], owners: &mut BTreeMap<&str, Owner<'_>>) -> Result<()> {
     for id in deps {
         let owner = owners.get_mut(*id).expect("selected prerequisite");
         let fresh = owner
@@ -107,9 +122,9 @@ fn revalidate(deps: &BTreeSet<&str>, owners: &mut BTreeMap<&str, Owner<'_>>) -> 
     Ok(())
 }
 
-pub(super) fn execute(
-    spec: &DeploymentSpec,
-    graph: &mut Graph<'_>,
+pub(super) fn execute<'a>(
+    spec: &'a DeploymentSpec,
+    graph: &mut Graph<'a>,
     source: Option<&Flake<'_>>,
     nix: &Path,
     mode: Mode,
@@ -118,7 +133,9 @@ pub(super) fn execute(
     let mut directories = BTreeSet::new();
     // Resolve capabilities and acquire all local root locks before the first
     // mutation. Never discover tools for targets outside the selection.
-    for node in &graph.targets {
+    for (order, node) in graph.targets.iter_mut().enumerate() {
+        // Record the stopping point even if preflight fails before any assessment.
+        node.outcome = Some(Outcome::CheckFailed);
         let id = node.id;
         let target = &spec.targets[id];
         let driver: Box<dyn Driver + '_> = match &target.implementation {
@@ -171,9 +188,11 @@ pub(super) fn execute(
                 )?)
             }
         };
+        node.outcome = None;
         owners.insert(
             id,
             Owner {
+                order,
                 driver,
                 outputs: None,
             },
@@ -182,11 +201,18 @@ pub(super) fn execute(
 
     for node in &mut graph.targets {
         let id = node.id;
-        let deps = dependencies(node);
-        if deps.iter().any(|d| owners[d].outputs.is_none()) {
+        let target = &spec.targets[id];
+        node.waiting_for = target
+            .hard_edges()
+            .map(String::as_str)
+            .filter(|dep| owners[dep].outputs.is_none())
+            .collect();
+        if !node.waiting_for.is_empty() {
             node.outcome = Some(Outcome::Waiting);
             continue;
         }
+        node.outcome = Some(Outcome::CheckFailed);
+        let deps = prerequisites(spec, id, &owners);
         revalidate(&deps, &mut owners)?;
         let inputs = bind(node, &owners)?;
         eprintln!("{id}: checking {}", node.kind);
@@ -196,9 +222,8 @@ pub(super) fn execute(
             .driver
             .assess(&inputs)
             .with_context(|| format!("{id}: assess {}", node.kind))?;
-        let outputs = if let Some(values) = current {
-            node.outcome = Some(Outcome::Current);
-            values
+        let (outputs, outcome) = if let Some(values) = current {
+            (values, Outcome::Current)
         } else if mode == Mode::Status {
             node.outcome = Some(Outcome::Drift);
             continue;
@@ -217,6 +242,8 @@ pub(super) fn execute(
             revalidate(&deps, &mut owners)?;
             let owner = owners.get_mut(id).unwrap();
             eprintln!("{id}: {}", node.operation);
+            // Once commit starts, an error does not prove the mutation was rejected.
+            node.outcome = Some(Outcome::Unconfirmed);
             owner.driver.commit().with_context(|| {
                 format!(
                     "{id}: {} failed or unconfirmed; inspect before retry",
@@ -227,10 +254,8 @@ pub(super) fn execute(
                 .driver
                 .verify()
                 .with_context(|| format!("{id}: change not verified; inspect before retry"))?;
-            node.outcome = Some(Outcome::Changed);
-            values
+            (values, Outcome::Changed)
         };
-        let target = &spec.targets[id];
         for (name, kind) in &target.outputs {
             ensure!(
                 outputs.get(name).is_some_and(|v| kind.accepts(v)),
@@ -244,6 +269,7 @@ pub(super) fn execute(
             node.outcome = Some(Outcome::NotReady);
             continue;
         }
+        node.outcome = Some(outcome);
         owners.get_mut(id).unwrap().outputs = Some(outputs);
     }
     Ok(())

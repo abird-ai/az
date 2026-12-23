@@ -641,6 +641,12 @@ az fleet deploy --manifest az.toml --target production/site --allow build:produc
   `authority`, `selection`, `inputs` and `outcome` in JSON. Missing grants or
   failed readiness block consumers and return nonzero. Check progress on stderr.
   No global rollback or retry of an ambiguous mutation.
+- On a local driver error, JSON includes both `error.message` and the partial
+  graph in `result`. Earlier outcomes describe checks at that point in the run,
+  not a fresh observation. `check_failed` stops before the target's change;
+  `unconfirmed` means AZ entered the change step but could not verify success.
+  Inspect the native state or receipt before retrying. `not_attempted` means
+  execution stopped before assessing that target.
 - Set `inspectionOnly = true` at the top level of a long-form declaration for a
   comparison view. It rejects grants, planning, status and execution.
 
@@ -659,9 +665,12 @@ az fleet deploy --manifest az.toml --target production/site --allow build:produc
   `readiness = "ready"` with `outputs.ready = "bool"` to require a true value.
   Never use ordinary outputs for secrets.
 - Nix artifacts resolve a local package's `out` derivation and export its
-  absolute store path, not a published digest. Missing inputs leave consumers
-  waiting. Revalidation checks current producer outputs before use and again
-  before commit. Plans are not reusable approvals.
+  absolute store path, not a published digest. A waiting target lists its
+  unavailable direct prerequisites in `waiting_for`. Follow those IDs to the
+  missing input, readiness check or grant. Ordering-only edges never block on
+  readiness. AZ rechecks hard prerequisites, including indirect producers,
+  before using inputs and again before committing a change. Plans are not
+  reusable approvals.
 
 #### Plain NixOS deployment and reversal
 

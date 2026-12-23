@@ -18,6 +18,16 @@ use super::inventory::{DeployMode, Host};
 use super::preparation::select_inventory;
 use super::selection::validate_dependency_policies;
 
+/// Redacted graph attached to a local driver error, never driver inputs or outputs.
+#[derive(Debug)]
+pub struct PartialExecution(pub serde_json::Value);
+
+impl std::fmt::Display for PartialExecution {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("local execution stopped")
+    }
+}
+
 #[derive(Serialize)]
 struct Graph<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -56,6 +66,8 @@ struct Node<'a> {
     authority: Authority,
     #[serde(skip_serializing_if = "Option::is_none")]
     outcome: Option<execution::Outcome>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    waiting_for: BTreeSet<&'a str>,
     requires: &'a BTreeSet<String>,
     after: Vec<&'a str>,
     inputs: BTreeMap<&'a str, Input<'a>>,
@@ -195,6 +207,7 @@ impl DeploymentSpec {
                 },
                 rollback_of,
                 outcome: None,
+                waiting_for: BTreeSet::new(),
                 authority: if allowed.contains(id) {
                     Authority::Granted
                 } else if local.contains(id) {

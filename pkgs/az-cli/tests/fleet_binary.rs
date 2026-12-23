@@ -320,7 +320,7 @@ set -eu
 case "$1" in
     init) test "$3" = -lockfile=readonly ;;
     plan)
-        case "$PWD" in */base) exit 0 ;; esac
+        case "$PWD" in */base) test ! -f ../cold || exit 2; exit 0 ;; esac
         if test -f applied; then exit 0; fi
         test "$4" = -lock=true
         read -r input < "${5#-var-file=}" || test -n "$input"
@@ -355,6 +355,15 @@ esac
             ],
         )
     };
+    fs::write(dir.join("cold"), "").unwrap();
+    let cold = inspect_graph(dir, &["plan", "--manifest", "az.toml"]);
+    let targets = &cold["result"]["targets"];
+    assert_eq!(cold["ok"], true, "{cold}");
+    assert_eq!(targets[0]["outcome"], "planned");
+    assert_eq!(targets[1]["outcome"], "waiting");
+    assert_eq!(targets[1]["waiting_for"], serde_json::json!(["base"]));
+    fs::remove_file(dir.join("cold")).unwrap();
+
     fs::write(dir.join("stale"), "").unwrap();
     let refused = invoke();
     assert!(
@@ -364,6 +373,10 @@ esac
             .contains("stale producer"),
         "{refused}"
     );
+    let targets = &refused["result"]["targets"];
+    assert_eq!(targets[0]["outcome"], "current");
+    assert_eq!(targets[1]["outcome"], "check_failed");
+    assert!(!refused.to_string().contains("internal.invalid"));
     assert!(!dir.join("route/applied").exists());
     for file in ["stale", "changed"] {
         fs::remove_file(dir.join(file)).unwrap();
@@ -380,6 +393,119 @@ esac
         fs::read_to_string(dir.join("route/applied")).unwrap(),
         "apply\n"
     );
+}
+
+#[test]
+fn standalone_graph_preserves_progress_without_retrying_unconfirmed_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path();
+    for project in ["base", "route", "site"] {
+        fs::create_dir(dir.join(project)).unwrap();
+    }
+    fs::write(
+        dir.join("az.toml"),
+        r#"
+version = 1
+roots = ["site"]
+[targets.base]
+type = "terraform"
+directory = "base"
+[targets.route]
+type = "terraform"
+directory = "route"
+requires = ["base"]
+[targets.site]
+type = "terraform"
+directory = "site"
+requires = ["route"]
+after = ["base"]
+"#,
+    )
+    .unwrap();
+    executable(
+        &dir.join("tofu"),
+        r#"#!/bin/sh
+set -eu
+case "$1" in
+    init) : > initialized ;;
+    plan)
+        if test -f applied; then
+            if test -f drift; then exit 2; fi
+            if test -f fail-verify; then echo private-diagnostic >&2; exit 1; fi
+            exit 0
+        fi
+        if test -f drift-base; then : > ../base/drift; fi
+        : > "${5#-out=}"
+        exit 2 ;;
+    apply)
+        echo apply >> applied
+        if test -f fail-apply; then echo private-diagnostic >&2; exit 1; fi ;;
+    *) exit 1 ;;
+esac
+"#,
+    );
+    let cold = inspect_graph(dir, &["plan", "--manifest", "az.toml"]);
+    let targets = &cold["result"]["targets"];
+    assert_eq!(targets[1]["waiting_for"], serde_json::json!(["base"]));
+    assert_eq!(targets[2]["waiting_for"], serde_json::json!(["route"]));
+    assert!(!dir.join("route/initialized").exists());
+
+    for failure in ["fail-apply", "fail-verify"] {
+        let flag = dir.join("route").join(failure);
+        fs::write(&flag, "").unwrap();
+        let result = inspect_graph(
+            dir,
+            &[
+                "run",
+                "--manifest",
+                "az.toml",
+                "--allow",
+                "apply:base",
+                "--allow",
+                "apply:route",
+                "--allow",
+                "apply:site",
+            ],
+        );
+        assert_eq!(result["ok"], false, "{result}");
+        let targets = &result["result"]["targets"];
+        assert_eq!(targets[0]["outcome"], "changed", "{result}");
+        assert_eq!(targets[1]["outcome"], "unconfirmed");
+        assert_eq!(targets[2]["outcome"], "not_attempted");
+        assert!(
+            result["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("inspect before retry")
+        );
+        assert!(!result.to_string().contains("private-diagnostic"));
+        assert!(!dir.join("site/initialized").exists());
+        for project in ["base", "route"] {
+            let applied = dir.join(project).join("applied");
+            assert_eq!(fs::read_to_string(&applied).unwrap(), "apply\n");
+            fs::remove_file(applied).unwrap();
+        }
+        fs::remove_file(flag).unwrap();
+    }
+
+    // Route still verifies with its original inputs. Site must check base too.
+    for project in ["base", "route"] {
+        fs::write(dir.join(project).join("applied"), "").unwrap();
+    }
+    fs::write(dir.join("site/drift-base"), "").unwrap();
+    let stopped = inspect_graph(
+        dir,
+        &["run", "--manifest", "az.toml", "--allow", "apply:site"],
+    );
+    assert_eq!(stopped["ok"], false, "{stopped}");
+    assert_eq!(stopped["result"]["targets"][2]["outcome"], "check_failed");
+    assert!(
+        stopped["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("base: cannot confirm prerequisite")
+    );
+    assert!(!dir.join("site/applied").exists());
 }
 
 fn graph_evaluator(root: &Path) {

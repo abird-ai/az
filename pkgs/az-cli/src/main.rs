@@ -1796,14 +1796,19 @@ fn main() -> ExitCode {
                     json!({"schema_version":1, "ok":false, "result":plan.0})
                 );
             } else if json_output() {
+                let mut report = json!({
+                    "schema_version": 1,
+                    "ok": false,
+                    "error": {"message": format!("{error:#}")},
+                });
+                if let Some(progress) =
+                    error.downcast_ref::<az_cli::fleet::graph::PartialExecution>()
+                {
+                    report["result"] = progress.0.clone();
+                }
                 println!(
                     "{}",
-                    serde_json::to_string_pretty(&json!({
-                        "schema_version": 1,
-                        "ok": false,
-                        "error": {"message": format!("{error:#}")},
-                    }))
-                    .expect("serialize bounded command error")
+                    serde_json::to_string_pretty(&report).expect("serialize bounded command error")
                 );
             } else {
                 command_reporter().fail_active("Command stopped", &format!("{error:#}"));
