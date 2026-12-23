@@ -372,6 +372,24 @@ fn cleanup_continues_to_runtime_removal_after_diagnostic_failure() {
 }
 
 #[test]
+fn cleanup_preserves_replacements_even_when_their_names_and_types_match() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let run = RunState::allocate(roots(root), RuntimeRootPreference::Primary).unwrap();
+    let layout = run.layout().clone();
+    for path in [&layout.run_dir, &layout.diagnostic_dir] {
+        fs::rename(path, root.join(path.file_name().unwrap())).unwrap();
+        fs::create_dir(path).unwrap();
+        fs::write(path.join("keep"), "sentinel").unwrap();
+    }
+    let error = run.normal_cleanup(CleanupOptions::default()).unwrap_err();
+    assert!(error.to_string().contains("replaced"), "{error:#}");
+    for path in [&layout.run_dir, &layout.diagnostic_dir] {
+        assert_eq!(fs::read_to_string(path.join("keep")).unwrap(), "sentinel");
+    }
+}
+
+#[test]
 fn cleanup_never_follows_symlinks_inside_or_at_an_owned_tree() {
     let temp = tempfile::tempdir().unwrap();
     let roots = roots(temp.path());
@@ -392,8 +410,7 @@ fn cleanup_never_follows_symlinks_inside_or_at_an_owned_tree() {
     symlink(&external, &linked_run).unwrap();
     let linked_diag = roots.primary.join("diag-linked");
     fs::create_dir(&linked_diag).unwrap();
-    let adopted = RunState::adopt(roots, linked_run.clone(), linked_diag).unwrap();
-    assert!(adopted.normal_cleanup(CleanupOptions::default()).is_err());
+    assert!(RunState::adopt(roots, linked_run.clone(), linked_diag).is_err());
     assert!(linked_run.is_symlink());
     assert!(external.join("sentinel").is_file());
 }

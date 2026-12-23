@@ -66,7 +66,7 @@ use super::task::{InternalTask, StepSpecSource, TaskOutcome, TaskScope};
 use super::transport::{
     HostKeyPolicy, HostTransport, ProcessStatus, ProxyCommandTemplate, SelfTargetDecision,
     SelfTargetEvidence, SelfTargetMode, SshEndpoint, SshRoutePlan, TransportRole,
-    output_indicates_transport_loss, plan_self_target,
+    output_indicates_transport_loss, plan_self_target, route_relevant_transport_failure,
 };
 
 const SSH_CONTROL_PATH_LIMIT: usize = 108;
@@ -74,12 +74,6 @@ const CONTROL_SOCKET_DIGEST_HEX_LEN: usize = 20;
 /// System `true`, used for the transport connectivity probe without relying on
 /// the ambient remote PATH.
 const SYSTEM_TRUE: &str = "/run/current-system/sw/bin/true";
-
-fn route_relevant_transport_failure(output: &str) -> bool {
-    output_indicates_transport_loss(output)
-        || output.contains("Connection refused")
-        || output.contains("Network is unreachable")
-}
 
 fn health_failure_message(
     host: &str,
@@ -533,6 +527,13 @@ impl<'a> NativeFleetEffects<'a> {
     /// Root workflow boundary; worker construction never installs input handlers.
     /// The retained handoff, not UI state, selects the execution authority.
     pub fn execute(&mut self) -> Result<()> {
+        if let Some(route) = &self.inventory.route_decision {
+            self.progress.message_field_with_metadata(
+                "Route",
+                route.selected.as_str(),
+                Some(route.provenance()),
+            );
+        }
         if matches!(self.invocation.action, Action::Deploy | Action::Run)
             && !self.invocation.options.dry_run
             && self.owned.is_none()
@@ -1604,28 +1605,34 @@ impl<'a> NativeFleetEffects<'a> {
         Ok(output.succeeded())
     }
 
-    fn route_failure_hint(&self, host: &str, evidence: &str) -> String {
-        if !route_relevant_transport_failure(evidence) {
-            return String::new();
-        }
-        let Some(route) = self
-            .inventory
-            .hosts
-            .get(host)
-            .and_then(|host| host.routing.as_ref())
-        else {
-            return String::new();
+    fn report_route_failure(&self, host: &str) {
+        let Some((route, description)) = self.inventory.route_summary(host) else {
+            return;
         };
-        if route.active == super::inventory_routing::RouteName::Default {
-            String::new()
-        } else if route.effective {
-            "; try --route=default".to_owned()
-        } else {
-            format!(
-                "; route {} is unavailable on this host path",
-                route.active.as_str()
-            )
+        let mut hint = format!("cannot reach {host}; {description}");
+        match route.active {
+            super::inventory_routing::RouteName::Default => {}
+            active if !route.effective => {
+                hint.push_str(&format!(
+                    "; route {} is unavailable on this host path",
+                    active.as_str()
+                ));
+            }
+            _ => {
+                hint.push_str("; try --route=default");
+                let options = &self.invocation.options;
+                if !options.no_override
+                    && !options.ci_trigger
+                    && matches!(
+                        super::inventory_routing::managed_execution_context(),
+                        Ok(false)
+                    )
+                {
+                    hint.push_str(", or set config.route = \"default\" in your nixbot override");
+                }
+            }
         }
+        self.progress.message(hint);
     }
 
     fn execution_target(&mut self, resolved: &ResolvedHost) -> Result<HostExecutionTarget> {
@@ -1684,11 +1691,13 @@ impl<'a> NativeFleetEffects<'a> {
         }
         let evidence = probe.combined_output();
         if temporary_transport_failure(&evidence) {
+            if route_relevant_transport_failure(&evidence) {
+                self.report_route_failure(&resolved.inventory_name);
+            }
             bail!(
-                "primary deploy target {} has a temporary transport failure; bootstrap fallback is delayed: {}{}",
+                "primary deploy target {} has a temporary transport failure; bootstrap fallback is delayed: {}",
                 resolved.inventory_name,
-                evidence.trim(),
-                self.route_failure_hint(&resolved.inventory_name, &evidence)
+                evidence.trim()
             );
         }
         if resolved
@@ -1696,11 +1705,13 @@ impl<'a> NativeFleetEffects<'a> {
             .as_deref()
             .is_none_or(|user| user == resolved.user)
         {
+            if route_relevant_transport_failure(&evidence) {
+                self.report_route_failure(&resolved.inventory_name);
+            }
             bail!(
-                "primary deploy target {} is unavailable and no distinct operatorUser is configured: {}{}",
+                "primary deploy target {} is unavailable and no distinct operatorUser is configured: {}",
                 resolved.inventory_name,
-                evidence.trim(),
-                self.route_failure_hint(&resolved.inventory_name, &evidence)
+                evidence.trim()
             );
         }
 
@@ -1764,11 +1775,13 @@ impl<'a> NativeFleetEffects<'a> {
         if !probe.succeeded() {
             retire_control_master(&target);
             let evidence = probe.combined_output();
+            if route_relevant_transport_failure(&evidence) {
+                self.report_route_failure(&resolved.inventory_name);
+            }
             bail!(
-                "primary deploy target {} is unavailable: {}{}",
+                "primary deploy target {} is unavailable: {}",
                 resolved.inventory_name,
-                evidence.trim(),
-                self.route_failure_hint(&resolved.inventory_name, &evidence)
+                evidence.trim()
             );
         }
         self.prepared_targets
@@ -2493,7 +2506,6 @@ impl<'a> NativeFleetEffects<'a> {
                 &nix_target,
             )?;
             let scope: Arc<dyn TaskScope> = self.progress.host_scope(host);
-            let route_hint = self.route_failure_hint(host, "connection timed out");
             run_step(&scope, TransferStep::DirectPush, |task| {
                 let output = self.host_runtime.execute_local_command_with_env(
                     &command,
@@ -2502,15 +2514,10 @@ impl<'a> NativeFleetEffects<'a> {
                     task,
                 )?;
                 if !output.succeeded() {
-                    let hint = if route_relevant_transport_failure(&output.stderr) {
-                        route_hint.as_str()
-                    } else {
-                        ""
-                    };
-                    bail!(
-                        "copy closure to {host} failed: {}{hint}",
-                        output.stderr.trim()
-                    );
+                    if !target.local && route_relevant_transport_failure(&output.stderr) {
+                        self.report_route_failure(host);
+                    }
+                    bail!("copy closure to {host} failed: {}", output.stderr.trim());
                 }
                 Ok(())
             })?;
@@ -2668,9 +2675,9 @@ impl<'a> NativeFleetEffects<'a> {
                 self.host_runtime
                     .relay_copy(&target, closure, cache, access, task)
             },
-            |outcome| command_outcome(&outcome.status()),
+            |copy| command_outcome(&copy.outcome.status()),
         )?;
-        let status = match (direct, relay_owner) {
+        let result = match (direct.outcome, relay_owner) {
             (CacheCopyOutcome::CacheConnectivityFailure { status, .. }, Some(owner)) => {
                 self.check_forward_work()?;
                 let owner = self.inventory.host_for_resource(owner)?;
@@ -2699,22 +2706,23 @@ impl<'a> NativeFleetEffects<'a> {
                             &primary,
                             Some(&proxy),
                         )?;
-                        Ok(self
-                            .host_runtime
-                            .relay_copy(
-                                &destination,
-                                closure,
-                                cache,
-                                RelayAccess::ViaOwner(&proxy),
-                                task,
-                            )?
-                            .status())
+                        self.host_runtime.relay_copy(
+                            &destination,
+                            closure,
+                            cache,
+                            RelayAccess::ViaOwner(&proxy),
+                            task,
+                        )
                     },
-                    command_outcome,
+                    |copy| command_outcome(&copy.outcome.status()),
                 )?
             }
-            (outcome, _) => outcome.status(),
+            _ => direct,
         };
+        if result.target_transport_failure {
+            self.report_route_failure(&resolved.inventory_name);
+        }
+        let status = result.outcome.status();
         if status == CommandStatus::Success {
             self.distribute_verify(scope, &primary, closure)
         } else {
@@ -4927,8 +4935,9 @@ mod tests {
             assert!(route_relevant_transport_failure(evidence), "{evidence}");
         }
         for evidence in [
-            "Permission denied (publickey)",
-            "Host key verification failed",
+            "Permission denied (publickey)\nfailed to start SSH connection",
+            "Host key verification failed\nConnection closed by remote host",
+            "error: unable to download 'http://cache.invalid/path': Connection timed out",
             "No space left on device",
         ] {
             assert!(!route_relevant_transport_failure(evidence), "{evidence}");

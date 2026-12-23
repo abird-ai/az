@@ -91,7 +91,8 @@ _nixbot_hosts() {
 	_nixbot_inventory_context_args context
 	cmd=("${root}/scripts/nixbot.sh" --list-hosts --hosts all --log-format plain "${context[@]}")
 
-	"${cmd[@]}" 2>&1 | sed -n 's/^[[:space:]]*-[[:space:]]*\([^[:space:]()]*\).*/\1/p'
+	# Accept both flat listings and the native parent tree.
+	"${cmd[@]}" 2>&1 | sed -nE 's/^([[:space:]]|│)*(-|├─|└─)[[:space:]]+([^[:space:]()]+).*/\3/p'
 }
 
 _nixbot_groups() {

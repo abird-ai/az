@@ -1275,6 +1275,11 @@ impl<T> Execution<T> {
     }
 }
 
+pub(super) struct RelayCopy {
+    pub outcome: build::CacheCopyOutcome,
+    pub target_transport_failure: bool,
+}
+
 pub(super) enum RelayAccess<'a> {
     Direct(RetryPolicy),
     TryDirect,
@@ -1726,6 +1731,7 @@ impl<R: ProcessRunner> HostRuntime<R> {
     ) -> Result<CommandStatus> {
         Ok(self
             .relay_copy(target, closure, cache, RelayAccess::Direct(retry), task)?
+            .outcome
             .status())
     }
 
@@ -1736,7 +1742,7 @@ impl<R: ProcessRunner> HostRuntime<R> {
         cache: &CacheSource,
         access: RelayAccess<'_>,
         task: Arc<dyn Task>,
-    ) -> Result<build::CacheCopyOutcome> {
+    ) -> Result<RelayCopy> {
         let mut environment = Vec::new();
         let mut copy = if target.local {
             cache_pull_command(cache, closure)
@@ -1766,10 +1772,23 @@ impl<R: ProcessRunner> HostRuntime<R> {
         loop {
             let attempt = command_attempt(&self.run(request.clone())?);
             let outcome = build::CacheCopyOutcome::classify(&attempt, cache);
-            match tracker.observe(attempt) {
-                RetryDecision::Retry { delay, .. } => self.runner.wait(delay),
-                RetryDecision::Complete | RetryDecision::Stop { .. } => return Ok(outcome),
+            if let RetryDecision::Retry { delay, .. } = tracker.observe(attempt) {
+                self.runner.wait(delay);
+                continue;
             }
+            // Only the final destination failure matters. Keep raw output local.
+            let target_transport_failure = !target.local
+                && matches!(
+                    outcome,
+                    build::CacheCopyOutcome::Terminal(CommandStatus::Exit(_))
+                )
+                && tracker.failures().last().is_some_and(|failure| {
+                    super::transport::route_relevant_transport_failure(&failure.stderr)
+                });
+            return Ok(RelayCopy {
+                outcome,
+                target_transport_failure,
+            });
         }
     }
 

@@ -11102,9 +11102,20 @@ class TestNamedRouteSelection(NixbotScriptMixin, unittest.TestCase):
         self.assertNotIn("config-override", remote)
 
         completion = self.repo_root / "pkgs/tools/nixbot/nixbot.bash"
+        launcher = self.work_dir / "scripts/nixbot.sh"
+        launcher.parent.mkdir()
+        launcher.write_text(
+            f"#!{shutil.which('bash')}\n"
+            '[[ "$*" == "--list-hosts --hosts all --log-format plain --no-override" ]] || exit 91\n'
+            "printf '%s\\n' 'Hosts:' '  - root' '    ├─ edge (public)' "
+            "'    │  └─ guest (private via edge)' '    └─ db' >&2\n",
+            encoding="utf-8",
+        )
+        launcher.chmod(0o700)
         completed = self.run_script(
             f"""
             source <(sed '$d' {completion})
+            _nixbot_repo_root() {{ printf '%s\\n' '{self.work_dir}'; }}
             COMP_WORDS=(nixbot deploy --config first.nix --config-override one.nix --config=second.nix --route cf --no-override '')
             COMP_CWORD=10
             context=()
@@ -11133,6 +11144,7 @@ class TestNamedRouteSelection(NixbotScriptMixin, unittest.TestCase):
             printf 'ci-context:'
             printf '<%s>' "${{context[@]}}"
             printf '\n'
+            _nixbot_hosts
             _nixbot_compgen_words() {{ printf '%s|%s|%s\n' "$1" "$2" "${{3:-}}"; }}
             COMP_WORDS=(nixbot deploy --route=t)
             COMP_CWORD=2
@@ -11149,6 +11161,7 @@ class TestNamedRouteSelection(NixbotScriptMixin, unittest.TestCase):
         )
         self.assertIn("shielded-context:<--route><ts>", completed.stdout)
         self.assertIn("ci-context:<--no-override>", completed.stdout)
+        self.assertIn("root\nedge\nguest\ndb\n", completed.stdout)
         self.assertIn("t|auto default cf ts|--route=", completed.stdout)
 
 

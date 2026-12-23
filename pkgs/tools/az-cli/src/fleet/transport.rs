@@ -116,8 +116,14 @@ impl ProxyCommandTemplate {
     }
 
     pub fn render(&self, host: &str, port: u16) -> String {
-        self.0.replace("%h", host).replace("%p", &port.to_string())
+        render_proxy_template(&self.0, host, port)
     }
+}
+
+pub(super) fn render_proxy_template(template: &str, host: &str, port: u16) -> String {
+    template
+        .replace("%h", host)
+        .replace("%p", &port.to_string())
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -362,6 +368,18 @@ pub fn output_indicates_daemon_disconnect(output: &str) -> bool {
     output.contains("Nix daemon disconnected unexpectedly")
         || (output.contains("cannot connect to socket at ")
             && output.contains("nix/daemon-socket/socket"))
+}
+
+/// A hint is not a retry decision. Exit 255 alone does not identify an SSH failure.
+pub(super) fn route_relevant_transport_failure(output: &str) -> bool {
+    !output_indicates_host_key_failure(output)
+        && !output.contains("Permission denied")
+        && output.lines().any(|line| {
+            !line.contains("unable to download '")
+                && (output_indicates_transport_loss(line)
+                    || line.contains("Connection refused")
+                    || line.contains("Network is unreachable"))
+        })
 }
 
 pub fn output_indicates_transport_loss(output: &str) -> bool {

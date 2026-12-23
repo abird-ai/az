@@ -2,8 +2,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::io::Read;
 use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, ExitCode, ExitStatus};
 use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::{Context, Result, bail};
@@ -31,14 +32,15 @@ use super::repository::{
     RepositoryManager, StagedPatch, repo_git_ssh_command, ssh_repository_endpoint,
 };
 use super::run_state::{
-    ActionMutex, CleanupOptions, DirectoryLock, RetentionOutcome, RunState, RuntimeRootPreference,
-    RuntimeRoots, SystemProcessProbe,
+    ActionMutex, CleanupOptions, DirectoryIdentity, DirectoryLock, RetentionOutcome, RunState,
+    RuntimeRootPreference, RuntimeRoots, SystemProcessProbe,
 };
 use super::selection::Selection;
 use super::source_identity::SourceIdentity;
 use super::terraform::{
     AutomaticTfvars, BackendValues, plan_tofu_wrapper_command, validate_tofu_wrapper_invocation,
 };
+use super::workspace::{ExecutionWorkspace, cleanup_execution_workspace};
 use crate::terminal_style::{TerminalStyle, Tone};
 
 pub const FLEET_VERSION: &str = "2026.07.23";
@@ -69,6 +71,10 @@ impl RuntimeConfig {
     pub fn from_environment() -> Result<Self> {
         let search_paths = env::split_paths(&env::var_os("PATH").unwrap_or_default()).collect();
         let roots = runtime_roots(|name| env::var_os(name));
+        let inherited_repository_root = env::var_os("NIXBOT_REPO_ROOT")
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from);
+        let inherited_worktree_root = inherited_checkout(inherited_repository_root.as_deref())?;
         Ok(Self {
             nix_program: std::env::var_os("AZ_NIX")
                 .or_else(|| env::var_os("NIXBOT_NIX"))
@@ -82,8 +88,8 @@ impl RuntimeConfig {
                 .or_else(|| env::var_os("NIXBOT_GIT"))
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("git")),
-            inherited_repository_root: env::var_os("NIXBOT_REPO_ROOT").map(PathBuf::from),
-            inherited_worktree_root: env::var_os("NIXBOT_REPO_WORKTREE_ROOT").map(PathBuf::from),
+            inherited_repository_root,
+            inherited_worktree_root,
             repo_ssh_key_paths: env::var_os("NIXBOT_REPO_SSH_KEY_PATHS")
                 .map(|paths| env::split_paths(&paths).collect())
                 .unwrap_or_default(),
@@ -92,6 +98,25 @@ impl RuntimeConfig {
             repo_reexec_arguments: Vec::new(),
         })
     }
+}
+
+/// A child borrows only the current linked checkout, never cleanup authority.
+fn inherited_checkout(source: Option<&Path>) -> Result<Option<PathBuf>> {
+    let Some(path) = env::var_os("NIXBOT_REPO_WORKTREE_ROOT").filter(|s| !s.is_empty()) else {
+        return Ok(None);
+    };
+    let current = env::current_dir()?;
+    if env::var("NIXBOT_REEXECED_FROM_REPO").as_deref() != Ok("1")
+        || !same_file(&current, Path::new(&path))
+        || !current
+            .join(".git")
+            .symlink_metadata()
+            .is_ok_and(|m| m.is_file())
+        || !source.is_some_and(|source| source.is_dir() && !same_file(source, &current))
+    {
+        bail!("invalid Nixbot checkout handoff");
+    }
+    Ok(Some(current))
 }
 
 /// Shared native defaults, also usable with the private admitted environment.
@@ -418,12 +443,15 @@ fn run_action(invocation: Invocation, runtime: RuntimeConfig, lock: ActionLock) 
             Ok(())
         }
         Action::ListGroups => {
-            let inventory = load_inventory_raw(&invocation, &runtime)?;
-            print_groups(&inventory);
+            let inventory = load_inventory_raw(&invocation, &runtime);
+            super::signal::check_listing_interruption()?;
+            print_groups(&inventory?);
             Ok(())
         }
         Action::ListHosts => {
-            let inventory = load_inventory(&invocation, &runtime)?;
+            let inventory = load_inventory(&invocation, &runtime);
+            super::signal::check_listing_interruption()?;
+            let inventory = inventory?;
             let selection = select_inventory(&inventory, &invocation)?;
             print_hosts(&inventory, &selection);
             Ok(())
@@ -560,16 +588,10 @@ fn run_ci_trigger(invocation: &Invocation, runtime: &RuntimeConfig) -> Result<()
         default_private_key: Some(&default_key),
     })?;
     ensure_explicit_named_route_effective(&inventory, connection.inventory_name.as_deref())?;
-    if let Some(name) = connection.inventory_name.as_deref() {
-        let host = &inventory.hosts[name];
-        if let Some(line) = inventory_routing::route_line(
-            name,
-            host.target.as_deref(),
-            host.port,
-            host.routing.as_ref(),
-        ) {
-            eprintln!("{line}");
-        }
+    if let Some(name) = connection.inventory_name.as_deref()
+        && let Some((_, route)) = inventory.route_summary(name)
+    {
+        eprintln!("  routing: {route}");
     }
     eprintln!("Route scope: caller to controller only; not forwarded");
     let mut materializer = AgeOrFileCredentialMaterializer {
@@ -684,7 +706,7 @@ fn run_native_workflow(
 
     enum WorkspaceOwner {
         Local(RunState),
-        Reexec(tempfile::TempDir),
+        Reexec(CheckoutParent),
     }
     let owner = if invocation.options.use_repo_script
         && env::var("NIXBOT_REEXECED_FROM_REPO").as_deref() != Ok("1")
@@ -834,13 +856,17 @@ fn run_native_workflow(
                     action.map(|_| None)
                 })(),
             };
-            let cleanup = repository_lock(
-                &runtime.git_program,
-                &source_root,
-                settings.repo_root_lock_timeout_seconds,
-            )
-            .and_then(|_lock| super::workspace::cleanup_execution_workspace(manager, &workspace));
-            combine_action_cleanup(action, cleanup, "execution worktree cleanup")
+            if workspace.is_owned() {
+                let cleanup = repository_lock(
+                    &runtime.git_program,
+                    &source_root,
+                    settings.repo_root_lock_timeout_seconds,
+                )
+                .and_then(|_lock| cleanup_execution_workspace(manager, &workspace));
+                combine_action_cleanup(action, cleanup, "execution worktree cleanup")
+            } else {
+                action
+            }
         }
         Err(error) => Err(error),
     };
@@ -858,12 +884,40 @@ fn run_native_workflow(
     Ok(())
 }
 
-fn reexec_directory(runtime: &RuntimeConfig) -> Result<tempfile::TempDir> {
+/// Only Git removes the checkout. A recursive TempDir drop would undo a
+/// refusal, including when setup fails before returning a workspace.
+struct CheckoutParent {
+    path: PathBuf,
+    identity: DirectoryIdentity,
+}
+
+impl CheckoutParent {
+    fn new(prefix: &str) -> Result<Self> {
+        let path = tempfile::Builder::new().prefix(prefix).tempdir()?.keep();
+        let identity = DirectoryIdentity::open(&path)?;
+        Ok(Self { path, identity })
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+}
+
+impl Drop for CheckoutParent {
+    fn drop(&mut self) {
+        if let Err(error) = self.identity.remove_empty(&self.path) {
+            eprintln!(
+                "warning: preserving checkout parent {}: {error:#}",
+                self.path.display()
+            );
+        }
+    }
+}
+
+fn reexec_directory(runtime: &RuntimeConfig) -> Result<CheckoutParent> {
     // The child may wait behind `clean all`; its source must not live under a
     // runtime root until it holds the lock. Only the child needs run state.
-    let directory = tempfile::Builder::new()
-        .prefix("az-fleet-reexec-")
-        .tempdir()
+    let directory = CheckoutParent::new("az-fleet-reexec-")
         .context("create private repository re-exec directory")?;
     let path = directory.path().canonicalize()?;
     for root in [
@@ -952,6 +1006,8 @@ fn reexec_from_workspace(
         .env("NIXBOT_EXECUTOR_KIND", executor_kind)
         .env("NIXBOT_REPO_ROOT", source_root)
         .env("NIXBOT_REPO_WORKTREE_ROOT", workspace)
+        .env_remove("NIXBOT_RUNTIME_WORK_DIR")
+        .env_remove("NIXBOT_RUNTIME_DIAG_DIR")
         .env(
             "NIXBOT_HOST_LOCAL_LOCK_PATH",
             absolute_from(&host_local_action_lock_path(), &env::current_dir()?),
@@ -975,7 +1031,34 @@ fn reexec_from_workspace(
     if let Some(code @ (129 | 130 | 143)) = status.code() {
         return Err(super::signal::Interrupted::from_status(code).into());
     }
-    bail!("repository worktree fleet command failed with {status}")
+    Err(ReexecFailure(status).into())
+}
+
+#[derive(Debug)]
+struct ReexecFailure(ExitStatus);
+
+impl std::fmt::Display for ReexecFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            formatter,
+            "repository worktree fleet command failed with {}",
+            self.0
+        )
+    }
+}
+
+impl std::error::Error for ReexecFailure {}
+
+/// Both frontends report errors only after the parent has finished cleanup.
+pub fn failure_exit_code(error: &anyhow::Error) -> ExitCode {
+    let Some(ReexecFailure(status)) = error.downcast_ref::<ReexecFailure>() else {
+        return ExitCode::FAILURE;
+    };
+    ExitCode::from(
+        status
+            .code()
+            .unwrap_or_else(|| 128 + status.signal().unwrap_or(0)) as u8,
+    )
 }
 
 fn workspace_reexec_arguments(
@@ -1016,19 +1099,17 @@ pub fn with_controller_source<T>(
         .settings()?
         .repo_root_lock_timeout_seconds;
     let lock = || repository_lock(git, &binding.root, timeout);
-    let parent = tempfile::Builder::new()
-        .prefix("az-controller-")
-        .tempdir()?;
+    let parent = CheckoutParent::new("az-controller-")?;
     let root = parent.path().join("repo");
     let mut manager = RepositoryManager::new(git, ProcessCommandRunner)
         .with_environment([("GIT_NO_REPLACE_OBJECTS", "1")]);
-    {
+    let workspace = {
         let _guard = lock()?;
         let revision = manager.verify_controller(binding)?;
-        manager.create_detached_worktree_at(&binding.root, &root, &revision)?;
-    }
+        ExecutionWorkspace::create(&mut manager, &binding.root, &root, &revision)?
+    };
     let result = action(&root);
-    let cleanup = lock().and_then(|_guard| manager.remove_worktree(&binding.root, &root));
+    let cleanup = lock().and_then(|_guard| cleanup_execution_workspace(&mut manager, &workspace));
     combine_action_cleanup(result, cleanup, "controller source cleanup")
 }
 
@@ -1141,9 +1222,9 @@ fn combine_action_cleanup<T>(
         (Ok(value), Ok(())) => Ok(value),
         (Err(action), Ok(())) => Err(action),
         (Ok(_), Err(cleanup)) => Err(cleanup).with_context(|| cleanup_label.to_owned()),
-        (Err(action), Err(cleanup)) => Err(anyhow::anyhow!(
-            "{action:#}; {cleanup_label} also failed: {cleanup:#}"
-        )),
+        (Err(action), Err(cleanup)) => {
+            Err(action.context(format!("{cleanup_label} also failed: {cleanup:#}")))
+        }
     }
 }
 

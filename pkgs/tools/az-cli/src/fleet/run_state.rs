@@ -9,7 +9,7 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{ErrorKind, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -135,6 +135,8 @@ pub struct RunState {
     roots: RuntimeRoots,
     namespace_root: PathBuf,
     layout: RunLayout,
+    runtime: DirectoryIdentity,
+    diagnostics: DirectoryIdentity,
 }
 
 impl RunState {
@@ -165,16 +167,21 @@ impl RunState {
         ensure_directory(&namespace_root, 0o700)?;
 
         let run_dir = namespace_root.join(format!("run-{run_id}"));
-        create_owned_directory(&run_dir)?;
+        let runtime = DirectoryIdentity::create(&run_dir)?;
         let diagnostic_dir = namespace_root.join(format!("diag-{run_id}"));
-        if let Err(error) = create_owned_directory(&diagnostic_dir) {
-            let _ = remove_tree_no_follow(&run_dir);
-            return Err(error);
-        }
+        let diagnostics = match DirectoryIdentity::create(&diagnostic_dir) {
+            Ok(directory) => directory,
+            Err(error) => {
+                let _ = runtime.remove_empty(&run_dir);
+                return Err(error);
+            }
+        };
 
         let state = Self {
             roots,
             namespace_root,
+            runtime,
+            diagnostics,
             layout: RunLayout {
                 run_dir,
                 diagnostic_dir,
@@ -182,8 +189,7 @@ impl RunState {
             },
         };
         if let Err(error) = state.initialize_runtime_directories() {
-            let _ = remove_tree_no_follow(&state.layout.diagnostic_dir);
-            let _ = remove_tree_no_follow(&state.layout.run_dir);
+            let _ = state.normal_cleanup(CleanupOptions::default());
             return Err(error);
         }
         Ok(state)
@@ -212,6 +218,8 @@ impl RunState {
         Ok(Self {
             roots,
             namespace_root,
+            runtime: DirectoryIdentity::open(&run_dir)?,
+            diagnostics: DirectoryIdentity::open(&diagnostic_dir)?,
             layout: RunLayout {
                 run_dir,
                 diagnostic_dir,
@@ -239,19 +247,18 @@ impl RunState {
 
     pub fn normal_cleanup(self, options: CleanupOptions) -> Result<CleanupReport> {
         let mut errors = Vec::new();
-        let diagnostics =
-            match verify_owned_tree(&self.namespace_root, &self.layout.diagnostic_dir, "diag-")
-                .and_then(|()| self.cleanup_diagnostics(options))
-            {
-                Ok(diagnostics) => diagnostics,
-                Err(error) => {
-                    errors.push(format!("diagnostic cleanup: {error:#}"));
-                    RetentionOutcome::CleanupFailed
-                }
-            };
-        if let Err(error) = verify_owned_tree(&self.namespace_root, &self.layout.run_dir, "run-")
-            .and_then(|()| remove_tree_no_follow(&self.layout.run_dir))
+        let diagnostics = match self
+            .diagnostics
+            .verify(&self.layout.diagnostic_dir)
+            .and_then(|()| self.cleanup_diagnostics(options))
         {
+            Ok(diagnostics) => diagnostics,
+            Err(error) => {
+                errors.push(format!("diagnostic cleanup: {error:#}"));
+                RetentionOutcome::CleanupFailed
+            }
+        };
+        if let Err(error) = self.cleanup_runtime() {
             errors.push(format!("runtime cleanup: {error:#}"));
         }
         for root in [
@@ -266,6 +273,20 @@ impl RunState {
             bail!("normal cleanup encountered errors: {}", errors.join("; "));
         }
         Ok(CleanupReport { diagnostics })
+    }
+
+    fn cleanup_runtime(&self) -> Result<()> {
+        let path = &self.layout.run_dir;
+        self.runtime.verify(path)?;
+        // Only Git may remove the checkout, including after a partial add.
+        match fs::symlink_metadata(path.join("repo")) {
+            Err(error) if error.kind() == ErrorKind::NotFound => remove_tree_no_follow(path),
+            Err(error) => Err(error).context("inspect runtime checkout"),
+            Ok(_) => bail!(
+                "preserving runtime with unresolved checkout: {}",
+                path.display()
+            ),
+        }
     }
 
     fn initialize_runtime_directories(&self) -> Result<()> {
@@ -849,10 +870,37 @@ fn ensure_directory(path: &Path, mode: u32) -> Result<()> {
         .with_context(|| format!("set directory mode on {}", path.display()))
 }
 
-fn create_owned_directory(path: &Path) -> Result<()> {
-    fs::create_dir(path).with_context(|| format!("allocate owned directory {}", path.display()))?;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o700))
-        .with_context(|| format!("set owned directory mode on {}", path.display()))
+/// Hold the inode open so a replacement cannot reuse its identity.
+#[derive(Debug)]
+pub(super) struct DirectoryIdentity(File);
+
+impl DirectoryIdentity {
+    pub(super) fn create(path: &Path) -> Result<Self> {
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(path)
+            .with_context(|| format!("allocate owned directory {}", path.display()))?;
+        Self::open(path)
+    }
+
+    pub(super) fn open(path: &Path) -> Result<Self> {
+        open_directory_no_follow(path).map(Self)
+    }
+
+    pub(super) fn remove_empty(&self, path: &Path) -> Result<()> {
+        self.verify(path)?;
+        fs::remove_dir(path).with_context(|| format!("remove empty directory {}", path.display()))
+    }
+
+    pub(super) fn verify(&self, path: &Path) -> Result<()> {
+        let held = self.0.metadata()?;
+        let current = fs::symlink_metadata(path)
+            .with_context(|| format!("inspect owned directory {}", path.display()))?;
+        if !current.is_dir() || (current.dev(), current.ino()) != (held.dev(), held.ino()) {
+            bail!("refusing cleanup of replaced directory: {}", path.display());
+        }
+        Ok(())
+    }
 }
 
 fn prepare_persistent_lock_directory(path: &Path) -> Result<()> {
@@ -891,7 +939,7 @@ fn open_directory_no_follow(path: &Path) -> Result<File> {
     };
     if fd < 0 {
         return Err(std::io::Error::last_os_error())
-            .with_context(|| format!("open lock directory {}", path.display()));
+            .with_context(|| format!("open directory {}", path.display()));
     }
     Ok(unsafe { File::from_raw_fd(fd) })
 }
@@ -987,29 +1035,6 @@ fn direct_namespace(roots: &RuntimeRoots, path: &Path, prefix: &str) -> Result<P
         "owned path must be a direct child of a configured runtime root: {}",
         path.display()
     )
-}
-
-fn verify_owned_tree(root: &Path, path: &Path, prefix: &str) -> Result<()> {
-    if path.parent() != Some(root) {
-        bail!(
-            "owned path escaped its runtime root: {} is not beneath {}",
-            path.display(),
-            root.display()
-        );
-    }
-    let name = path
-        .file_name()
-        .and_then(|name| name.to_str())
-        .ok_or_else(|| anyhow!("owned path has no UTF-8 name: {}", path.display()))?;
-    if !name.starts_with(prefix) || name.len() == prefix.len() {
-        bail!("owned path has an unexpected name: {}", path.display());
-    }
-    let metadata = fs::symlink_metadata(path)
-        .with_context(|| format!("inspect owned path {}", path.display()))?;
-    if metadata.file_type().is_symlink() || !metadata.is_dir() {
-        bail!("owned path is not a real directory: {}", path.display());
-    }
-    Ok(())
 }
 
 fn directory_has_regular_file(path: &Path) -> Result<bool> {

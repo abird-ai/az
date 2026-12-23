@@ -1,5 +1,6 @@
 //! Process-local named-route selection for Nixbot inventory.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
@@ -7,6 +8,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 
+use super::inventory::Inventory;
 use super::system_identity;
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
@@ -84,6 +86,32 @@ pub struct RouteDecision {
     pub source: RouteSource,
     #[serde(rename = "self", default, skip_serializing_if = "Option::is_none")]
     pub self_host: Option<String>,
+}
+
+impl RouteSource {
+    fn label(self, self_host: Option<&str>) -> Cow<'static, str> {
+        match self {
+            Self::Cli => "--route".into(),
+            Self::Env => "NIXBOT_ROUTE".into(),
+            Self::ManagedSelf => match self_host {
+                Some(host) => format!("managed self={host}").into(),
+                None => "managed self".into(),
+            },
+            Self::Developer => "developer".into(),
+            Self::Override => "override".into(),
+        }
+    }
+}
+
+impl RouteDecision {
+    pub(crate) fn provenance(&self) -> Cow<'static, str> {
+        let source = self.source.label(self.self_host.as_deref());
+        if self.request == RouteRequest::Auto {
+            format!("auto: {source}").into()
+        } else {
+            source
+        }
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -224,24 +252,10 @@ pub fn apply_named_routes_with_source(
     explicit_source: RouteSource,
     identity: Option<&SelfIdentity>,
 ) -> Result<RouteDecision> {
-    normalize_host_map(inventory)?;
-    validate_process_route_controls(inventory, "merged inventory", true)?;
-    validate_process_route_controls(base, "tracked inventory", false)?;
-    let base_routes = parse_inventory_routes(base)?;
-    validate_route_graphs(&base_routes)?;
     if override_layer.is_some() && identity.is_some_and(SelfIdentity::is_managed) {
         bail!("Nixbot config overrides are allowed only for direct developer execution");
     }
-    let override_request = match override_layer {
-        Some(layer) => {
-            validate_process_route_controls(layer, "operator override", true)?;
-            config_route_request(layer)?
-        }
-        None => None,
-    };
-
-    let routes = parse_inventory_routes(inventory)?;
-    validate_route_graphs(&routes)?;
+    let (routes, override_request) = validated_routes(inventory, base, override_layer)?;
     let decision =
         resolve_route_decision(base, request, override_request, explicit_source, identity)?;
     if let Some(route) = decision.request.named()
@@ -263,18 +277,26 @@ pub fn validate_named_routes(
     base: &Value,
     override_layer: Option<&Value>,
 ) -> Result<()> {
-    let mut inventory = inventory.clone();
-    normalize_host_map(&mut inventory)?;
-    validate_process_route_controls(&inventory, "merged inventory", true)?;
-    validate_process_route_controls(base, "tracked inventory", false)?;
-    let base_routes = parse_inventory_routes(base)?;
-    validate_route_graphs(&base_routes)?;
-    if let Some(layer) = override_layer {
-        validate_process_route_controls(layer, "operator override", true)?;
-        config_route_request(layer)?;
-    }
-    let routes = parse_inventory_routes(&inventory)?;
-    validate_route_graphs(&routes)
+    validated_routes(inventory, base, override_layer).map(|_| ())
+}
+
+fn validated_routes(
+    inventory: &Value,
+    base: &Value,
+    override_layer: Option<&Value>,
+) -> Result<(BTreeMap<String, HostRoutes>, Option<RouteRequest>)> {
+    // Replacements cannot hide a broken tracked graph. An overlay can refer
+    // to tracked hosts, so check its shape alone and its edges after merging.
+    validate_route_graphs(&parse_inventory_routes(base, "tracked", false)?)?;
+    let override_request = if let Some(layer) = override_layer {
+        parse_inventory_routes(layer, "operator override", true)?;
+        config_route_request(layer)?
+    } else {
+        None
+    };
+    let routes = parse_inventory_routes(inventory, "merged", true)?;
+    validate_route_graphs(&routes)?;
+    Ok((routes, override_request))
 }
 
 pub fn route_request_from_env() -> Result<RouteRequest> {
@@ -286,72 +308,51 @@ pub fn route_request_from_env() -> Result<RouteRequest> {
     }
 }
 
-pub fn route_line(
-    host: &str,
-    target: Option<&str>,
-    port: Option<u16>,
-    route: Option<&HostRouteResolution>,
-) -> Option<String> {
-    let route = route?;
-    let selected = if route.fallback {
-        format!("{}→{}", route.active.as_str(), route.selected.as_str())
-    } else {
-        route.selected.as_str().to_owned()
-    };
-    let port = port.map_or_else(String::new, |port| format!(":{port}"));
-    let through = if route.hops.is_empty() {
-        String::new()
-    } else {
-        format!(
-            " through {}",
-            route
-                .hops
-                .iter()
-                .map(|hop| format!("{}({})", hop.host, hop.selected.as_str()))
-                .collect::<Vec<_>>()
-                .join(" → ")
-        )
-    };
-    let proxy = if route.proxy_command || route.hops.iter().any(|hop| hop.proxy_command) {
-        " + proxy-command"
-    } else {
-        ""
-    };
-    let provenance = match route.source {
-        RouteSource::Cli => "--route".to_owned(),
-        RouteSource::Env => "NIXBOT_ROUTE".to_owned(),
-        RouteSource::ManagedSelf => route
-            .self_host
-            .as_deref()
-            .map_or_else(|| "managed self".to_owned(), |name| format!("self={name}")),
-        RouteSource::Developer => "developer".to_owned(),
-        RouteSource::Override => "override".to_owned(),
-    };
-    Some(format!(
-        "  route: {selected} via {}{port}{through}{proxy} ({provenance})",
-        target.unwrap_or(host)
-    ))
-}
-
-fn normalize_host_map(inventory: &mut Value) -> Result<()> {
-    if !inventory.is_object() {
-        bail!("inventory must be an attrset");
-    }
-    match inventory.get("hosts") {
-        None | Some(Value::Object(_)) => {}
-        Some(_) => bail!("inventory hosts must be an attrset"),
-    }
-    match inventory.get("config") {
-        None | Some(Value::Object(_)) => Ok(()),
-        Some(_) => bail!("inventory config must be an attrset"),
+impl Inventory {
+    /// Describe the selected transport, never the operator's proxy command text.
+    pub(super) fn route_summary(&self, name: &str) -> Option<(&HostRouteResolution, String)> {
+        let host = self.hosts.get(name)?;
+        let route = host.routing.as_ref()?;
+        let target = host.target.as_deref().unwrap_or(name);
+        let mut description = format!("{} via {target}", route.active.as_str());
+        if let Some(hop) = route.route_hop.as_deref().filter(|hop| *hop != name) {
+            description.push_str(" through ");
+            description.push_str(hop);
+        }
+        let cloudflared = std::iter::once(host)
+            .chain(
+                route
+                    .hops
+                    .iter()
+                    .filter_map(|hop| self.hosts.get(&hop.host)),
+            )
+            .any(|host| {
+                host.proxy_command
+                    .as_deref()
+                    .is_some_and(|cmd| cmd.contains("cloudflared"))
+            });
+        if cloudflared {
+            description.push_str(" + cloudflared");
+        } else if route.proxy_command || route.hops.iter().any(|hop| hop.proxy_command) {
+            description.push_str(" + proxy-command");
+        }
+        description.push_str(" (");
+        if route.fallback {
+            description.push_str("fallback to ");
+            description.push_str(route.selected.as_str());
+            description.push_str("; ");
+        }
+        description.push_str(&route.source.label(route.self_host.as_deref()));
+        description.push(')');
+        Some((route, description))
     }
 }
 
-fn validate_process_route_controls(
+fn parse_inventory_routes(
     layer: &Value,
     label: &str,
     allow_config_route: bool,
-) -> Result<()> {
+) -> Result<BTreeMap<String, HostRoutes>> {
     let layer = layer
         .as_object()
         .with_context(|| format!("{label} inventory must be an attrset"))?;
@@ -365,34 +366,21 @@ fn validate_process_route_controls(
     }
     if let Some(config) = config {
         match config.get("hostDefaults") {
-            None | Some(Value::Object(_)) => {}
+            None => {}
+            Some(Value::Object(fields)) => validate_transport_fields(fields)
+                .with_context(|| format!("{label} config.hostDefaults"))?,
             Some(_) => bail!("{label} config.hostDefaults must be an attrset"),
         }
     }
     let Some(hosts) = layer.get("hosts") else {
-        return Ok(());
+        return Ok(BTreeMap::new());
     };
-    let Some(hosts) = hosts.as_object() else {
-        bail!("{label} hosts must be an attrset");
-    };
-    for (name, host) in hosts {
-        let Some(host) = host.as_object() else {
-            bail!("{label} host {name} must be an attrset");
-        };
-        match host.get("nixbotConfig") {
-            None | Some(Value::Null) => {}
-            Some(Value::Object(config)) => {
-                if config.contains_key("route") {
-                    bail!(
-                        "host {name}: nixbotConfig.route is unsupported; routes are process-local"
-                    );
-                }
-            }
-            Some(_) => bail!("{label} host {name}.nixbotConfig must be an attrset"),
-        }
-        parse_host_routes(name, &Value::Object(host.clone()))?;
-    }
-    Ok(())
+    hosts
+        .as_object()
+        .with_context(|| format!("{label} hosts must be an attrset"))?
+        .iter()
+        .map(|(name, host)| parse_host_routes(name, host).map(|routes| (name.clone(), routes)))
+        .collect()
 }
 
 fn config_route_request(layer: &Value) -> Result<Option<RouteRequest>> {
@@ -401,19 +389,6 @@ fn config_route_request(layer: &Value) -> Result<Option<RouteRequest>> {
         Some(Value::String(value)) => RouteRequest::parse(value).map(Some),
         Some(_) => bail!("override config.route must be auto, default, cf, or ts"),
     }
-}
-
-fn parse_inventory_routes(inventory: &Value) -> Result<BTreeMap<String, HostRoutes>> {
-    let Some(hosts) = inventory.get("hosts") else {
-        return Ok(BTreeMap::new());
-    };
-    let hosts = hosts
-        .as_object()
-        .context("inventory hosts must be an attrset")?;
-    hosts
-        .iter()
-        .map(|(name, host)| parse_host_routes(name, host).map(|routes| (name.clone(), routes)))
-        .collect()
 }
 
 fn parse_host_routes(name: &str, host: &Value) -> Result<HostRoutes> {
@@ -468,8 +443,24 @@ fn parse_host_routes(name: &str, host: &Value) -> Result<HostRoutes> {
     Ok(HostRoutes { default, named })
 }
 
+// Reject unrepresentable transport text before selection can hide a dormant route.
+fn validate_transport_fields(fields: &Map<String, Value>) -> Result<()> {
+    for (key, value) in fields {
+        if key.is_empty() || key.contains('\0') {
+            bail!("field names must be non-empty and contain no NUL bytes");
+        }
+        if value.as_str().is_some_and(|text| text.contains('\0')) {
+            bail!("field {key} contains a NUL byte");
+        }
+    }
+    Ok(())
+}
+
 fn parse_named_route(host_name: &str, route_name: &str, route: &Value) -> Result<RouteSpec> {
     match route {
+        Value::String(target) if target.contains('\0') => {
+            bail!("host {host_name}: route {route_name} contains a NUL byte")
+        }
         Value::String(target) if !target.is_empty() => Ok(RouteSpec {
             target: target.clone(),
             port: None,
@@ -490,6 +481,8 @@ fn parse_route(
     route: &Map<String, Value>,
     explicit: bool,
 ) -> Result<RouteSpec> {
+    validate_transport_fields(route)
+        .with_context(|| format!("host {host_name}: route {route_name}"))?;
     if explicit {
         for key in route.keys() {
             if !matches!(
@@ -614,9 +607,6 @@ fn resolve_route_decision(
     explicit_source: RouteSource,
     identity: Option<&SelfIdentity>,
 ) -> Result<RouteDecision> {
-    if override_request.is_some() && identity.is_some_and(|identity| identity.managed) {
-        bail!("override config.route is allowed only for direct developer execution");
-    }
     match request {
         RouteRequest::Default => Ok(RouteDecision {
             request,
@@ -859,6 +849,90 @@ mod tests {
     }
 
     #[test]
+    fn route_precedence_across_executor_request_and_override() {
+        let mut base = inventory();
+        base["hosts"]["controller"] = json!({"resourceId": "managed-controller"});
+        for identity in [
+            SelfIdentity::from_aliases(["managed-controller"]),
+            SelfIdentity::developer_from_aliases(["managed-controller"]),
+        ] {
+            for setting in [None, Some("auto"), Some("default"), Some("cf"), Some("ts")] {
+                if identity.is_managed() && setting.is_some() {
+                    continue;
+                }
+                let layer = setting.map(|route| json!({"config": {"route": route}}));
+                for request in [
+                    RouteRequest::Auto,
+                    RouteRequest::Default,
+                    RouteRequest::Cf,
+                    RouteRequest::Ts,
+                ] {
+                    let mut merged = base.clone();
+                    if let Some(layer) = &layer {
+                        merged["config"] = layer["config"].clone();
+                    }
+                    let decision = apply_named_routes(
+                        &mut merged,
+                        &base,
+                        layer.as_ref(),
+                        request,
+                        Some(&identity),
+                    )
+                    .unwrap();
+                    let (active, source) = match (request, setting) {
+                        (RouteRequest::Auto, Some(route @ ("default" | "cf" | "ts"))) => {
+                            (route, RouteSource::Override)
+                        }
+                        (RouteRequest::Auto, _) if identity.is_managed() => {
+                            ("default", RouteSource::ManagedSelf)
+                        }
+                        (RouteRequest::Auto, _) => ("cf", RouteSource::Developer),
+                        _ => (request.as_str(), RouteSource::Cli),
+                    };
+                    let edge = &merged["hosts"]["edge"];
+                    assert_eq!(decision.source, source);
+                    assert_eq!(edge["routing"]["active"], active);
+                    assert_eq!(
+                        edge["target"],
+                        match active {
+                            "cf" => "edge.example",
+                            "ts" => "edge",
+                            _ => "10.0.0.10",
+                        }
+                    );
+                    if source == RouteSource::ManagedSelf {
+                        assert_eq!(decision.provenance(), "auto: managed self=controller");
+                        assert_eq!(edge["routing"]["self"], "controller");
+                    } else if source == RouteSource::Cli {
+                        assert_eq!(decision.provenance(), "--route");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn developer_fallback_keeps_the_global_route() {
+        let base = json!({"hosts": {"plain": {"target": "10.0.0.1"}}});
+        let mut merged = base.clone();
+        let decision = apply_named_routes(
+            &mut merged,
+            &base,
+            None,
+            RouteRequest::Auto,
+            Some(&SelfIdentity::developer_from_aliases([])),
+        )
+        .unwrap();
+        assert_eq!(decision.selected, RouteName::Cf);
+        let routing = &merged["hosts"]["plain"]["routing"];
+        assert_eq!(routing["active"], "cf");
+        assert_eq!(routing["selected"], "default");
+        assert_eq!(routing["fallback"], true);
+        assert_eq!(routing["effective"], false);
+        assert!(routing.get("routeHop").is_none());
+    }
+
+    #[test]
     fn default_transport_is_the_implicit_default_route() {
         let mut value = inventory();
         let decision =
@@ -873,9 +947,17 @@ mod tests {
     #[test]
     fn cf_route_is_complete_and_each_hop_falls_back_independently() {
         let mut value = inventory();
+        value["hosts"]["jump"] = json!({});
+        value["hosts"]["edge"]["proxyJump"] = json!("jump");
+        value["hosts"]["edge"]["routes"]["cf"]["port"] = json!(443);
         apply_named_routes(&mut value, &json!({}), None, RouteRequest::Cf, None).unwrap();
         assert_eq!(value["hosts"]["edge"]["target"], "edge.example");
-        assert!(value["hosts"]["edge"].get("port").is_none());
+        assert_eq!(value["hosts"]["edge"]["port"], 443);
+        assert_eq!(
+            value["hosts"]["edge"]["proxyCommand"],
+            "cloudflared access ssh --hostname %h"
+        );
+        assert_eq!(value["hosts"]["guest"]["routing"]["routeHop"], "edge");
         assert!(value["hosts"]["edge"].get("proxyJump").is_none());
         assert_eq!(value["hosts"]["guest"]["target"], "10.0.0.20");
         assert_eq!(value["hosts"]["guest"]["routing"]["selected"], "default");
@@ -989,6 +1071,32 @@ mod tests {
     #[test]
     fn rejects_malformed_routes() {
         for (mut value, expected) in [
+            (json!({"hosts": false}), "hosts must be an attrset"),
+            (
+                json!({"hosts": {"a": {"target": false}}}),
+                "target must be a string",
+            ),
+            (json!({"hosts": {"a": {"port": 0}}}), "1 to 65535"),
+            (
+                json!({"hosts": {"a": {"routes": {"cf": {"target": "x", "port": 65536}}}}}),
+                "1 to 65535",
+            ),
+            (
+                json!({"hosts": {"a": {"route": {}}}}),
+                "normalized route state",
+            ),
+            (
+                json!({"hosts": {"a": {"nixbotConfig": {"route": "ts"}}}}),
+                "nixbotConfig.route",
+            ),
+            (
+                json!({"hosts": {"a": {"routes": {"cf": false}}}}),
+                "string or attrset",
+            ),
+            (
+                json!({"hosts": {"a": {"proxyJump": "b", "proxyCommand": "p"}, "b": {}}}),
+                "both proxyJump and proxyCommand",
+            ),
             (
                 json!({"hosts": null, "config": {}}),
                 "hosts must be an attrset",
@@ -1053,6 +1161,14 @@ mod tests {
                     .to_string();
             assert!(error.contains(expected), "{error}");
         }
+
+        let tracked = json!({"config": {"route": "default"}});
+        let error = validate_named_routes(&tracked, &tracked, None).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("tracked config.route is forbidden")
+        );
 
         let base = json!({"hosts": {"edge": {"routes": {"cf": {}}}}});
         let mut masked = json!({
@@ -1128,6 +1244,21 @@ mod tests {
         .unwrap_err()
         .to_string();
         assert!(error.contains("direct developer execution"), "{error}");
+
+        let local_identity = json!({"hosts": {"local": {"resourceId": "managed-controller"}}});
+        for tracked in [json!({"hosts": {}}), base.clone()] {
+            let mut merged = tracked.clone();
+            merged["hosts"]["local"] = local_identity["hosts"]["local"].clone();
+            let error = apply_named_routes(
+                &mut merged,
+                &tracked,
+                Some(&local_identity),
+                RouteRequest::Auto,
+                Some(&SelfIdentity::from_aliases(["managed-controller"])),
+            )
+            .unwrap_err();
+            assert!(error.to_string().contains("direct developer execution"));
+        }
 
         let mut credentials_only = base.clone();
         let error = apply_named_routes(
@@ -1243,32 +1374,21 @@ mod tests {
         )
         .unwrap_err()
         .to_string();
-        assert!(error.contains("ambiguous"), "{error}");
+        assert!(error.contains("ambiguous: a, b"), "{error}");
     }
 
     #[test]
-    fn route_line_reports_fallback_and_selected_hops() {
-        let route = HostRouteResolution {
-            requested: RouteRequest::Auto,
-            active: RouteName::Cf,
-            selected: RouteName::Default,
-            fallback: true,
-            effective: true,
-            source: RouteSource::Developer,
-            self_host: None,
-            route_hop: Some("edge".to_owned()),
-            proxy_command: false,
-            hops: vec![RouteHopResolution {
-                host: "edge".to_owned(),
-                selected: RouteName::Cf,
-                target: "edge.example".to_owned(),
-                port: None,
-                proxy_command: true,
-            }],
-        };
+    fn route_description_uses_the_selected_egress_without_printing_commands() {
+        let mut value = inventory();
+        apply_named_routes(&mut value, &json!({}), None, RouteRequest::Cf, None).unwrap();
+        let inventory: Inventory = serde_json::from_value(value).unwrap();
         assert_eq!(
-            route_line("guest", Some("10.0.0.20"), None, Some(&route)).unwrap(),
-            "  route: cf→default via 10.0.0.20 through edge(cf) + proxy-command (developer)"
+            inventory.route_summary("guest").unwrap().1,
+            "cf via 10.0.0.20 through edge + cloudflared (fallback to default; --route)"
+        );
+        assert_eq!(
+            inventory.route_summary("edge").unwrap().1,
+            "cf via edge.example + cloudflared (--route)"
         );
     }
 

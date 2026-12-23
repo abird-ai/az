@@ -916,184 +916,220 @@ esac
     }
 }
 
-#[test]
-fn override_environment_is_honored_and_no_override_wins() {
-    let temporary = tempfile::tempdir().unwrap();
-    fixture_repository(temporary.path());
-    let nix = temporary.path().join("nix");
+// The executable loads each layer separately. Stub only Nix evaluation.
+fn write_layer(path: &Path, value: serde_json::Value) {
+    fs::write(path, format!("{value}\n")).unwrap();
+}
+
+fn listing_fixture(root: &Path, inventory: serde_json::Value) {
+    fixture_repository(root);
+    let nix = root.join("nix");
     executable(
         &nix,
         r#"#!/bin/sh
 set -eu
-case "$*" in
-  *"deployDependencies"*) printf '{}\n' ;;
-  *"operator.override.nix"*)
-    printf '%s\n' '{"hosts":{"operator":{"target":"10.0.0.9","groups":["prod"]}},"config":{}}'
-    ;;
-  *"abird.override.nix"*)
-    printf '%s\n' '{"hosts":{"abird":{"target":"10.0.0.7","groups":["prod"]}},"config":{}}'
-    ;;
-  *"hosts.override.nix"*)
-    printf '%s\n' '{"hosts":{"sibling":{"target":"10.0.0.8","groups":["prod"]}},"config":{}}'
-    ;;
-  *"--file"*)
-    printf '%s\n' '{"hosts":{"tracked":{"target":"10.0.0.2","groups":["prod"]}},"config":{}}'
-    ;;
+if [ -n "${INPUT_LOG-}" ]; then
+  printf '%s|%s' "${AZ_CONFIG_OVERRIDE-<unset>}" "${NIXBOT_CONFIG_OVERRIDE_PATH-<unset>}" > "$INPUT_LOG"
+fi
+case "$3" in
+  --file) IFS= read -r json < "$4"; printf '%s\n' "$json" ;;
+  '.#nixbot.deployDependencies') printf '{}\n' ;;
   *) echo "unexpected nix argv: $*" >&2; exit 91 ;;
 esac
 "#,
     );
-    let config = temporary.path().join("hosts.nix");
-    fs::write(&config, "{}\n").unwrap();
-    fs::write(temporary.path().join("hosts.override.nix"), "{}\n").unwrap();
-    let operator = temporary.path().join("operator.override.nix");
-    fs::write(&operator, "{}\n").unwrap();
-    let abird = temporary.path().join("abird.override.nix");
-    fs::write(&abird, "{}\n").unwrap();
-    let missing_env = temporary.path().join("env-gone.override.nix");
+    write_layer(&root.join("hosts.nix"), inventory);
+}
 
-    let list = |env_override: Option<&Path>, no_override: bool| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_nixbot"));
-        command
-            .args([
-                "--list-hosts".to_owned(),
-                format!("--config={}", config.display()),
-            ])
-            .env("AZ_NIX", &nix)
-            .env_remove("AZ_CONFIG_OVERRIDE")
-            .env_remove("NIXBOT_CONFIG_OVERRIDE_PATH");
-        if no_override {
-            command.arg("--no-override");
-        }
-        if let Some(path) = env_override {
-            command.env("NIXBOT_CONFIG_OVERRIDE_PATH", path);
-        }
-        command.output().unwrap()
+fn listing(root: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_nixbot"));
+    command
+        .current_dir(root)
+        .env_clear()
+        .env("AZ_NIX", root.join("nix"))
+        .args(["--list-hosts", "--config=hosts.nix"]);
+    command
+}
+
+fn listed(command: &mut Command) -> String {
+    let result = command.output().unwrap();
+    assert!(result.status.success(), "{result:?}");
+    assert!(result.stdout.is_empty());
+    String::from_utf8(result.stderr).unwrap()
+}
+
+#[test]
+fn listing_only_borrows_a_marked_checkout_and_ignores_inherited_scratch() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let checkout = root.join("borrowed");
+    let diag = root.join("diagnostics");
+    for path in [&checkout, &diag] {
+        fs::create_dir(path).unwrap();
+        fs::write(path.join("keep"), "sentinel").unwrap();
+    }
+    listing_fixture(&checkout, serde_json::json!({"hosts":{"app":{}}}));
+    fs::remove_dir(checkout.join(".git")).unwrap();
+    fs::write(checkout.join(".git"), "gitdir: fixture\n").unwrap();
+    let log = root.join("inputs");
+    let mut command = listing(&checkout);
+    command
+        .env("NIXBOT_REPO_ROOT", root)
+        .env("NIXBOT_REPO_WORKTREE_ROOT", &checkout)
+        .env("NIXBOT_RUNTIME_WORK_DIR", &checkout)
+        .env("NIXBOT_RUNTIME_DIAG_DIR", &diag)
+        .env("INPUT_LOG", &log);
+    for (marker, source, worktree) in [
+        ("0", root, &checkout),
+        ("1", checkout.as_path(), &checkout),
+        ("1", root, &diag),
+    ] {
+        let output = command
+            .env("NIXBOT_REEXECED_FROM_REPO", marker)
+            .env("NIXBOT_REPO_ROOT", source)
+            .env("NIXBOT_REPO_WORKTREE_ROOT", worktree)
+            .output()
+            .unwrap();
+        assert!(!output.status.success(), "{output:?}");
+        assert!(
+            !log.exists(),
+            "invalid handoff reached inventory evaluation"
+        );
+    }
+    command.env("NIXBOT_REPO_WORKTREE_ROOT", &checkout);
+    assert!(listed(&mut command).contains("app"));
+    fs::write(checkout.join("hosts.nix"), "invalid\n").unwrap();
+    assert!(!command.output().unwrap().status.success());
+    executable(
+        &checkout.join("nix"),
+        "#!/bin/sh\nkill -TERM \"$PPID\"\nexit 1\n",
+    );
+    let cancelled = command.output().unwrap();
+    assert_eq!(cancelled.status.code(), Some(143), "{cancelled:?}");
+    for path in [&checkout, &diag] {
+        assert_eq!(fs::read_to_string(path.join("keep")).unwrap(), "sentinel");
+    }
+}
+
+#[test]
+fn listing_rejects_unrepresentable_inventory_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    listing_fixture(root, serde_json::json!({}));
+    let mut command = listing(root);
+    let mut reject = |raw: &str| {
+        fs::write(root.join("hosts.nix"), format!("{raw}\n")).unwrap();
+        let output = command.output().unwrap();
+        assert!(!output.status.success(), "accepted {raw:?}");
+        assert!(
+            !String::from_utf8_lossy(&output.stderr).contains("Hosts:"),
+            "{output:?}"
+        );
     };
-    let hosts =
-        |output: &std::process::Output| String::from_utf8_lossy(&output.stderr).into_owned();
+    for raw in ["", "{", "[]", "null", r#"{"hosts":{"app":{}}} {}"#] {
+        reject(raw);
+    }
+    for defaults in [
+        serde_json::json!({"knownHosts": {}}),
+        serde_json::json!({"operatorKey": []}),
+        serde_json::json!({"knownHosts": "line\0tail"}),
+        serde_json::json!({"": "empty key"}),
+        serde_json::json!({"bad\0key": "value"}),
+    ] {
+        let inventory =
+            serde_json::json!({"hosts": {"app": {}}, "config": {"hostDefaults": defaults}});
+        reject(&inventory.to_string());
+    }
+    reject(r#"{"hosts":{"app":{"proxyCommand":"prefix\u0000suffix"}}}"#);
+    reject(r#"{"hosts":{"app":{"routes":{"ts":"node\u0000name"}}}}"#);
+}
 
-    // Sibling overlay: the historical default.
-    let sibling = list(None, false);
-    assert!(sibling.status.success(), "{}", hosts(&sibling));
-    assert!(
-        hosts(&sibling).contains("- sibling ("),
-        "{}",
-        hosts(&sibling)
+#[test]
+fn override_environment_is_honored_and_no_override_wins() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    listing_fixture(
+        root,
+        serde_json::json!({"hosts": {"app": {"target": "tracked"}}}),
     );
+    for (name, target) in [
+        ("hosts", "sibling"),
+        ("operator", "operator"),
+        ("abird", "abird"),
+    ] {
+        write_layer(
+            &root.join(format!("{name}.override.nix")),
+            serde_json::json!({"hosts": {"app": {"target": target}}}),
+        );
+    }
+    assert_eq!(listed(&mut listing(root)), "Hosts:\n  - app (sibling)\n");
 
-    // A named overlay outranks the sibling, matching `nixbot.sh`.
-    let named = list(Some(&operator), false);
-    assert!(named.status.success(), "{}", hosts(&named));
-    assert!(hosts(&named).contains("- operator ("), "{}", hosts(&named));
-    assert!(!hosts(&named).contains("- sibling ("), "{}", hosts(&named));
+    // Keep both original inputs intact while resolving the winning path.
+    let inputs = root.join("inputs");
+    let mut command = listing(root);
+    command
+        .env("INPUT_LOG", &inputs)
+        .env("NIXBOT_CONFIG_OVERRIDE_PATH", "operator.override.nix")
+        // Neither setting selects managed execution.
+        .env("AZ_CONTROLLER_EXECUTION", "1")
+        .env("NIXBOT_REPO_PATH", "mirror");
+    for (az, target) in [
+        (None, "operator"),
+        (Some(""), "operator"),
+        (Some("abird.override.nix"), "abird"),
+    ] {
+        if let Some(value) = az {
+            command.env("AZ_CONFIG_OVERRIDE", value);
+        }
+        assert_eq!(
+            listed(&mut command),
+            format!("Hosts:\n  - app ({target})\n")
+        );
+        assert_eq!(
+            fs::read_to_string(&inputs).unwrap(),
+            format!("{}|operator.override.nix", az.unwrap_or("<unset>"))
+        );
+    }
 
-    // An explicit `--config-override` outranks the environment.
-    let named_flag = Command::new(env!("CARGO_BIN_EXE_nixbot"))
-        .args([
-            "--list-hosts".to_owned(),
-            format!("--config={}", config.display()),
-            format!("--config-override={}", operator.display()),
-        ])
-        .env("AZ_NIX", &nix)
-        .env("NIXBOT_CONFIG_OVERRIDE_PATH", &missing_env)
-        .output()
-        .unwrap();
-    assert!(
-        named_flag.status.success(),
-        "{}",
-        String::from_utf8_lossy(&named_flag.stderr)
-    );
-    assert!(
-        String::from_utf8_lossy(&named_flag.stderr).contains("- operator ("),
-        "{}",
-        String::from_utf8_lossy(&named_flag.stderr)
-    );
+    let mut explicit = listing(root);
+    explicit
+        .env("NIXBOT_CONFIG_OVERRIDE_PATH", root.join("missing.nix"))
+        .arg(format!(
+            "--config-override={}",
+            root.join("operator.override.nix").display()
+        ));
+    assert_eq!(listed(&mut explicit), "Hosts:\n  - app (operator)\n");
 
-    // Relative named overlays bind to the original working directory, and
-    // AZ outranks NIXBOT. An empty AZ value is unset.
-    let run_relative = |extra: &[&str], abird_value: &str, nixbot_value: &str| {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_nixbot"));
-        command
-            .current_dir(temporary.path())
-            .args(["--list-hosts".to_owned(), "--config=hosts.nix".to_owned()])
-            .args(extra.iter().map(|value| (*value).to_owned()))
-            .env("AZ_NIX", &nix)
-            // This is not a public managed-execution selector.
-            .env("AZ_CONTROLLER_EXECUTION", "1")
-            .env("AZ_CONFIG_OVERRIDE", abird_value)
-            .env("NIXBOT_CONFIG_OVERRIDE_PATH", nixbot_value);
-        command.output().unwrap()
-    };
-    let relative = run_relative(&[], "abird.override.nix", "operator.override.nix");
-    assert!(relative.status.success(), "{}", hosts(&relative));
-    assert!(
-        hosts(&relative).contains("- abird ("),
-        "{}",
-        hosts(&relative)
+    // Last flag wins, relative to the caller, not the config or managed mirror.
+    let caller = root.join("caller");
+    fs::create_dir(&caller).unwrap();
+    write_layer(
+        &caller.join("second.nix"),
+        serde_json::json!({"hosts": {"app": {"target": "second"}}}),
     );
+    let mut relative = listing(root);
+    relative
+        .current_dir(&caller)
+        .env("AZ_CONFIG_OVERRIDE", "env.nix")
+        .args(["--config-override", "first.nix", "--config"])
+        .arg(root.join("hosts.nix"))
+        .args(["--config-override=second.nix", "--repo-path", "mirror"]);
+    assert_eq!(listed(&mut relative), "Hosts:\n  - app (second)\n");
 
-    let empty_abird = run_relative(&[], "", "operator.override.nix");
-    assert!(empty_abird.status.success(), "{}", hosts(&empty_abird));
-    assert!(
-        hosts(&empty_abird).contains("- operator ("),
-        "{}",
-        hosts(&empty_abird)
-    );
-
-    let relative_flag = run_relative(
-        &["--config-override=operator.override.nix"],
-        "abird.override.nix",
-        "hosts.override.nix",
-    );
-    assert!(relative_flag.status.success(), "{}", hosts(&relative_flag));
-    assert!(
-        hosts(&relative_flag).contains("- operator ("),
-        "{}",
-        hosts(&relative_flag)
-    );
-
-    let last_flag_wins = run_relative(
-        &[
-            "--config-override=abird.override.nix",
-            "--config-override=operator.override.nix",
-        ],
-        "",
-        "",
-    );
-    assert!(
-        last_flag_wins.status.success(),
-        "{}",
-        hosts(&last_flag_wins)
-    );
-    assert!(
-        hosts(&last_flag_wins).contains("- operator ("),
-        "{}",
-        hosts(&last_flag_wins)
-    );
-
-    // `--no-override` is file-scoped and wins over the environment.
-    let pinned = list(Some(&operator), true);
-    assert!(pinned.status.success(), "{}", hosts(&pinned));
-    assert!(hosts(&pinned).contains("- tracked ("), "{}", hosts(&pinned));
-    assert!(
-        !hosts(&pinned).contains("- operator ("),
-        "{}",
-        hosts(&pinned)
-    );
-
-    // A named overlay that is not a file fails instead of silently falling back.
-    let missing = temporary.path().join("gone.override.nix");
-    let failed = list(Some(&missing), false);
+    let mut missing = listing(root);
+    missing.env("NIXBOT_CONFIG_OVERRIDE_PATH", root.join("gone.nix"));
+    let failed = missing.output().unwrap();
     assert!(!failed.status.success());
     assert!(
-        hosts(&failed).contains("NIXBOT_CONFIG_OVERRIDE_PATH does not name a file"),
-        "{}",
-        hosts(&failed)
+        String::from_utf8_lossy(&failed.stderr)
+            .contains("NIXBOT_CONFIG_OVERRIDE_PATH does not name a file")
     );
-    // ... unless the flag skips it.
-    let recovered = list(Some(&missing), true);
-    assert!(recovered.status.success(), "{}", hosts(&recovered));
+    for command in [&mut command, &mut missing] {
+        assert_eq!(
+            listed(command.arg("--no-override")),
+            "Hosts:\n  - app (tracked)\n"
+        );
+    }
 }
 
 #[test]
@@ -1137,6 +1173,22 @@ fn ci_trigger_rejects_named_override_environment() {
             "{stderr}"
         );
     }
+    let explicit = Command::new(env!("CARGO_BIN_EXE_nixbot"))
+        .current_dir(temporary.path())
+        .env_clear()
+        .args([
+            "deploy",
+            "--ci-trigger",
+            "--config-override",
+            "operator.nix",
+        ])
+        .output()
+        .unwrap();
+    assert!(!explicit.status.success());
+    assert!(
+        String::from_utf8_lossy(&explicit.stderr).contains("forbids --config-override"),
+        "{explicit:?}"
+    );
     assert_eq!(fs::read_dir(temporary.path()).unwrap().count(), 0);
 }
 
@@ -1266,77 +1318,302 @@ esac
 }
 
 #[test]
-fn list_hosts_applies_named_route_selection() {
-    let temporary = tempfile::tempdir().unwrap();
-    fixture_repository(temporary.path());
-    let nix = temporary.path().join("nix");
+fn ci_trigger_routes_to_the_controller_without_forwarding_local_context() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    listing_fixture(
+        root,
+        serde_json::json!({
+            "config": {
+                "controller": "ci", "transferBroker": "ci", "builders": ["ci"],
+                "hostDefaults": {
+                    "knownHosts": "10.0.0.20 ssh-ed25519 AAAA\n10.0.0.20 ssh-rsa BBBB\n\n",
+                    "operatorUser": "operator"
+                },
+                "registries": {"nix": {"host": "ci", "url": "http://cache.invalid"}}
+            },
+            "hosts": {
+                "controller": {
+                    "resourceId": "ci", "target": "10.0.0.20", "proxyJump": "edge"
+                },
+                "edge": {
+                    "target": "10.0.0.10", "knownHosts": "edge.example ssh-ed25519 fixture",
+                    "routes": {"cf": {"target": "edge.example", "proxyCommand": "cloudflared access ssh --hostname %h"}}
+                }
+            }
+        }),
+    );
+    // The sibling would change the selected controller if CI loaded it.
+    write_layer(
+        &root.join("hosts.override.nix"),
+        serde_json::json!({
+            "hosts": {"controller": {"target": "operator.invalid"}}
+        }),
+    );
     executable(
-        &nix,
+        &root.join("git"),
         r#"#!/bin/sh
-set -eu
 case "$*" in
-  'eval --json --file '*'/hosts.nix --apply inventory: if builtins.isFunction inventory then inventory {} else inventory')
-    printf '%s\n' '{"hosts":{"edge":{"target":"10.9.9.9","routes":{"cf":{"target":"edge.example","proxyCommand":"cloudflared access ssh --hostname %h"},"ts":"edge"},"groups":["prod"]},"guest":{"target":"10.0.0.20","proxyJump":"edge","groups":["prod"]}},"config":{}}'
-    ;;
-  'eval --json .#nixbot.deployDependencies --no-update-lock-file --no-write-lock-file') printf '{}\n' ;;
-  *) echo "unexpected nix argv: $*" >&2; exit 91 ;;
+  'rev-parse --show-toplevel') pwd ;;
+  'rev-parse --verify HEAD^{commit}') printf '%s\n' abcdef0123456789 ;;
+  *) echo "unexpected git argv: $*" >&2; exit 91 ;;
 esac
 "#,
     );
-    let config = temporary.path().join("hosts.nix");
-    fs::write(&config, "{}\n").unwrap();
-
-    let list = |mode: &str| {
-        let output = Command::new(env!("CARGO_BIN_EXE_nixbot"))
-            .args([
-                "--list-hosts".to_owned(),
-                format!("--config={}", config.display()),
-                "--no-override".to_owned(),
-                format!("--route={mode}"),
-            ])
-            .env("AZ_NIX", &nix)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        String::from_utf8(output.stderr).unwrap()
-    };
-
-    assert_eq!(
-        list("default"),
-        "Hosts:\n  - edge (10.9.9.9)\n  - guest (10.0.0.20 via edge)\n"
-    );
-    assert_eq!(
-        list("cf"),
-        "Hosts:\n  - edge (edge.example via proxy-command)\n  - guest (10.0.0.20 via edge)\n"
-    );
-    assert_eq!(
-        list("ts"),
-        "Hosts:\n  - edge\n  - guest (10.0.0.20 via edge)\n"
-    );
-
-    let inherited = Command::new(env!("CARGO_BIN_EXE_nixbot"))
+    executable(&root.join("ssh"), "#!/bin/sh\nprintf '%s\\n' \"$@\"\n");
+    let output = Command::new(env!("CARGO_BIN_EXE_nixbot"))
+        .current_dir(root)
+        .env_clear()
+        .env("HOME", root)
+        .env("PATH", root)
+        .env("AZ_GIT", root.join("git"))
+        .env("AZ_NIX", root.join("nix"))
         .args([
-            "--list-hosts".to_owned(),
-            format!("--config={}", config.display()),
-            "--no-override".to_owned(),
+            "deploy",
+            "--ci-trigger",
+            "--config=hosts.nix",
+            "--route=cf",
+            "--hosts=controller",
+            "--ci-ssh-key=fixture",
         ])
-        .env("AZ_NIX", &nix)
-        .env("NIXBOT_ROUTE", "cf")
         .output()
         .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(
-        inherited.status.success(),
-        "{}",
-        String::from_utf8_lossy(&inherited.stderr)
+        stderr.contains(
+            "  routing: cf via 10.0.0.20 through edge + cloudflared (fallback to default; --route)"
+        ),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("Route scope: caller to controller only; not forwarded"),
+        "{stderr}"
+    );
+    let ssh = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        ssh.contains("cloudflared access ssh --hostname edge.example"),
+        "{ssh}"
+    );
+    assert!(ssh.contains("operator@edge.example"), "{ssh}");
+    assert!(ssh.contains("nixbot@10.0.0.20"), "{ssh}");
+    let (_, encoded) = ssh.lines().last().unwrap().split_once(' ').unwrap();
+    let remote = az_cli::fleet::repository::decode_argv(encoded).unwrap();
+    assert!(
+        remote
+            .windows(2)
+            .any(|pair| pair == ["--hosts", "controller"]),
+        "{remote:?}"
+    );
+    assert!(
+        remote.iter().any(|arg| arg == "--no-override"),
+        "{remote:?}"
+    );
+    assert!(
+        !remote
+            .iter()
+            .any(|arg| arg.starts_with("--route") || arg.starts_with("--config")),
+        "{remote:?}"
+    );
+}
+
+#[test]
+fn list_hosts_applies_named_route_selection() {
+    let temporary = tempfile::tempdir().unwrap();
+    listing_fixture(
+        temporary.path(),
+        serde_json::json!({"hosts": {
+            "edge": {
+                "target": "10.9.9.9",
+                "routes": {
+                    "cf": {"target": "edge.example", "proxyCommand": "cloudflared access ssh --hostname %h"},
+                    "ts": "edge"
+                },
+                "groups": ["prod"]
+            },
+            "guest": {"target": "10.0.0.20", "proxyJump": "edge", "groups": ["prod"]}
+        }}),
+    );
+    let invalid = listing(temporary.path())
+        .env("NIXBOT_ROUTE", "sideways")
+        .output()
+        .unwrap();
+    assert!(!invalid.status.success());
+    assert!(
+        String::from_utf8_lossy(&invalid.stderr).contains("sideways"),
+        "{invalid:?}"
+    );
+
+    let cf = "Hosts:\n  - edge (edge.example via proxy-command)\n  - guest (10.0.0.20 via edge)\n";
+    let list = |args: &[&str]| {
+        listed(
+            listing(temporary.path())
+                .arg("--no-override")
+                .env("NIXBOT_ROUTE", "cf")
+                .args(args),
+        )
+    };
+    assert_eq!(list(&[]), cf);
+    assert_eq!(
+        list(&["--route=default"]),
+        "Hosts:\n  - edge (10.9.9.9)\n  - guest (10.0.0.20 via edge)\n"
+    );
+    assert_eq!(list(&["--route", "cf"]), cf);
+    // Keep the selected target and its direct jump, not the jump's proxy command.
+    assert_eq!(
+        list(&["--route=cf", "--host=guest"]),
+        "Hosts:\n  - guest (10.0.0.20 via edge)\n"
     );
     assert_eq!(
-        String::from_utf8(inherited.stderr).unwrap(),
-        "Hosts:\n  - edge (edge.example via proxy-command)\n  - guest (10.0.0.20 via edge)\n"
+        list(&["--route=ts"]),
+        "Hosts:\n  - edge\n  - guest (10.0.0.20 via edge)\n"
     );
+}
+
+#[test]
+fn listing_keeps_route_and_overlay_selection_independent() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    listing_fixture(
+        root,
+        serde_json::json!({"hosts": {
+            "edge": {
+                "target": "internal",
+                "routes": {"cf": {"target": "public", "proxyCommand": "proxy"}, "ts": "mesh"}
+            }
+        }}),
+    );
+    write_layer(
+        &root.join("hosts.override.nix"),
+        serde_json::json!({
+            "config": {"route": "default"},
+            "hosts": {
+                "edge": {"routes": {"cf": {"target": "local", "proxyJump": "jump"}}},
+                "jump": {}
+            }
+        }),
+    );
+    let mut command = listing(root);
+    command.arg("--host=edge");
+    assert_eq!(listed(&mut command), "Hosts:\n  - edge (internal)\n");
+    assert_eq!(
+        listed(command.arg("--route=cf")),
+        "Hosts:\n  - edge (local via jump)\n"
+    );
+    command.env("NIXBOT_EXECUTOR_KIND", "managed");
+    let denied = command.output().unwrap();
+    assert!(!denied.status.success());
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("direct developer execution"),
+        "{denied:?}"
+    );
+    // Disabling the overlay must not disable automatic or explicit routes.
+    let mut plain = listing(root);
+    plain.args(["--host=edge", "--no-override"]);
+    assert_eq!(
+        listed(&mut plain),
+        "Hosts:\n  - edge (public via proxy-command)\n"
+    );
+    plain
+        .env("NIXBOT_EXECUTOR_KIND", "managed")
+        .arg("--route=ts");
+    assert_eq!(listed(&mut plain), "Hosts:\n  - edge (mesh)\n");
+}
+
+#[test]
+fn managed_listing_requires_a_tracked_identity_only_for_auto() {
+    let dir = tempfile::tempdir().unwrap();
+    listing_fixture(
+        dir.path(),
+        serde_json::json!({"hosts": {
+            "plain-route-fixture": {"target": "internal"},
+            "edge-route-fixture": {"target": "private", "routes": {"cf": "public", "ts": "mesh"}}
+        }}),
+    );
+    let mut command = listing(dir.path());
+    command
+        .env("NIXBOT_EXECUTOR_KIND", "managed")
+        .arg("--host=plain-route-fixture");
+    let failed = command.output().unwrap();
+    assert!(!failed.status.success());
+    assert!(
+        String::from_utf8_lossy(&failed.stderr).contains("does not match any tracked host"),
+        "{failed:?}"
+    );
+    assert_eq!(
+        listed(command.arg("--route=default")),
+        "Hosts:\n  - plain-route-fixture (internal)\n"
+    );
+    let unused = command.arg("--route=cf").output().unwrap();
+    assert!(!unused.status.success());
+    assert!(
+        String::from_utf8_lossy(&unused.stderr).contains("selected host path"),
+        "{unused:?}"
+    );
+
+    let alias = az_cli::fleet::system_identity::local_kernel_host_aliases()
+        .into_iter()
+        .next()
+        .unwrap();
+    write_layer(
+        &dir.path().join("hosts.nix"),
+        serde_json::json!({"hosts": {
+            "edge": {"resourceId": alias, "target": "private", "routes": {"cf": "public"}}
+        }}),
+    );
+    let mut matched = listing(dir.path());
+    assert_eq!(
+        listed(matched.env("NIXBOT_EXECUTOR_KIND", "managed")),
+        "Hosts:\n  - edge (private)\n"
+    );
+    assert_eq!(
+        listed(matched.env("NIXBOT_EXECUTOR_KIND", "developer")),
+        "Hosts:\n  - edge (public)\n"
+    );
+}
+
+#[test]
+fn listing_validates_dormant_routes_before_applying_replacements() {
+    let dir = tempfile::tempdir().unwrap();
+    listing_fixture(
+        dir.path(),
+        serde_json::json!({"hosts": {
+            "edge": {"routes": {"cf": {"target": "public", "proxyJump": "missing"}}}
+        }}),
+    );
+    write_layer(
+        &dir.path().join("hosts.override.nix"),
+        serde_json::json!({
+            "hosts": {"edge": {"routes": {"cf": "local"}}}
+        }),
+    );
+    let mut command = listing(dir.path());
+    command.arg("--route=default");
+    let reject = |command: &mut Command, expected: &str| {
+        let result = command.output().unwrap();
+        assert!(!result.status.success(), "{result:?}");
+        assert!(
+            String::from_utf8_lossy(&result.stderr).contains(expected),
+            "{result:?}"
+        );
+    };
+    reject(&mut command, "missing");
+    for (cf, expected) in [
+        (serde_json::json!({}), "requires non-empty target"),
+        (serde_json::json!({"target": "x", "port": 0}), "1 to 65535"),
+        (
+            serde_json::json!({"target": "x", "proxyJump": "edge", "proxyCommand": "proxy"}),
+            "both proxyJump and proxyCommand",
+        ),
+    ] {
+        write_layer(
+            &dir.path().join("hosts.nix"),
+            serde_json::json!({
+                "hosts": {"edge": {"routes": {"cf": cf}}}
+            }),
+        );
+        reject(&mut command, expected);
+    }
 }
 
 #[test]

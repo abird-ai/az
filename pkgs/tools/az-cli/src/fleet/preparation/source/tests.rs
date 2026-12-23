@@ -101,7 +101,7 @@ fn caller_checkout_reuses_exact_commit_and_patch_without_ref_resolution_or_clone
     let mut repository = RepositoryManager::new(
         "/installed/git",
         Fake {
-            replies: vec![output(0, b""), output(0, b""), output(0, b"")].into(),
+            replies: vec![output(0, b""), output(0, b"")].into(),
             requests: vec![],
         },
     );
@@ -110,7 +110,7 @@ fn caller_checkout_reuses_exact_commit_and_patch_without_ref_resolution_or_clone
         .unwrap();
     assert_eq!(view.commit.as_str(), "a".repeat(40));
     let requests = &repository.runner().requests;
-    assert_eq!(requests.len(), 3);
+    assert_eq!(requests.len(), 2);
     assert_eq!(
         requests[0].args,
         vec![
@@ -125,14 +125,10 @@ fn caller_checkout_reuses_exact_commit_and_patch_without_ref_resolution_or_clone
         requests[0].current_dir.as_deref(),
         Some(Path::new("/original/source"))
     );
-    assert_eq!(
-        requests[1].args,
-        vec![OsString::from("worktree"), "prune".into()]
-    );
-    assert_eq!(requests[2].current_dir.as_deref(), Some(target.as_path()));
-    assert!(requests[2].args.iter().any(|arg| arg == "apply"));
-    assert!(requests[2].args.iter().any(|arg| arg == "--index"));
-    assert_eq!(requests[2].stdin.as_deref(), Some(bytes.as_slice()));
+    assert_eq!(requests[1].current_dir.as_deref(), Some(target.as_path()));
+    assert!(requests[1].args.iter().any(|arg| arg == "apply"));
+    assert!(requests[1].args.iter().any(|arg| arg == "--index"));
+    assert_eq!(requests[1].stdin.as_deref(), Some(bytes.as_slice()));
 }
 
 #[test]
@@ -219,7 +215,6 @@ fn manager_with_index(resolved: &str, apply_status: i32, index: &[u8]) -> Reposi
                 output(0, resolved.as_bytes()),
                 output(0, resolved.as_bytes()),
                 output(0, b""),
-                output(0, b""),
                 output(0, index),
                 output(apply_status, b""),
             ]
@@ -248,9 +243,9 @@ fn native_worktree_uses_exact_intent_and_existing_binary_patch_operations() {
         assert_eq!(view.commit.as_str(), source.revision);
         assert_eq!(view.path, target);
         let requests = &manager.runner().requests;
-        assert_eq!(requests.len(), if bytes.is_some() { 11 } else { 10 });
-        assert_eq!(requests[9].args[0], "ls-files");
-        assert_eq!(requests[9].current_dir.as_deref(), Some(target.as_path()));
+        assert_eq!(requests.len(), if bytes.is_some() { 10 } else { 9 });
+        assert_eq!(requests[8].args[0], "ls-files");
+        assert_eq!(requests[8].current_dir.as_deref(), Some(target.as_path()));
         for request in &requests[4..7] {
             assert_eq!(
                 request.args,
@@ -266,10 +261,10 @@ fn native_worktree_uses_exact_intent_and_existing_binary_patch_operations() {
         assert_eq!(requests[7].args.last().unwrap(), source.revision.as_str());
         if let Some(bytes) = bytes {
             assert_eq!(
-                requests[10].args,
+                requests[9].args,
                 ["apply", "--index", "--binary", "--allow-empty", "-"].map(OsString::from)
             );
-            assert_eq!(requests[10].stdin.as_deref(), Some(bytes));
+            assert_eq!(requests[9].stdin.as_deref(), Some(bytes));
         }
     }
 }
@@ -312,7 +307,7 @@ fn observed_patch_failure_does_not_retry_or_return_a_source_result() {
             )
             .is_err()
     );
-    assert_eq!(manager.runner().requests.len(), 11);
+    assert_eq!(manager.runner().requests.len(), 10);
 }
 
 #[test]
@@ -361,7 +356,7 @@ fn differing_base_index_rejects_after_creation_without_patch_retry_or_cleanup() 
             "native base index differs from observed tree"
         );
         let requests = &repository.runner().requests;
-        assert_eq!(requests.len(), 10);
+        assert_eq!(requests.len(), 9);
         assert_eq!(
             requests
                 .iter()

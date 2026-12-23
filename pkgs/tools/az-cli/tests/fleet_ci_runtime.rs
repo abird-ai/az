@@ -440,6 +440,9 @@ fn ci_connection_uses_explicit_values_then_inventory_system_values_then_defaults
 #[test]
 fn ci_connection_renders_the_full_selected_proxy_chain() {
     let mut inventory = inventory();
+    let controller = "ci.internal ssh-ed25519 controller\nci.internal ssh-rsa second\n\n";
+    let edge = "edge.example ssh-ed25519 edge-host-key\n\n";
+    inventory.config.host_defaults.known_hosts = Some(controller.to_owned());
     inventory.hosts.insert(
         "edge".to_owned(),
         Host {
@@ -450,16 +453,14 @@ fn ci_connection_renders_the_full_selected_proxy_chain() {
             operator_user: Some("edge-operator".to_owned()),
             operator_key: Some(PathBuf::from("edge-operator-key")),
             bootstrap_port: Some(2201),
-            known_hosts: Some("edge.example ssh-ed25519 edge-host-key".to_owned()),
+            known_hosts: Some(edge.to_owned()),
             proxy_command: Some("cloudflared access ssh --hostname %h".to_owned()),
             ..Host::default()
         },
     );
-    inventory
-        .hosts
-        .get_mut("controller-node")
-        .unwrap()
-        .proxy_jump = Some("edge".to_owned());
+    let node = inventory.hosts.get_mut("controller-node").unwrap();
+    node.proxy_jump = Some("edge".to_owned());
+    node.known_hosts = None;
 
     let mut connection = resolve_ci_connection(&CiConnectionInput {
         inventory: &inventory,
@@ -488,7 +489,8 @@ fn ci_connection_renders_the_full_selected_proxy_chain() {
     )
     .unwrap();
     connection.private_key = None;
-    connection.known_hosts = Some("ci.internal ssh-ed25519 configured".to_owned());
+    assert_eq!(connection.known_hosts.as_deref(), Some(controller));
+    assert_eq!(connection.proxy_known_hosts, [edge]);
     let mut runner = RecordingRunner {
         outputs: VecDeque::from([CommandOutput::success(Vec::new())]),
         ..RecordingRunner::default()
@@ -510,6 +512,11 @@ fn ci_connection_renders_the_full_selected_proxy_chain() {
             .any(|arg| arg.to_string_lossy().starts_with("ProxyCommand="))
     );
     assert!(!report.ssh_argv.iter().any(|arg| arg == "-J"));
+    assert_eq!(runner.known_hosts, Some((0o600, controller.to_owned())));
+    assert_eq!(
+        runner.proxy_known_hosts,
+        Some(format!("{controller}{edge}"))
+    );
     let rendered_proxy = report
         .ssh_argv
         .iter()
@@ -539,6 +546,7 @@ struct RecordingRunner {
     requests: Vec<CommandRequest>,
     private_key: Option<(u32, String)>,
     known_hosts: Option<(u32, String)>,
+    proxy_known_hosts: Option<String>,
     credential_paths: Vec<PathBuf>,
 }
 
@@ -566,8 +574,12 @@ impl CommandRunner for RecordingRunner {
                 self.credential_paths.push(path.clone());
                 self.known_hosts = Some((
                     fs::metadata(&path)?.permissions().mode() & 0o777,
-                    fs::read_to_string(path)?,
+                    fs::read_to_string(&path)?,
                 ));
+                let proxy = path.with_file_name("proxy-known-hosts");
+                if proxy.is_file() {
+                    self.proxy_known_hosts = Some(fs::read_to_string(proxy)?);
+                }
             }
         }
         self.requests.push(request.clone());

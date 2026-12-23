@@ -24,6 +24,7 @@ use super::repository::{
     SSH_ARGV_PREFIX, StagedPatch, decode_argv, plan_ci_trigger,
 };
 use super::system::{ResolvedHost, resolve_host};
+use super::transport::render_proxy_template;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CiRevisionSource {
@@ -638,12 +639,6 @@ fn resolve_ci_hop(
     Ok(())
 }
 
-fn render_proxy_template(template: &str, host: &str, port: u16) -> String {
-    template
-        .replace("%h", host)
-        .replace("%p", &port.to_string())
-}
-
 fn forward_destination(host: &str, port: u16) -> String {
     if host.contains(':') && !(host.starts_with('[') && host.ends_with(']')) {
         format!("[{host}]:{port}")
@@ -817,11 +812,18 @@ fn resolve_declared_path(root: &Path, declaration: &Path) -> Result<PathBuf> {
     Ok(root.join(declaration))
 }
 
-fn valid_known_hosts(contents: &str) -> bool {
-    contents.lines().any(|line| {
+fn append_known_hosts(bytes: &mut Vec<u8>, contents: &str, role: &str) -> Result<()> {
+    if !contents.lines().any(|line| {
         let line = line.trim();
         !line.is_empty() && !line.starts_with('#') && line.split_whitespace().count() >= 3
-    })
+    }) {
+        bail!("configured {role} known-hosts material contains no host key");
+    }
+    bytes.extend_from_slice(contents.as_bytes());
+    if !contents.ends_with('\n') {
+        bytes.push(b'\n');
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -896,19 +898,11 @@ pub fn execute_ci_trigger<E: CommandRunner, M: CiCredentialMaterializer>(
     if connection.proxy_command.is_some() && connection.known_hosts.is_none() {
         bail!("a routed CI controller requires configured CI known-hosts material");
     }
-    let known_hosts = if let Some(configured) = &connection.known_hosts {
-        if !valid_known_hosts(configured) {
-            bail!("configured CI known-hosts material contains no host key");
-        }
-        configured.clone()
-    } else {
-        String::new()
-    };
-    let mut known_hosts_bytes = known_hosts.trim_end_matches('\n').as_bytes().to_vec();
-    if !known_hosts_bytes.is_empty() {
-        known_hosts_bytes.push(b'\n');
+    let mut known_hosts = Vec::new();
+    if let Some(configured) = &connection.known_hosts {
+        append_known_hosts(&mut known_hosts, configured, "CI")?;
     }
-    let known_hosts_path = store.write_private("known-hosts", &known_hosts_bytes)?;
+    let known_hosts_path = store.write_private("known-hosts", &known_hosts)?;
 
     let proxy_known_hosts_path = if connection
         .proxy_command
@@ -916,21 +910,9 @@ pub fn execute_ci_trigger<E: CommandRunner, M: CiCredentialMaterializer>(
         .is_some_and(|command| command.contains(PROXY_KNOWN_HOSTS_PLACEHOLDER))
     {
         for configured in &connection.proxy_known_hosts {
-            if !valid_known_hosts(configured) {
-                bail!("configured CI proxy known-hosts material contains no host key");
-            }
+            append_known_hosts(&mut known_hosts, configured, "CI proxy")?;
         }
-        let mut bytes = known_hosts.trim_end_matches('\n').as_bytes().to_vec();
-        if !bytes.is_empty() {
-            bytes.push(b'\n');
-        }
-        bytes.extend(
-            connection
-                .proxy_known_hosts
-                .iter()
-                .flat_map(|configured| configured.trim_end_matches('\n').bytes().chain([b'\n'])),
-        );
-        Some(store.write_private("proxy-known-hosts", &bytes)?)
+        Some(store.write_private("proxy-known-hosts", &known_hosts)?)
     } else {
         None
     };

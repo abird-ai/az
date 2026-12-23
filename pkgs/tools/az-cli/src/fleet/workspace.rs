@@ -1,13 +1,14 @@
 //! Isolated Git worktrees used as fleet execution authority.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 
 use super::repository::{
     CommandRunner, CommitSha, ManagedRepository, RepositoryManager, StagedPatch,
 };
+use super::run_state::DirectoryIdentity;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ExecutionWorkspaceRequest {
@@ -21,12 +22,37 @@ pub struct ExecutionWorkspaceRequest {
     pub inherited: bool,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct ExecutionWorkspace {
     pub source_root: PathBuf,
     pub root: PathBuf,
     pub commit: CommitSha,
-    pub owned: bool,
+    owner: Option<DirectoryIdentity>,
+}
+
+impl ExecutionWorkspace {
+    pub fn is_owned(&self) -> bool {
+        self.owner.is_some()
+    }
+
+    pub(super) fn create<R: CommandRunner>(
+        manager: &mut RepositoryManager<R>,
+        source: &Path,
+        root: &Path,
+        target: &CommitSha,
+    ) -> Result<Self> {
+        // Git accepts an empty directory. Reserve it exclusively before add,
+        // and never turn a caller-supplied path into cleanup authority.
+        let owner = DirectoryIdentity::create(root)?;
+        let detached = manager.create_detached_worktree_at(source, root, target)?;
+        owner.verify(root)?;
+        Ok(Self {
+            source_root: source.to_owned(),
+            root: detached.path,
+            commit: detached.commit,
+            owner: Some(owner),
+        })
+    }
 }
 
 pub fn prepare_execution_workspace<R: CommandRunner>(
@@ -48,7 +74,7 @@ pub fn prepare_execution_workspace<R: CommandRunner>(
             source_root: request.source_root.clone(),
             root: request.execution_root.clone(),
             commit,
-            owned: false,
+            owner: None,
         });
     }
 
@@ -81,7 +107,8 @@ pub fn prepare_execution_workspace<R: CommandRunner>(
         fs::create_dir_all(parent)
             .with_context(|| format!("create execution worktree parent {}", parent.display()))?;
     }
-    let detached = manager.create_detached_worktree_at(
+    let workspace = ExecutionWorkspace::create(
+        manager,
         &request.source_root,
         &request.execution_root,
         &target,
@@ -89,13 +116,17 @@ pub fn prepare_execution_workspace<R: CommandRunner>(
 
     let apply = (|| -> Result<()> {
         if let Some(patch) = &request.staged_patch {
-            manager.validate_staged_base(&detached.path, detached.commit.as_str(), &patch.base)?;
-            manager.apply_staged_patch(&detached.path, patch)?;
+            manager.validate_staged_base(
+                &workspace.root,
+                workspace.commit.as_str(),
+                &patch.base,
+            )?;
+            manager.apply_staged_patch(&workspace.root, patch)?;
         }
         Ok(())
     })();
     if let Err(action_error) = apply {
-        let cleanup = manager.remove_worktree(&request.source_root, &detached.path);
+        let cleanup = cleanup_execution_workspace(manager, &workspace);
         return match cleanup {
             Ok(()) => Err(action_error),
             Err(cleanup_error) => Err(anyhow::anyhow!(
@@ -104,20 +135,18 @@ pub fn prepare_execution_workspace<R: CommandRunner>(
         };
     }
 
-    Ok(ExecutionWorkspace {
-        source_root: request.source_root.clone(),
-        root: detached.path,
-        commit: detached.commit,
-        owned: true,
-    })
+    Ok(workspace)
 }
 
 pub fn cleanup_execution_workspace<R: CommandRunner>(
     manager: &mut RepositoryManager<R>,
     workspace: &ExecutionWorkspace,
 ) -> Result<()> {
-    if workspace.owned {
-        manager.remove_worktree(&workspace.source_root, &workspace.root)?;
+    if let Some(owner) = &workspace.owner {
+        owner.verify(&workspace.root)?;
+        manager
+            .remove_worktree(&workspace.source_root, &workspace.root)
+            .with_context(|| format!("remove checkout {}", workspace.root.display()))?;
     }
     Ok(())
 }

@@ -671,7 +671,6 @@ impl<R: CommandRunner> RepositoryManager<R> {
             None,
         );
         self.run_checked(&add, "create detached execution worktree")?;
-        self.prune_worktrees(source_root);
         Ok(DetachedWorktree {
             path: worktree.to_path_buf(),
             commit: commit.clone(),
@@ -685,12 +684,12 @@ impl<R: CommandRunner> RepositoryManager<R> {
                 OsString::from("worktree"),
                 OsString::from("remove"),
                 OsString::from("--force"),
+                OsString::from("--"),
                 worktree.as_os_str().to_owned(),
             ],
             None,
         );
         self.run_checked(&remove, "remove execution worktree")?;
-        self.prune_worktrees(source_root);
         Ok(())
     }
 
@@ -824,11 +823,6 @@ impl<R: CommandRunner> RepositoryManager<R> {
         }
         let sha = output_text(&output.stdout, "resolved repository commit")?;
         Ok(Some(CommitSha::parse(sha.trim())?))
-    }
-
-    fn prune_worktrees(&mut self, source_root: &Path) {
-        let prune = self.git_request(source_root, ["worktree", "prune"], None);
-        let _ = self.runner.run(&prune);
     }
 
     fn git_request<I, S>(&self, root: &Path, args: I, stdin: Option<Vec<u8>>) -> CommandRequest

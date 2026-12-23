@@ -1808,7 +1808,7 @@ fn main() -> ExitCode {
             } else {
                 command_reporter().fail_active("Command stopped", &format!("{error:#}"));
             }
-            ExitCode::FAILURE
+            az_cli::fleet::runtime::failure_exit_code(&error)
         }
     }
 }

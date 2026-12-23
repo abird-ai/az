@@ -187,7 +187,7 @@ impl RepositoryCommands {
     }
 
     /// Every native operation shares the supplied runner; no per-command TTL.
-    /// Scope checks stop swallowed prune/capture errors becoming a result.
+    /// Scope checks stop swallowed capture errors becoming a result.
     pub fn with_repository<T>(
         &self,
         runner: &mut Runner,

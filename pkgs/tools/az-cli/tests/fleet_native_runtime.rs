@@ -151,7 +151,7 @@ set -eu
 printf '%s\n' "$*" >> "$NATIVE_FLEET_NIX_LOG"
 case "$*" in
   *'.#nixbot.deployDependencies'*) printf '{}\n' ;;
-  *'--file '*'hosts/nixbot.nix'*) printf '%s\n' '{"hosts":{"app":{}}}' ;;
+  *'--file '*'hosts/nixbot.nix'*) printf '%s\n' "$FLEET_TEST_INVENTORY" ;;
   *'.#nixbot.plans --apply builtins.attrNames') printf '%s\n' '["app"]' ;;
   *'.#nixbot.plans.app.drvPath') printf '%s\n' '/nix/store/aaaaaaaa-system.drv' ;;
   'build '*) printf '%s\n' '/nix/store/aaaaaaaa-system' ;;
@@ -161,6 +161,11 @@ esac
     )
     .unwrap();
 
+    let alias = az_cli::fleet::system_identity::local_kernel_host_aliases()
+        .into_iter()
+        .next()
+        .unwrap();
+    let inventory = serde_json::json!({"hosts": {"app": {"resourceId": alias}}}).to_string();
     for (name, program, prefix) in [
         ("compat", env!("CARGO_BIN_EXE_nixbot"), [].as_slice()),
         ("canonical", env!("CARGO_BIN_EXE_az"), ["fleet"].as_slice()),
@@ -192,8 +197,13 @@ esac
                     "app",
                     "--build-host",
                     "local",
-                    "--route=default",
+                    if case == "managed" {
+                        "--route=auto"
+                    } else {
+                        "--route=default"
+                    },
                 ])
+                .env("FLEET_TEST_INVENTORY", &inventory)
                 .arg("--repo-path")
                 .arg(&mirror)
                 .arg("--repo-url")
@@ -228,6 +238,12 @@ esac
                 assert!(!log.exists(), "invalid inputs must not reach Nix");
             } else {
                 assert!(output.status.success(), "{name}/{case}: {stderr}");
+                let banner = if case == "managed" {
+                    "Route: default (auto: managed self=app)"
+                } else {
+                    "Route: default (--route)"
+                };
+                assert_eq!(stderr.matches(banner).count(), 1, "{stderr}");
                 let commands = fs::read_to_string(&log).unwrap();
                 assert!(commands.contains("/repo/hosts/nixbot.nix"), "{commands}");
                 assert!(!commands.contains("override.nix"), "{commands}");
@@ -307,6 +323,8 @@ esac
         )
         .env("AZ_NIX", &nix)
         .env("NATIVE_FLEET_NIX_LOG", &log)
+        .env("NIXBOT_EXECUTOR_KIND", "developer")
+        .env_remove("NIXBOT_ROUTE")
         .env_remove("AZ_CONFIG_OVERRIDE")
         .env_remove("NIXBOT_CONFIG_OVERRIDE_PATH")
         .env("NIXBOT_RUNTIME_WORK_ROOT", temporary.path().join("runtime"))
@@ -326,6 +344,11 @@ esac
         String::from_utf8_lossy(&output.stderr)
     );
     let progress = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(
+        progress.matches("Route: cf (auto: developer)").count(),
+        1,
+        "{progress}"
+    );
     assert!(progress.contains("● Build systems · 1 host"), "{progress}");
     assert!(progress.contains("✓ Build systems · 1 host"), "{progress}");
     assert!(progress.contains("Summary · build · success"), "{progress}");
@@ -616,12 +639,13 @@ esac
             "app",
             "--config",
             "hosts.nix",
-            "--no-override",
             "--use-repo-script",
             "--build-host",
             "local",
             "--dry",
         ])
+        .env_remove("AZ_CONFIG_OVERRIDE")
+        .env_remove("NIXBOT_CONFIG_OVERRIDE_PATH")
         .env_remove("NIXBOT_SKIP_GLOBAL_LOCK")
         .env(
             "NIXBOT_HOST_LOCAL_LOCK_PATH",
@@ -671,6 +695,8 @@ esac
         .unwrap();
     assert!(reexec.contains("/repo"), "{reexec}");
     assert!(reexec.contains("--use-repo-script"), "{reexec}");
+    // No sibling at invocation: the child must not rediscover one.
+    assert!(reexec.contains("--no-override"), "{reexec}");
     assert!(reexec.contains("nixbot=<unset>"), "{reexec}");
     assert!(reexec.contains("executor=developer"), "{reexec}");
     assert!(
@@ -2399,6 +2425,12 @@ exit 0
 
 /// Real native workflow, with only the builder, target and local Nix substituted.
 fn remote_distribution_command(root: &Path, action: &str, peer_ssh: &str) -> Command {
+    let mut command = distribution_command(root, action, peer_ssh);
+    command.args(["--no-override", "--build-host=builder"]);
+    command
+}
+
+fn distribution_command(root: &Path, action: &str, peer_ssh: &str) -> Command {
     let repository = root.join("repository");
     let tools = root.join("tools");
     fs::create_dir_all(&repository).unwrap();
@@ -2424,7 +2456,7 @@ printf '%s\n' "$*" >> "$NATIVE_FLEET_NIX_LOG"
 case "$*" in
   *'.#nixbot.deployDependencies'*) printf '{}\n' ;;
   *'--file '*'hosts.nix'*)
-    printf '{"hosts":{"app":{"target":"app.invalid","user":"root","port":2222,"operatorUser":"operator","knownHosts":"app.invalid ssh-ed25519 AAAA","groups":["all"]},"builder":{"target":"builder.invalid","knownHosts":"builder.invalid ssh-ed25519 AAAA"}},"config":%s}\n' "$FLEET_CONFIG"
+    printf '{"hosts":{"app":%s,"builder":{"target":"builder.invalid","knownHosts":"builder.invalid ssh-ed25519 AAAA"}},"config":%s}\n' "$FLEET_APP" "$FLEET_CONFIG"
     ;;
   *'.#. --apply outputs:'*)
     test "${TRANSITIONS:-}" != broken || exit 1
@@ -2433,6 +2465,7 @@ case "$*" in
   *'.#nixbot.plans.app.drvPath') printf '%s\n' '/nix/store/aaaaaaaa-system.drv' ;;
   *'.#nixosConfigurations.app.config.boot.isContainer') printf 'true\n' ;;
   'copy --to ssh-ng://root@builder.invalid /nix/store/aaaaaaaa-system.drv') ;;
+  'build --print-out-paths '*) printf '%s\n' "$CLOSURE" ;;
   'copy '*) exec "$FIXTURE/relay-copy" "$@" ;;
   *) echo "unexpected nix argv: $*" >&2; exit 91 ;;
 esac
@@ -2478,14 +2511,16 @@ esac
     let mut command = Command::new(env!("CARGO_BIN_EXE_nixbot"));
     command
         .current_dir(&repository)
-        .args([
-            action,
-            "--host=app",
-            "--config=hosts.nix",
-            "--no-override",
-            "--build-host=builder",
-        ])
+        .args([action, "--host=app", "--config=hosts.nix"])
         .env_clear()
+        .env(
+            "FLEET_APP",
+            serde_json::json!({
+                "target":"app.invalid", "user":"root", "port":2222, "operatorUser":"operator",
+                "knownHosts":"app.invalid ssh-ed25519 AAAA", "groups":["all"]
+            })
+            .to_string(),
+        )
         .env("HOME", root)
         .env("PATH", path)
         .env("FIXTURE", root)
@@ -2824,6 +2859,250 @@ esac
                 "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-nixos-system-app"
             );
         }
+    }
+}
+
+#[test]
+fn reexec_parent_forwards_stdin_waits_and_returns_the_child_status() {
+    let temp = tempdir();
+    let root = temp.path();
+    let mut command = distribution_command(root, "prepare", "#!/bin/sh\nexit 99\n");
+    write_executable(
+        &root.join("tools/nix"),
+        r#"#!/bin/sh
+set -eu
+case "$*" in 'run .#nixbot -- prepare '*' --no-override '*) ;; *) exit 91 ;; esac
+test "$NIXBOT_REEXECED_FROM_REPO" = 1
+test "$PWD" = "$NIXBOT_REPO_WORKTREE_ROOT"
+test "$NIXBOT_REPO_ROOT" = "$FIXTURE/repository"
+test -z "${NIXBOT_RUNTIME_WORK_DIR+x}${NIXBOT_RUNTIME_DIAG_DIR+x}"
+test -f .git
+IFS= read -r payload
+printf '%s:%s\n' "$payload" "$PWD" >> "$FIXTURE/child"
+exit 23
+"#,
+    )
+    .unwrap();
+    let input = root.join("input");
+    fs::write(&input, "payload\n").unwrap();
+    let output = command
+        .arg("--use-repo-script")
+        .env("TMPDIR", root)
+        .env("NIXBOT_RUNTIME_WORK_DIR", root.join("unused-work"))
+        .env("NIXBOT_RUNTIME_DIAG_DIR", root.join("unused-diag"))
+        .stdin(fs::File::open(input).unwrap())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(23), "{output:?}");
+    let log = fs::read_to_string(root.join("child")).unwrap();
+    assert_eq!(log.lines().count(), 1);
+    let checkout = Path::new(log.trim_end().strip_prefix("payload:").unwrap());
+    assert!(checkout.starts_with(root));
+    assert!(!checkout.parent().unwrap().exists());
+    assert_eq!(
+        git(
+            &root.join("repository"),
+            &["worktree", "list", "--porcelain"]
+        )
+        .matches("worktree ")
+        .count(),
+        1
+    );
+}
+
+#[test]
+fn checkout_cleanup_preserves_git_refusals_and_replaced_directories() {
+    for mode in ["local", "reexec", "replaced"] {
+        let temp = tempdir();
+        let root = temp.path();
+        let mut command = distribution_command(root, "prepare", "#!/bin/sh\nexit 99\n");
+        let git_stub = root.join("fixture-git");
+        write_executable(
+            &git_stub,
+            r#"#!/bin/sh
+set -eu
+case "$1 $2" in
+  'worktree add')
+    git "$@"
+    printf '%s\n' "$4" > "$FIXTURE/checkout"
+    exit 0 ;;
+  'worktree remove'|'worktree prune')
+    printf '%s\n' "$2" >> "$FIXTURE/cleanup"
+    exit 42 ;;
+esac
+exec git "$@"
+"#,
+        )
+        .unwrap();
+        write_executable(
+            &root.join("tools/nix"),
+            r#"#!/bin/sh
+set -eu
+IFS= read -r checkout < "$FIXTURE/checkout"
+case "$checkout" in "$FIXTURE"/*/repo) ;; *) exit 91 ;; esac
+if [ "$MODE" = replaced ]; then
+    mv "$checkout" "$FIXTURE/original"
+    mkdir "$checkout"
+fi
+printf keep > "$checkout/sentinel"
+exit 23
+"#,
+        )
+        .unwrap();
+        if mode != "local" {
+            command.arg("--use-repo-script");
+        }
+        let output = command
+            .env("MODE", mode)
+            .env("TMPDIR", root)
+            .env("AZ_GIT", git_stub)
+            .output()
+            .unwrap();
+        if mode == "local" {
+            assert!(!output.status.success());
+        } else {
+            assert_eq!(output.status.code(), Some(23), "{output:?}");
+        }
+        let path = fs::read_to_string(root.join("checkout")).unwrap();
+        let checkout = Path::new(path.trim_end());
+        assert!(checkout.starts_with(root));
+        assert!(checkout.join("sentinel").is_file(), "{mode}: {output:?}");
+        let cleanup = fs::read_to_string(root.join("cleanup")).unwrap_or_default();
+        assert_eq!(cleanup, if mode == "replaced" { "" } else { "remove\n" });
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("cleanup"),
+            "{output:?}"
+        );
+    }
+}
+
+#[test]
+fn prepare_preserves_multiline_transport_inputs_at_the_ssh_boundary() {
+    let temp = tempdir();
+    let root = temp.path();
+    let known = "app.invalid ssh-ed25519 AAAA\napp.invalid ssh-rsa BBBB\n\n";
+    let proxy = "  exec tunnel \\\n  --host %h\t--port %p\n";
+    let mut command = distribution_command(
+        root,
+        "prepare",
+        r#"#!/bin/sh
+set -eu
+for arg do
+  case "$arg" in
+    ProxyCommand=*) printf '%s' "${arg#*=}" > "$FIXTURE/proxy" ;;
+    UserKnownHostsFile="$FIXTURE"/runtime/*) cp "${arg#*=}" "$FIXTURE/observed-hosts" ;;
+  esac
+done
+echo 'Connection timed out' >&2
+exit 255
+"#,
+    );
+    let output = command
+        .arg("--build-host=local")
+        .env("FLEET_APP", serde_json::json!({
+            "target": "app.invalid", "port": 2222, "proxyJump": null, "proxyCommand": proxy, "skip": false
+        }).to_string())
+        .env("FLEET_CONFIG", serde_json::json!({"hostDefaults": {"knownHosts": known}}).to_string())
+        .output().unwrap();
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("Connection timed out"), "{stderr}");
+    assert_eq!(
+        fs::read_to_string(root.join("observed-hosts")).unwrap(),
+        known
+    );
+    assert_eq!(
+        fs::read_to_string(root.join("proxy")).unwrap(),
+        "  exec tunnel \\\n  --host app.invalid\t--port 2222\n"
+    );
+}
+
+#[test]
+fn route_hints_require_target_transport_evidence_on_direct_and_relay_copies() {
+    for local in [true, false] {
+        let temp = tempdir();
+        let root = temp.path();
+        let mut command = distribution_command(root, "prepare", "#!/bin/sh\ncat >/dev/null\n");
+        write_executable(
+            &root.join("relay-copy"),
+            r#"#!/bin/sh
+set -eu
+printf '%s\n' "$DIAGNOSTIC" >&2
+exit 255
+"#,
+        )
+        .unwrap();
+        if local {
+            command.arg("--build-host=local");
+        } else {
+            command.args([
+                "--build-host=builder",
+                "--build-host-deploy-mode=local-copy",
+                "--build-cache-url=http://cache.invalid",
+            ]);
+        }
+        for (diagnostic, hint) in [
+            ("error: writing to file: No space left on device", false),
+            ("Connection closed by remote host", true),
+        ] {
+            let result = command.env("DIAGNOSTIC", diagnostic).output().unwrap();
+            let stderr = String::from_utf8_lossy(&result.stderr);
+            assert!(!result.status.success(), "{stderr}");
+            assert_eq!(
+                stderr.matches("cannot reach app").count(),
+                usize::from(hint),
+                "local={local}: {stderr}"
+            );
+            assert_eq!(stderr.contains("route cf is unavailable"), hint, "{stderr}");
+            assert!(!stderr.contains("try --route=default"), "{stderr}");
+        }
+        let log = fs::read_to_string(root.join("nix.log")).unwrap();
+        assert_eq!(
+            log.matches("--to ssh-ng://root@app.invalid").count(),
+            2,
+            "{log}"
+        );
+        assert_eq!(log.contains("--from http://cache.invalid"), !local, "{log}");
+    }
+}
+
+#[test]
+fn route_hints_only_offer_overrides_to_direct_developers() {
+    let temp = tempdir();
+    let mut command = distribution_command(
+        temp.path(),
+        "prepare",
+        "#!/bin/sh\ncat >/dev/null\necho 'Connection timed out' >&2\nexit 255\n",
+    );
+    command.args(["--build-host=local", "--route=cf"]).env(
+        "FLEET_APP",
+        serde_json::json!({
+            "target":"app.invalid", "operatorUser":"operator", "routes":{"cf":"app.example"},
+            "knownHosts":"app.example ssh-ed25519 AAAA"
+        })
+        .to_string(),
+    );
+    for (kind, skip, suggest_override) in [
+        ("developer", false, true),
+        ("managed", false, false),
+        ("developer", true, false),
+    ] {
+        if skip {
+            command.arg("--no-override");
+        }
+        let output = command.env("NIXBOT_EXECUTOR_KIND", kind).output().unwrap();
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(!output.status.success(), "{stderr}");
+        assert!(
+            stderr.contains("cannot reach app; cf via app.example (--route)"),
+            "{stderr}"
+        );
+        assert!(stderr.contains("try --route=default"), "{stderr}");
+        assert_eq!(
+            stderr.contains("config.route = \"default\""),
+            suggest_override,
+            "{stderr}"
+        );
     }
 }
 

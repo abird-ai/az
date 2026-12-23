@@ -257,27 +257,34 @@ fn native_errors_keep_observed_status_without_dumping_private_stderr() {
 }
 
 #[test]
-fn ignored_native_prune_uncertainty_cannot_escape_scope_or_start_another_command() {
+fn ignored_checkout_uncertainty_cannot_escape_scope_or_start_another_command() {
     let revision = format!("{}\n", "a".repeat(40));
     let mut capture = Fake::new(vec![
         output(0, revision.as_bytes()),
-        output(0, b""),
         Err(anyhow::anyhow!("uncertain capture")),
     ]);
     let error = policy()
         .with_capture(&mut capture, |manager| {
-            let worktree = manager.create_detached_worktree(
-                Path::new("/source"),
-                Path::new("/execution"),
-                patch().base.as_str(),
-            )?;
+            assert!(
+                manager
+                    .create_detached_worktree(
+                        Path::new("/source"),
+                        Path::new("/execution"),
+                        patch().base.as_str(),
+                    )
+                    .is_err()
+            );
             assert!(manager.ensure_clean(Path::new("/source"), false).is_err());
-            Ok(worktree)
+            Ok(())
         })
         .unwrap_err();
     assert!(error.to_string().contains("unresolved"));
-    assert_eq!(capture.seen.len(), 3);
-    assert_eq!(capture.seen[2].args, args(&["worktree", "prune"]));
+    assert_eq!(capture.seen.len(), 2);
+    assert!(
+        capture.seen[1]
+            .args
+            .starts_with(&args(&["worktree", "add"]))
+    );
 }
 
 #[test]

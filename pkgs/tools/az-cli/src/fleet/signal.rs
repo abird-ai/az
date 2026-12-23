@@ -13,6 +13,7 @@ use super::orchestration::{
 
 static SIGNAL_RUNTIME: OnceLock<Arc<SignalCoordinator>> = OnceLock::new();
 static SIGNAL_WRITE_FD: AtomicI32 = AtomicI32::new(-1);
+static LAST_SIGNAL: AtomicI32 = AtomicI32::new(0);
 // Hard escalation must not depend on the coordinator thread: that thread and
 // the graceful path may themselves be blocked. The worker resets this counter
 // after the bounded double-signal window when it remains healthy.
@@ -255,6 +256,16 @@ pub fn check_interrupted() -> Result<()> {
     Ok(())
 }
 
+/// Read-only listings have no active deploys or confirmation window. A short
+/// evaluation can finish before the coordinator has drained its signal pipe.
+pub(super) fn check_listing_interruption() -> Result<()> {
+    let signal = LAST_SIGNAL.load(Ordering::Relaxed);
+    if signal != 0 {
+        return Err(Interrupted::from_status(128 + signal).into());
+    }
+    Ok(())
+}
+
 fn signal_loop(read_fd: RawFd, coordinator: Arc<SignalCoordinator>) {
     let mut last_termination = None;
     loop {
@@ -317,6 +328,7 @@ extern "C" fn signal_handler(signal: i32) {
     if fd < 0 {
         return;
     }
+    LAST_SIGNAL.store(signal, Ordering::Relaxed);
     if matches!(signal, libc::SIGINT | libc::SIGTERM) {
         let previous = TERMINATION_SIGNAL_COUNT.fetch_add(1, Ordering::AcqRel);
         if previous >= 2 {

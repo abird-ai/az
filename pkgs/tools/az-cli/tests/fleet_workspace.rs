@@ -75,7 +75,7 @@ fn local_execution_uses_an_isolated_detached_worktree_and_cleans_it() {
     );
     assert!(identity.diagnostic().contains(&head));
     assert_eq!(workspace.root, execution);
-    assert!(workspace.owned);
+    assert!(workspace.is_owned());
     assert_eq!(git(&workspace.root, &["rev-parse", "HEAD"]), head);
     assert!(
         !git_command()
@@ -218,7 +218,7 @@ fn inherited_execution_tree_is_never_removed_or_resynchronized() {
         },
     )
     .unwrap();
-    assert!(!workspace.owned);
+    assert!(!workspace.is_owned());
     assert_eq!(workspace.commit.as_str(), head);
     cleanup_execution_workspace(&mut manager, &workspace).unwrap();
     assert_eq!(
