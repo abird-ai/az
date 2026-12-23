@@ -62,51 +62,9 @@
       directory = "infra/api";
     };
   };
-  config = selected.repo.config {
-    shared = {};
-    families.test = selected.stack.config.family {
-      accountData = {
-        rawUserdata = {};
-        rawGroupData = {};
-      };
-      defaults = {
-        org = "test";
-        identitySuffix = "example.test";
-        fabric.addressBases.ipv4 = "10.10";
-        secrets.directory = "/fixture/secrets";
-        secrets.labelRoot = "fixture/secrets";
-      };
-      stackDefinitions.demo = {
-        env = "test";
-        domain = "example.test";
-        internalDomain = "example.internal";
-        activeEndpointGroup = "live";
-        enableExternalConnectors = false;
-        network = {
-          subnetId = 1;
-          priority = 1;
-        };
-        instances.proxy = {};
-        endpointGroups.live.weight = 1;
-        tunnels = {};
-        deployment = deployment;
-      };
-      placementScopes.demo-live = {
-        stack = "demo";
-        placement = "live";
-      };
-      registryFor = _: {
-        roles.proxy = {
-          host = "web";
-          octet = 20;
-        };
-        services = {};
-        domains = {};
-        limits = {};
-        tunnelDomains = [];
-      };
-    };
-    families.other = selected.stack.config.prebuiltFamily {stacks.other.name = "other";};
+  config = import (sources.fixture "repository" + "/fleet.nix") {
+    ab = selected;
+    deployment = deployment;
   };
   withFleet = attrs:
     selected.mkFlake (consumerArgs
@@ -131,11 +89,11 @@ in
   assert !(consumer ? nixosConfigurations || consumer ? formatter || consumer ? nixbot || consumer ? az);
   assert !((withFleet {}).az ? fleet);
   assert projected.az ? serviceBindingsFor && projected.nixbot ? plans;
-  assert !(config.scopeStacks.demo-live ? deployment);
+  assert !(config.scopeStacks.production-live ? deployment);
   assert projected.az.fleet
   == {
     schemaVersion = 1;
-    stacks.demo = deployment;
+    stacks.production = deployment;
   };
   assert (selected.forPkgs {pkgs = pkgs;}).repo.root == repository.root;
   assert consumer.checks.${system}.local.drvPath == pkgs.hello.drvPath;

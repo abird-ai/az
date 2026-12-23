@@ -143,27 +143,28 @@
     })
     (builtins.filter (familyName: validatedFamilies.${familyName} ? fabric) familyNames)
   );
-  result = {
-    # Export only declared graphs from canonical owners, never placement aliases.
-    deployment = {
-      schemaVersion = 1;
-      stacks = builtins.listToAttrs (map (name: {
-          name = name;
-          value = stacks.${name}.deployment;
-        })
-        (builtins.filter (name: stacks.${name} ? deployment) (builtins.attrNames stacks)));
+  # Deployment owners are canonical stacks, never placement aliases.
+  deployment = import ./deployment.nix {inherit validation;} (
+    builtins.listToAttrs (map (name: {
+        name = name;
+        value = stacks.${name}.deployment;
+      })
+      (builtins.filter (name: stacks.${name} ? deployment) (builtins.attrNames stacks)))
+  );
+  result =
+    deployment
+    // {
+      inherit
+        fabrics
+        materializeScopeStacks
+        projections
+        scopeDefinitions
+        scopeOwners
+        scopeStacks
+        shared
+        stacks
+        ;
     };
-    inherit
-      fabrics
-      materializeScopeStacks
-      projections
-      scopeDefinitions
-      scopeOwners
-      scopeStacks
-      shared
-      stacks
-      ;
-  };
 in
   assert require (builtins.isAttrs shared) "repository shared data must be an attribute set";
   assert require (builtins.isAttrs families && families != {}) "at least one config family is required";

@@ -1006,6 +1006,7 @@ in
     "buildSet"
     "config"
     "dependencies"
+    "deployment"
     "fabric"
     "ingress"
     "mk"
@@ -1019,7 +1020,7 @@ in
     "tunnels"
     "units"
   ];
-  assert builtins.removeAttrs stackComponent ["accounts" "buildSet" "config" "fabric" "ingress" "mk" "mkBase" "phase" "registry" "secrets" "servicePolicy" "serviceStack" "tunnels" "units"] == expected.stack;
+  assert builtins.removeAttrs stackComponent ["accounts" "buildSet" "config" "deployment" "fabric" "ingress" "mk" "mkBase" "phase" "registry" "secrets" "servicePolicy" "serviceStack" "tunnels" "units"] == expected.stack;
   assert stackComponent.tunnels.kinds == ["cloudflare" "rathole"];
   assert builtins.attrNames stackComponent.tunnels.podman == ["policy" "projection"];
   assert stackComponent.accounts.userHasGroup "admins" {groups = ["admins"];};

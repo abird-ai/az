@@ -59,5 +59,6 @@ in {
     optional = [];
   };
 
+  deployment = import ./deployment.nix {inherit validation;};
   inherit accounts buildSet config fabric ingress mk mkBase phase registry secrets servicePolicy serviceStack tunnels units;
 }

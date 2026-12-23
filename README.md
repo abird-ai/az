@@ -112,6 +112,98 @@ outputs = inputs @ {az, ...}:
   [local execution](pkgs/tools/az-cli/README.md#run-a-local-deployment). Each
   write needs a separate grant; a selected import is check-only.
 
+### Inspect infrastructure bindings
+
+The [consumer check](lib/tests/deployment-bindings.nix) projects a site, shared
+storage, a cluster reference and public routes through the same repository fold.
+Plain v1 targets need none of this. For richer declarations, add these fields to
+the **owning** Terraform targets, not to a standalone manifest:
+
+```nix
+{
+  platform.deployment.targets.storage = {
+    type = "terraform";
+    directory = "tf/storage";
+    provider = "edge-prod";
+    outputs = { bucket = "string"; ready = "bool"; };
+    readiness = "ready";
+    provides.assets = {
+      kind = "bucket";
+      output = "bucket";
+      native = true;
+      operations.read."production/website" = {
+        identity = "site";
+        policy = "read-assets";
+      };
+    };
+  };
+
+  production.deployment.targets.website = {
+    type = "terraform";
+    directory = "tf/site";
+    provider = "edge-prod";
+    services = ["site" "static-assets"];
+    bindings.assets = {
+      resource = { scope = "platform"; name = "assets"; kind = "bucket"; };
+      operation = "read";
+    };
+  };
+}
+```
+
+- An offer adds a resource selector on the whole owner. Existing `resources` and
+  `services` labels select work but grant no operation. Use a string
+  `resource = "platform/assets"; kind = "bucket";` equivalently. Bare names stay
+  local; placement aliases never own exports.
+- The producer declares each supported operation and exact consumer, with
+  nonsecret identity and policy references. Provider IDs identify instances, not
+  vendors. A binding defaults to the consumer's instance; specify `provider` to
+  expect another. Native bindings cannot cross instances.
+- Terraform offers require a string export and boolean readiness output. The
+  fold derives `inputs.assets` from the owner. Use native references within one
+  root. A NixOS offer instead adds the whole host to `requires`, without
+  fabricating an output or claiming that the application is ready. For a
+  consumed-only resource, use `deployment.external.NAME` with `provider` instead
+  of `output`. It has no target, selector or invented value. Inspect
+  `config.deploymentBindings."production/website".assets` for the resolved
+  contract; a null owner means unresolved external work.
+- A family stack can use `deployment = {publicDomains}: ...` to bind its
+  existing domain records. `ab.stack.deployment.httpsRoute` and `publicCname`
+  construct bindings for whole-host HTTPS and below-apex public CNAME records.
+  They check ownership and declared interfaces, not actual DNS, TLS or endpoint
+  values.
+- Nonempty capability declarations make the entire `config.deployment`
+  **inspection-only**. Export it intact. The v1 graph shows dependencies, not
+  runtime grants, credentials or evidence of readiness. It cannot enforce
+  external prerequisites or workload policy. No new executor or inventory.
+
+### Route a host-backed website
+
+In the owning stack, use the
+[website resolver](ab/services/websites/README.md#routing-and-access) and the
+same public domain on both sides. These are fields on an existing NixOS proxy
+and Terraform edge target in `production`:
+
+```nix
+{
+  proxy.provider = "hosts";
+  proxy.provides.manual = ab.stack.deployment.websiteOrigin {
+    domain = publicDomains.docs;
+    origin = websites.publishedOrigins.manual;
+    grants."production/edge" = { identity = "edge"; policy = "tls"; };
+  };
+  edge.bindings.manual = ab.stack.deployment.httpsRoute {
+    domain = publicDomains.docs;
+    origin = "manual";
+    provider = "hosts";
+  };
+}
+```
+
+The offer requires the exact canonical HTTPS host on the default port. Its
+`requiredClaim` rules out a missing or remapped route. Only `route` is offered:
+forwarding HTTP does not authorize API operations, model use or tool calls.
+
 ### Standalone consumers
 
 Use `ab = inputs.az.lib;` for named resources before binding a package set.

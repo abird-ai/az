@@ -23,6 +23,7 @@ in
     };
     external-core-package = check ./external-core-package.nix;
     external-repo = import ./external-repo.nix {inherit ab inputs pkgs;};
+    deployment-bindings = import ./deployment-bindings.nix {inherit ab cli pkgs;};
     external-runtime = check ./external-runtime.nix;
     external-services = check ./external-services.nix;
     external-stack = check ./external-stack.nix;
