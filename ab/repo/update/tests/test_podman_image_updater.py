@@ -1052,6 +1052,98 @@ class PodmanImageUpdaterTest(unittest.TestCase):
             self.assertTrue(any("conflicting held and automatic uses" in error for error in errors))
             self.assertNotIn(selected, [edit.path for edit in edits])
 
+            # The deployment, not the tracked template, identifies a held service.
+            web = instances["web"]
+            web["source"] = shared_manifest.replace("  app:", "  renamed:")
+            web["imageUpdateHolds"] = {"renamed": "review first"}
+            with self.assertRaisesRegex(ValueError, "rendered images"):
+                build_inventory(sources, root)
+            web["source"] = shared_manifest
+            with self.assertRaisesRegex(ValueError, "cannot resolve held image"):
+                build_inventory(sources, root)
+            web["imageUpdateHolds"] = {}
+            sources["edge"]["imageInputs"] = {"framework": {"root": str(store)}}
+            with self.assertRaisesRegex(ValueError, "invalid input image manifest"):
+                build_inventory(sources, root)
+
+            selected.write_text(manifest + f"    image: {ref}\n")
+            with self.assertRaisesRegex(ValueError, "duplicate service image"):
+                build_inventory({}, root)
+
+    def test_input_manifest_is_reported_but_only_the_local_use_is_edited(self):
+        ref = "registry.example/web:1.0"
+        template = f"services:\n  web:\n    image: {ref}\n    ports: ['@port@:80']\n"
+        rendered = template.replace("@port@", "8080")
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory) / "consumer"
+            root.mkdir()
+            upstream = root.parent / "framework"
+            upstream.mkdir()
+            manifest = upstream / "compose.yaml"
+            manifest.write_text(template)
+            module = root / "host.nix"
+            module.write_text(f'other = "{ref}";\n')
+            local = root / "local.nix"
+            local.write_text(f'image = "{ref}";\n')
+            external = {"sourcePath": str(manifest), "source": rendered}
+            host = {
+                "repoSource": str(root),
+                "imageInputs": {"framework": {"root": str(upstream), "rev": "abc"}},
+                "definitions": [
+                    {"file": str(module), "instances": {"app": ["remote", "held"]}},
+                    {"file": str(local), "instances": {"app": ["local"]}},
+                ],
+                "podmanSources": {"app": {
+                    "remote": external,
+                    "held": {**external, "imageUpdateHolds": {"web": "review"}},
+                    "local": {"source": rendered},
+                }},
+            }
+            contexts, files = podman_image_updater.build_inventory({"edge": host}, root)
+            checks = {ref: podman_image_updater.ImageCheck(ref, "web", "1.0", "1.1", "update")}
+            with mock.patch("builtins.print") as output:
+                print_inventory(contexts, checks, False)
+            report = "\n".join(call.args[0] for call in output.call_args_list)
+            self.assertIn("1.0 -> 1.1", report)
+            self.assertEqual(report.count("[input: framework@abc]"), 2)
+            self.assertIn("[held: review]", report)
+            edits, originals, errors = plan_updates(contexts, files, checks)
+            self.assertEqual(errors, [])
+            self.assertEqual([edit.path for edit in edits], [local])
+            self.assertEqual(set(originals), {local})
+
+            replica = {**host, "hostName": "edge"}
+            with self.assertRaisesRegex(ValueError, "duplicate image instance"):
+                podman_image_updater.build_inventory({"edge": host, "replica": replica}, root)
+
+            # Missing local and unrecognized external paths must not fall back
+            # to a matching literal in the importing module.
+            for path in (root / "missing.yaml", root.parent / "unknown" / "compose.yaml"):
+                with self.subTest(path=path):
+                    external["sourcePath"] = str(path)
+                    contexts, files = podman_image_updater.build_inventory({"edge": host}, root)
+                    edits, _, errors = plan_updates(contexts, files, checks)
+                    self.assertEqual([edit.path for edit in edits], [local])
+                    self.assertIn("no local owning source file", errors[0])
+
+    def test_input_manifest_requires_one_owner_and_matching_literal_pins(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            manifest = root / "compose.yaml"
+            manifest.write_text("services:\n  web:\n    image: example/web:1\n")
+            source = {"sourcePath": str(manifest), "source": "services:\n  web:\n    image: example/web:2\n"}
+            host = {
+                "repoSource": str(root.parent / "consumer"),
+                "imageInputs": {"framework": {"root": str(root)}},
+                "podmanSources": {"app": {"web": source}},
+            }
+            with self.assertRaisesRegex(ValueError, "rendered images"):
+                podman_image_updater.collect_images_by_context_and_instance({"edge": host})
+            source["source"] = manifest.read_text()
+            host["imageInputs"]["duplicate"] = {"root": str(root)}
+            with self.assertRaisesRegex(ValueError, "ambiguous image input"):
+                podman_image_updater.collect_images_by_context_and_instance({"edge": host})
+
     def test_plan_updates_exact_image_declaration(self):
         with tempfile.TemporaryDirectory() as directory:
             source_file = pathlib.Path(directory) / "default.nix"

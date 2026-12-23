@@ -59,6 +59,7 @@ class ImageUse:
     ref: str
     service: str = ""
     hold: str = ""
+    input_owner: str = ""
 
 
 @dataclass(frozen=True)
@@ -288,6 +289,47 @@ def reportable_image(image):
     return not image_ref(image).startswith("localhost/nix-local/")
 
 
+def manifest_pins(path, images):
+    pins = {image.service: image.ref for image in images}
+    if len(pins) != len(images):
+        raise ValueError(f"{path}: duplicate service image")
+    return pins
+
+
+def read_manifest_pins(path):
+    return manifest_pins(path, images_from_yaml_text(read_source_text(path)))
+
+
+def input_manifest_owner(host, instance, images):
+    """Only an evaluated input manifest can establish read-only ownership."""
+    source = instance.get("sourcePath")
+    if not source:
+        return ""
+    matches = [
+        (name, info) for name, info in host.get("imageInputs", {}).items()
+        if repo_relative_path(source, info["root"]) is not None
+    ]
+    if not matches:
+        return ""
+    if len(matches) != 1:
+        raise ValueError(f"{source}: ambiguous image input")
+    name, info = matches[0]
+    path = Path(source)
+    root = Path(info["root"])
+    repo = Path(host["repoSource"])
+    if (
+        not name or not root.is_absolute() or not repo.is_absolute()
+        or root.is_relative_to(repo) or repo.is_relative_to(root)
+        or path.name != "compose.yaml" or path.resolve() != path or not path.is_file()
+    ):
+        raise ValueError(f"{source}: invalid input image manifest")
+
+    # A template may interpolate ports, but must not change or duplicate pins.
+    if read_manifest_pins(path) != manifest_pins(path, images):
+        raise ValueError(f"{source}: rendered images do not match the input manifest")
+    return f"{name}@{info['rev']}" if info.get("rev") else name
+
+
 def collect_images_by_context_and_instance(sources, shared=None):
     contexts = {}
     for host_key, host in sources.items():
@@ -306,24 +348,18 @@ def collect_images_by_context_and_instance(sources, shared=None):
             for instance_name, instance in instances.items():
                 if not isinstance(instance, dict):
                     continue
+                if instance_name in context_instances:
+                    raise ValueError(f"{context}: duplicate image instance {instance_name}")
+                rendered = images_from_source(instance.get("source"), instance.get("imageUpdateHolds"))
+                owner = input_manifest_owner(host, instance, rendered)
                 manifest = repo_relative_path(instance.get("sourcePath"), host.get("repoSource"))
                 if shared is not None and manifest in shared:
-                    holds = instance.get("imageUpdateHolds") or {}
-                    if shared[manifest]:
-                        context_instances[instance_name] = [
-                            ImageUse(image.ref, image.service, holds.get(image.service, ""))
-                            for image in shared[manifest]
-                        ]
-                    continue
-                images = set(
-                    filter(
-                        reportable_image,
-                        images_from_source(
-                            instance.get("source"),
-                            instance.get("imageUpdateHolds"),
-                        ),
-                    )
-                )
+                    if shared[manifest] != manifest_pins(manifest, rendered):
+                        raise ValueError(f"{manifest}: rendered images do not match the shared manifest")
+                images = {
+                    ImageUse(image.ref, image.service, image.hold, owner)
+                    for image in rendered if reportable_image(image)
+                }
                 if images:
                     context_instances[instance_name] = sorted(
                         images,
@@ -392,11 +428,11 @@ def collect_source_files_by_context_and_instance(sources, repo_root):
             for instance_name, instance in instances.items():
                 if not isinstance(instance, dict):
                     continue
-                source_file = local_source_file(
-                    instance.get("sourcePath"), repo_source, repo_root
-                )
-                if source_file is not None:
-                    context_instances[instance_name] = {source_file}
+                # A selected manifest supersedes module locations even when
+                # it is external or missing. Never edit a lookalike host pin.
+                if instance.get("sourcePath") is not None:
+                    source_file = local_source_file(instance["sourcePath"], repo_source, repo_root)
+                    context_instances[instance_name] = {source_file} if source_file else set()
 
     return {
         context: {
@@ -409,6 +445,8 @@ def collect_source_files_by_context_and_instance(sources, repo_root):
 
 
 def build_inventory(sources, repo_root, shared_root=None):
+    # Apply the lock guard's hold resolution rules before planning edits too.
+    held_images(sources)
     owners = collect_source_files_by_context_and_instance(sources, repo_root)
     if shared_root is None:
         return collect_images_by_context_and_instance(sources), owners
@@ -429,10 +467,7 @@ def build_inventory(sources, repo_root, shared_root=None):
         manifest = repo_root / relative
         if not manifest.is_file() or manifest.resolve() != manifest:
             continue
-        shared[relative] = sorted(
-            set(filter(reportable_image, images_from_yaml_text(read_source_text(manifest)))),
-            key=lambda image: (image.ref, image.service),
-        )
+        shared[relative] = read_manifest_pins(manifest)
 
     contexts = collect_images_by_context_and_instance(sources, shared)
     # A shared declaration is not an independent automatic use when a
@@ -446,14 +481,15 @@ def build_inventory(sources, repo_root, shared_root=None):
                     if image.hold:
                         holds.setdefault((path, image.ref, image.service), set()).add(image.hold)
 
-    for relative, images in shared.items():
+    for relative, pins in shared.items():
+        path = repo_root / relative
+        images = [
+            ImageUse(ref, service, "; ".join(sorted(holds.get((path, ref, service), ()))))
+            for service, ref in pins.items() if reportable_image(ref)
+        ]
         if images:
             name = relative.as_posix()
-            path = repo_root / relative
-            contexts.setdefault(shared_context, {})[name] = [
-                ImageUse(image.ref, image.service, "; ".join(sorted(holds.get((path, image.ref, image.service), ()))))
-                for image in images
-            ]
+            contexts.setdefault(shared_context, {})[name] = sorted(images, key=lambda image: (image.ref, image.service))
             owners.setdefault(shared_context, {})[name] = [path]
     return contexts, owners
 
@@ -1124,6 +1160,8 @@ def print_inventory(contexts, checks, color, shared_root=None):
             for image in images:
                 ref = image_ref(image)
                 line = format_image_check(checks[ref], color)
+                if isinstance(image, ImageUse) and image.input_owner:
+                    line = f"{line} [input: {image.input_owner}]"
                 hold = image_hold(image)
                 if hold:
                     line = f"{line} [held: {hold}]"
@@ -1270,7 +1308,7 @@ def plan_updates(contexts, source_files, checks, shared_root=None):
                 if image_hold(image):
                     held.append((check, owners, service, location))
                     continue
-                if check.state != "update":
+                if check.state != "update" or (isinstance(image, ImageUse) and image.input_owner):
                     continue
                 try:
                     spans, tag_only = resolve_pin(check, owners, service)

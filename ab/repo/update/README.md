@@ -140,6 +140,32 @@ child wrappers or locks. It cannot be combined with `--report`. Raw
 `nix flake update` does not run this guard. Shared-only repositories have no
 deployment inventory and use the ordinary Nix update.
 
+### Input-owned image defaults
+
+The deployment query can name inputs per host alongside `repoSource`:
+
+```nix
+imageInputs.az = {
+  root = toString inputs.az.outPath;
+  rev = inputs.az.rev or null;
+};
+```
+
+- Use the evaluated inputs, not a sibling checkout. Project the selected
+  manifest as the instance's `sourcePath` and the rendered Compose as `source`.
+  A path-valued source identifies its own manifest. For rendered templates the
+  Podman instance can supply `imageUpdateManifest = ./compose.yaml;`.
+- A canonical `compose.yaml` under exactly one declared input, separate from the
+  consumer, must match the rendered service names and literal image pins. Port
+  substitution is fine. The same pin check applies to tracked manifests under
+  `sharedRoot`. Duplicate service pins and unresolved holds stop the update.
+- Use a distinct host identity for each replica. Two deployments with the same
+  stack, host, Podman stack and instance cannot share an inventory entry.
+- Reports show `[input: az@REV]` (or `[input: az]` without a revision). These
+  uses keep their version checks and lock holds but receive no local edits. A
+  local use of the same image remains independent. A selected manifest never
+  falls back to a matching literal in the importing module.
+
 ### Replacement safety
 
 Root lock, child-ref and image-pin replacements share `source_files.py`:

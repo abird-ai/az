@@ -77,6 +77,7 @@
   serviceDefaults = {
     backend = null;
     source = null;
+    imageUpdateManifest = null;
     files = {};
     entryFile = null;
     user = null;
@@ -635,6 +636,16 @@
         type = lib.types.nullOr (lib.types.oneOf [lib.types.lines lib.types.attrs lib.types.path]);
         default = serviceDefaults.source;
         description = "Main compose source content. Attrsets are rendered to YAML; strings are copied as-is; paths are used directly.";
+      };
+
+      imageUpdateManifest = lib.mkOption {
+        type = lib.types.nullOr (lib.types.addCheck lib.types.path (path: builtins.baseNameOf path == "compose.yaml"));
+        default = serviceDefaults.imageUpdateManifest;
+        description = ''
+          Original compose.yaml for image updates when source is rendered from
+          a template. Keep image literals unchanged. A path-valued source already
+          identifies its own manifest. Does not affect runtime staging.
+        '';
       };
 
       files = lib.mkOption {
