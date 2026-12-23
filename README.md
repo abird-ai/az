@@ -10,16 +10,160 @@ Use the CLI on its own or compose applications in Nix with `ab`. The goal is to
 grow from one machine to a multi-cloud platform without reorganizing your
 repository around a new tool.
 
-[Quick start](#quick-start) · [Deployment graph](#the-deployment-graph) ·
-[NixOS](#bring-your-own-flake) · [The ab framework](#use-the-framework) ·
-[Architecture](#architecture) · [Roadmap](#implementation-status-and-roadmap) ·
-[Engineering](#engineering)
+[Quick start](#quick-start) · [Several hosts](#deploy-a-group-of-hosts) ·
+[Without Nix](#try-the-graph-without-nix) ·
+[Mixed fleet](#put-it-all-in-one-flake) · [The ab framework](#use-the-framework)
+· [Full Studio fleet](#the-studio-fleet) · [Architecture](#architecture) ·
+[Roadmap](#implementation-status-and-roadmap) · [Engineering](#engineering)
 
 ## Quick start
 
-**What would it take to ship a new version of a website?** The site needs a
-build and a DNS zone. The application team owns the build and the site. The
-platform team owns DNS.
+Studio starts with **one NixOS machine**. Later it adds a database, a worker, a
+staging server and a website on the edge. You can follow the same project all
+the way to a [multi-cloud fleet](#the-studio-fleet), or
+[try the graph without Nix](#try-the-graph-without-nix).
+
+### Bring your own flake
+
+Get the [AZ CLI](#release-downloads), or run `nix shell .#az-cli` from an AZ
+checkout on x86-64 Linux and change to your infrastructure project. If you also
+use Microsoft's Azure CLI, check which `az` is on your path.
+
+Already have `nixosConfigurations.web`? Add **one line** to your flake's
+outputs:
+
+```nix
+az.fleet.hosts.web.target = "web.example.org";
+```
+
+That's the entire AZ configuration. The key `web` selects your NixOS system;
+`web.example.org` is its SSH destination. No AZ flake input, module, agent or
+controller required.
+
+<details>
+<summary>Starting without a flake? Here's the complete flake.nix</summary>
+
+Start with the machine's working NixOS configuration, including its hardware
+imports, in `hosts/web/configuration.nix`. Keep SSH access enabled. Choose the
+Nixpkgs branch and architecture appropriate to that installation.
+
+```nix
+{
+  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+
+  outputs = {nixpkgs, ...}: {
+    nixosConfigurations.web = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [./hosts/web/configuration.nix];
+    };
+
+    az.fleet.hosts.web.target = "web.example.org";
+  };
+}
+```
+
+Run `nix flake lock` for the new project. In a Git repository, track the flake,
+lock and all imported files. Review the system before switching. This deploys to
+an installed machine; it doesn't partition a disk or bootstrap credentials.
+
+</details>
+
+From the trusted, locked project, inspect the selection and evaluate the desired
+system. Nix may fetch inputs. Outside NixOS, set `AZ_NIX` to the absolute path
+of your Nix executable.
+
+```sh
+az fleet graph --flake .
+az fleet plan --flake . --host web
+```
+
+This plan doesn't build or open SSH. It reports the desired system, not what's
+running. Keep `--flake .` explicit: managed `az fleet plan` can contact hosts.
+
+**Live operations.** Substitute your own SSH destination. With OpenSSH, trusted
+host keys, Nix transfer rights and non-interactive elevation, check the host
+first. Run the second command only when you intend to switch it:
+
+```sh
+az fleet status --flake . --host web
+az fleet deploy --flake . --host web --allow activate:web
+```
+
+AZ builds, copies and switches the system when needed. It checks health and both
+the running system and persistent profile. If the connection drops, inspect the
+last attempt before retrying.
+
+### Deploy a group of hosts
+
+Studio moves PostgreSQL to `db`, adds a background `worker` and keeps `preview`
+for staging. Put each machine's configuration under `hosts/<name>/` as above.
+Replace just the `outputs` definition:
+
+```nix
+outputs = {nixpkgs, ...}: {
+  nixosConfigurations = nixpkgs.lib.genAttrs ["db" "web" "worker" "preview"]
+    (name: nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [./hosts/${name}/configuration.nix];
+    });
+
+  az.fleet = {
+    config.defaultHosts = "web";
+    hosts = {
+      db.target = "db.example.org";
+      web = { target = "web.example.org"; deps = ["db"]; };
+      worker = {
+        target = "worker.example.org";
+        deps = ["db"];
+        after = ["web"];
+      };
+      preview.target = "preview.example.org";
+    };
+  };
+};
+```
+
+```sh
+az fleet graph --flake .                              # db → web
+az fleet graph --flake . --target worker              # db → worker
+az fleet plan --flake . --target web --target worker  # db → web → worker
+```
+
+Both hosts **need** `db`. The worker goes **after** the web host only when both
+are selected. The database appears once. None of these commands selects
+`preview`. Host ordering doesn't move data or check a database schema.
+
+To switch all three after review, grant each activation explicitly:
+
+```sh
+az fleet deploy --flake . --target web --target worker \
+  --allow activate:db --allow activate:web --allow activate:worker
+```
+
+[Host inventory](pkgs/tools/az-cli/README.md#read-a-nix-flake) ·
+[Compare with saved status](pkgs/tools/az-cli/README.md#plan-nixos-systems-locally)
+·
+[Switch and reversal](pkgs/tools/az-cli/README.md#plain-nixos-deployment-and-reversal)
+
+## The deployment graph
+
+A **target** is something you can deploy independently: a whole Terraform root,
+a Nix package or a NixOS system. A **stack** gives related targets a namespace
+and a set of entry points. A service or resource name selects its owning target,
+never just part of a Terraform state file.
+
+| Declaration | Effect when you select a target                                   |
+| ----------- | ----------------------------------------------------------------- |
+| `inputs`    | Include the producer and verify a named, typed output before use. |
+| `requires`  | Include a prerequisite without passing a value.                   |
+| `after`     | Order two targets only if both are already selected.              |
+| `roots`     | Choose where selection starts by default.                         |
+
+### Try the graph without Nix
+
+**What would it take to ship Studio's website?** The site needs a build and a
+DNS zone. The application team owns the build and the site. The platform team
+owns DNS.
 
 Save this as `az.toml`. You can inspect it with the
 [standalone CLI](#release-downloads) before creating any of the referenced
@@ -73,23 +217,6 @@ az fleet bindings                                 # Which target owns each name
 az --json fleet graph --service production/website # The website and its dependencies
 ```
 
-Microsoft's Azure CLI also installs an `az` command. If both are installed, use
-the explicit executable path or the Nix app above.
-
-## The deployment graph
-
-A **target** is something you can deploy independently: a whole Terraform root,
-a Nix package or a NixOS system. A **stack** gives related targets a namespace
-and a set of entry points. A service or resource name selects its owning target,
-never just part of a Terraform state file.
-
-| Declaration | Effect when you select a target                                   |
-| ----------- | ----------------------------------------------------------------- |
-| `inputs`    | Include the producer and verify a named, typed output before use. |
-| `requires`  | Include a prerequisite without passing a value.                   |
-| `after`     | Order two targets only if both are already selected.              |
-| `roots`     | Choose where selection starts by default.                         |
-
 For the website, AZ can check DNS and resolve the bundle independently. Only the
 site needs both results. If the zone needs a change, the website deployment
 stops. The platform team can review `platform/dns` in its own scope.
@@ -127,36 +254,117 @@ blocks dependents. Each system retains its own recovery procedure.
 ·
 [Local execution and recovery](pkgs/tools/az-cli/README.md#run-a-local-deployment)
 
-## Bring your own flake
+### Put it all in one flake
 
-Already have `nixosConfigurations.web`? Add one output to the same flake:
+Studio now runs its API on `web` and publishes the public site separately. Keep
+the four `nixosConfigurations` above. Replace the shorthand `az.fleet` block
+with this output:
 
 ```nix
-az.fleet.hosts.web.target = "web.example.org";
+az.fleet = import ./fleet.nix;
 ```
+
+The same graph now spans three stacks. A release of the website doesn't touch a
+NixOS host. A rollout of the API doesn't build the website.
+
+```text
+platform       db                    dns
+               │                     │ zone_id
+production     ├─► web               └──► site ◄── bundle
+               └─► worker
+staging        web (preview)
+```
+
+<details>
+<summary>Complete fleet.nix — hosts, Terraform roots and a Nix package</summary>
+
+This is the long form of the inventory. It includes the website declarations
+from `az.toml` directly; don't maintain a second copy. The `host` helper keeps
+each machine's original NixOS configuration and SSH destination.
+
+```nix
+let
+  host = name: {
+    type = "nixos";
+    configuration = name;
+    connection.host = "${name}.example.org";
+  };
+in {
+  schemaVersion = 1;
+  roots = ["production/web"];
+
+  stacks.platform = {
+    roots = ["db" "dns"];
+    targets.db = host "db";
+    targets.dns = {
+      type = "terraform";
+      directory = "infra/dns";
+      outputs.zone_id = "string";
+    };
+  };
+
+  stacks.production = {
+    roots = ["web" "worker" "site"];
+    targets = {
+      web = host "web" // { requires = ["platform/db"]; };
+      worker = host "worker" // {
+        requires = ["platform/db"];
+        after = ["web"];
+      };
+      bundle = {
+        type = "artifact";
+        builder = "nix";
+        package = "site";
+        outputs.path = "path";
+      };
+      site = {
+        type = "terraform";
+        directory = "infra/site";
+        services = ["website"];
+        inputs.zone_id = { from = "platform/dns"; output = "zone_id"; };
+        inputs.bundle = { from = "bundle"; output = "path"; };
+      };
+    };
+  };
+
+  stacks.staging = {
+    roots = ["web"];
+    targets.web = host "preview";
+  };
+}
+```
+
+</details>
 
 ```sh
-az fleet graph --flake .
-az fleet plan --flake . --host web
+az fleet stacks --flake .
+az fleet graph --flake .                              # production/web and its db
+az fleet graph --flake . --target staging/web         # just preview
+az fleet graph --flake . --service production/website # DNS, bundle and site
+az fleet graph --flake . --stack production           # both production branches
 ```
 
-The local plan evaluates the desired system without building it or opening an
-SSH connection. To compare against a previously collected managed status report,
-add `--status-file ../status.json`. AZ distinguishes the running system from the
-persistent profile, so a machine that would boot a different generation shows up
-as drift.
+The project default and each stack's roots are separate. Use `graph` for the
+mixed selection: the local `plan --flake` requires a NixOS-only selection with
+no unresolved inputs.
 
-Add `az.fleet.hosts.web.deps = ["db"];` once you declare a database host. The
-same plan now evaluates `db` before `web`. You don't need an AZ flake input, a
-controller or a host agent for this path.
+**What changed for the database?** It now belongs to the platform team. With
+`--stack production`, AZ checks `platform/db` and rejects
+`--allow activate:platform/db`. The platform team must select the database in
+its own scope to change it.
 
-Use a trusted, locked flake. Nix can fetch inputs. Outside NixOS, set `AZ_NIX`
-to the absolute path of the intended Nix executable. Keep `--flake .` explicit:
-the managed `az fleet plan` can contact hosts.
+With the [website package and Terraform roots](#from-inspection-to-deployment)
+in place and the platform current, this is the **live** production rollout:
 
-[Host inventory](pkgs/tools/az-cli/README.md#read-a-nix-flake) ·
-[Local planning](pkgs/tools/az-cli/README.md#plan-nixos-systems-locally) ·
-[Switch and reversal](pkgs/tools/az-cli/README.md#plain-nixos-deployment-and-reversal)
+```sh
+az fleet run --flake . --stack production \
+  --allow activate:production/web --allow activate:production/worker \
+  --allow build:production/bundle --allow apply:production/site
+```
+
+`run` can converge permitted prerequisites. `deploy` also requires any Terraform
+root it applies to be explicitly selected as a root. Neither command grants
+itself permission to change the platform or staging.
 
 ## Use the framework
 
@@ -230,6 +438,205 @@ and deployment stacks independently. To expose a graph, declare
 [Collect signals](ab/services/observability/README.md) ·
 [Route analytics](ab/services/analytics/README.md)
 
+## The Studio fleet
+
+**Design preview, not a runnable manifest.** Studio has outgrown its four
+machines. Its public API needs rolling updates, inference needs GPUs, and
+PostgreSQL must stay on Studio's hardware. The aim is to change **where a
+workload runs** without rewriting **what it needs**.
+
+```text
+                        Cloudflare DNS and ingress
+                     ┌────────────┼────────────────┐
+                     ▼            ▼                ▼
+                 Website         API            Webhooks
+                 Workers      GKE × 4           Cloud Run
+                     │            │                │
+                 R2 assets        └───────┬────────┘
+                                  Private network
+                       ┌──────────────────┼─────────────────┐
+                       ▼                  ▼                 ▼
+                NixOS + Incus       Internal K3s        NixOS + Podman
+                PostgreSQL          GPU inference       Studio agent
+                Kanidm                                  Model/tool clients
+                Garage backups
+                Daily maintenance
+
+              VictoriaMetrics, logs and traces · GoatCounter and Umami
+```
+
+This is a map of the fleet, not a deployment order. Studio can release a website
+without touching the cluster. It can move the API from Podman to GKE without
+moving the database. That move still needs a compatible image, private
+connectivity, a new workload identity and verified access.
+
+### Six workloads, two placements
+
+| Workload    | Small self-hosted installation       | Production                        |
+| ----------- | ------------------------------------ | --------------------------------- |
+| Website     | nginx on `studio-srv`                | Cloudflare Workers and R2         |
+| API         | Podman on `studio-srv`               | Four replicas on GKE in `studio`  |
+| Webhooks    | Podman on `studio-srv`               | Cloud Run in Singapore            |
+| Inference   | Podman on `studio-gpu`               | GPU nodes on internal K3s in `ai` |
+| Agent       | Podman on `studio-srv`               | Podman on `studio-agents`         |
+| Maintenance | Daily systemd timer on `studio-data` | Same timer next to PostgreSQL     |
+
+<details>
+<summary>Studio's repository, workload catalog and production placement</summary>
+
+One possible layout in Studio's own repository. Keep each infrastructure root
+independently deployable and keep credentials out of the graph.
+
+```text
+studio/
+├── flake.nix, flake.lock
+├── hosts/                         # NixOS: physical, Incus guests and GCE
+├── pkgs/                          # Website, OCI images and native packages
+├── infra/
+│   ├── dns/                       # Public zones
+│   ├── cloudflare-platform/       # R2 and access policy
+│   ├── site/                      # Worker release
+│   ├── gcp-network/               # VPC and private connectivity
+│   └── gcp-gke/                   # Cluster provisioning
+└── config/
+    ├── platform/                  # Networks, hosts and cluster references
+    └── studio/
+        ├── resources/             # Database, uploads, identity and routes
+        ├── workloads/default.nix
+        └── placements/
+            ├── self-hosted.nix
+            ├── staging.nix
+            └── production.nix
+```
+
+**Proposed** `config/studio/workloads/default.nix`. The API asks for a database
+and uploads, not a PostgreSQL address or a cloud account.
+
+```nix
+{pkgs}: {
+  website = {
+    artifact = pkgs.studio-website;
+    analytics.pageviews = "traffic";
+  };
+  api = {
+    image = pkgs.studio-api.oci;
+    ports.http = 8080;
+    bindings.database = "databases.studio";
+    bindings.uploads = "objectStores.assets";
+  };
+  webhooks = {
+    image = pkgs.studio-webhooks.oci;
+    ports.http = 8080;
+  };
+  inference = {
+    image = pkgs.studio-inference.oci;
+    resources = { gpu = 1; memory = "24Gi"; };
+  };
+  agent = {
+    image = pkgs.studio-agent.oci;
+    bindings.models = "gateways.models";
+    bindings.tools = "gateways.tools";
+  };
+  maintenance = {
+    package = pkgs.studio-maintenance;
+    schedule = "daily";
+  };
+}
+```
+
+**Proposed** `config/studio/placements/production.nix`:
+
+```nix
+{
+  website = { runtime = "cloudflare-workers"; provider = "cloudflare"; };
+  api = {
+    runtime = "kubernetes";
+    cluster = "production";
+    namespace = "studio";
+    replicas = 4;
+  };
+  webhooks = { runtime = "cloud-run"; provider = "gcp-sg"; };
+  inference = {
+    runtime = "kubernetes";
+    cluster = "internal";
+    namespace = "ai";
+  };
+  agent = { runtime = "podman"; host = "studio-agents"; };
+  maintenance = { runtime = "systemd"; host = "studio-data"; };
+}
+```
+
+Staging can bind a different database and use an external inference endpoint.
+Placement still has to satisfy the workload: a CPU-only pool can't run this
+inference service, and nginx needs a static bundle, not a Worker entry point.
+
+</details>
+
+### What would an API release touch?
+
+In the proposed graph, selecting `production/api` follows five inputs:
+
+```text
+production/api
+├── production/api-image            published OCI digest
+├── platform/gcp-gke                cluster_ref
+│   └── platform/gcp-network         VPC and private connectivity
+├── platform/studio-data            PostgreSQL database and access
+├── platform/cloudflare-platform    R2 uploads and access
+└── platform/studio-identity        Kanidm client binding
+```
+
+The cluster reference comes from the Terraform root that owns GKE, not a second
+cluster target or the operator's current Kubernetes context. Bindings carry
+nonsecret references. A database address alone doesn't prove the API can reach
+it or log in.
+
+For a new image, the intended deployment verifies the published digest and
+existing bindings, rolls out four replicas, then checks readiness and the API
+route. A missing cluster blocks the release. Provisioning it is a separate
+platform operation. Kubernetes keeps reconciling the workload after AZ exits.
+
+<details>
+<summary>Design preview: an image update versus an empty environment</summary>
+
+On an existing platform, only the API needs a rollout. This is illustrative
+output, not a command transcript:
+
+```text
+production/api                   Proposed image update
+  Network and GKE                Ready
+  Database, uploads, identity    Bound
+  Image digest                   Waiting for publication
+  Deployment                     studio/studio-api · RollingUpdate · 4 replicas
+  Service and NetworkPolicy      Unchanged
+  Infrastructure changes         None
+  Verify                         Ready replicas, application health, route
+```
+
+The image change is provisional until the digest is known. Planning should
+neither publish the image nor authorize a rollout.
+
+For a new environment, a broader selection that includes platform and route
+owners would instead show what can be planned and what's still unknown:
+
+```text
+platform/gcp-network             Create network
+platform/gcp-gke                 Waiting for network output
+production/api                   Waiting for cluster, image and bindings
+production/routes                Waiting for API readiness
+```
+
+Provision only the authorized roots. Resolve the next inputs from their verified
+outputs before planning the next change.
+
+</details>
+
+**Today**, AZ can inspect a cluster reference and its producer. A local Nix
+artifact exports a store path, not a published image digest. OCI publication and
+Kubernetes rollout are future adapters. See the
+[Studio design](.agents/plans/studio-fleet/README.md) and
+[implementation status](#implementation-status-and-roadmap).
+
 ## Architecture
 
 ```text
@@ -269,23 +676,6 @@ controller and agents are optional for ordinary local deployments.
 
 ## Implementation status and roadmap
 
-**From a website to a platform.** Imagine the site now needs an API, a database
-and an inference service. The application declares what it needs. The deployment
-chooses where to satisfy those requirements:
-
-```text
-public route
-├── /       website       CDN serving a Nix-built bundle
-└── /api    API           managed Kubernetes
-            ├── database  PostgreSQL on NixOS
-            └── inference self-hosted GPU cluster
-```
-
-This is the target architecture, not a runnable cluster example. In staging, the
-API could use an external inference endpoint instead. Its contract stays the
-same. AZ coordinates the rollout; the cluster controller still reconciles the
-workload.
-
 | Area                    | Available today                                                                       | Next                                                                   |
 | ----------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
 | Deployment graph        | TOML, JSON and Nix inputs; scoped selection, typed outputs and explicit grants        | Extend the same model to more runtimes                                 |
@@ -302,6 +692,8 @@ resolution or TLS readiness.
 
 ## Engineering
 
+- [Architecture and source owners](.agents/docs/ARCHITECTURE.md) ·
+  [Plan index](.agents/plans/TODO.md) · [Contributing](CONTRIBUTING.md)
 - [CLI and fleet workflows](pkgs/tools/az-cli/README.md) ·
   [Graph implementation](pkgs/tools/az-cli/src/fleet/graph) ·
   [Agent jobs and holds](pkgs/tools/az-agent/README.md)
@@ -705,18 +1097,22 @@ AZ can deploy the hosts and services behind either project. It requires neither.
 
 ## Contributing
 
-Keep examples small enough to run outside a managed fleet. For a change to
-selection or execution, show which targets are selected, which operations are
-allowed and what happens when a prerequisite fails. For an `ab` change, test the
-public interface from a consumer.
+We'd love your ideas, architectural challenges, research, and focused
+improvements to az. See [CONTRIBUTING.md](CONTRIBUTING.md) for the best ways to
+take part.
 
 ## AI disclosure
 
-AI assists with implementation, tests and documentation. Humans own the design,
-review and release decisions.
+**Human-centric design. AI-centric implementation.** az is built with extensive
+AI assistance for research, code, tests, and documentation. We believe the best
+software comes from human-led design and AI-assisted implementation: humans own
+the architecture, priorities, and acceptance criteria, while AI helps implement,
+test, and iterate. We don't hand direction to autonomous models or claim every
+generated line is manually reviewed — correctness rests on explicit designs,
+reproducible tests, and continuous validation.
 
 ## License
 
-AZ will be released under the [MIT License](https://opensource.org/license/mit).
-Third-party components retain their respective licenses. See
-[source attribution and notices](NOTICE.md).
+[MIT](LICENSE) © 2026 Prasanna Loganathar and az contributors. Third-party
+libraries and assets retain their respective licenses. See
+[source attribution](NOTICE.md).

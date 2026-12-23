@@ -1,6 +1,7 @@
 # Source attribution
 
-This private repository does not grant a new license to the combined work.
+AZ is licensed under the [MIT License](LICENSE). Third-party material retains
+its original licenses and notices.
 
 - Initial `ab/`, isolated consumer checks and Nixpkgs pin: abird-ai/z
   `eec01ebdd81d53d107cec823369dcaa22ee2f5bc`, Prasanna Loganathar and Peter John

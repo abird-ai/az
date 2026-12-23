@@ -1,8 +1,32 @@
+# Git
+/worktrees/
+/.agents/runs/
+
+# Nix
+result/
+result-*
+.direnv/
+
+# Common build and dep dirs
+/tmp/
 /.cache/
-/.direnv/
+# Cargo targets can be directories or symlinks.
+**/target
+**/node_modules/
+**/dist/
+.venv
+
+# Misc
+crash.log
+**/__pycache__/
+/.continue/
+/.kilocode/
+/.vscode/
+/.claude/
+.codex
+.kilo/
+
+# Repo-specific
 /result
-/result-*
-/target/
 /pkgs/**/flake.lock
-__pycache__/
 *.py[cod]
