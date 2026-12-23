@@ -151,6 +151,7 @@
             waitForSsh = false;
           };
           lab.instances.vm = {
+            name = "guest";
             autoStart = false;
             kind = "vm";
             network.ipv4.address = "10.0.0.11";
@@ -163,6 +164,15 @@
   };
   standaloneIncusLxc = builtins.fromJSON incusSystem.config.environment.etc."incus-machines/web.json".text;
   standaloneIncusVm = builtins.fromJSON incusSystem.config.environment.etc."incus-machines/lab.vm.json".text;
+  incusAssignments = runtimeAb.runtime.incus.helpers.instanceAssignments;
+  manager = controller: {
+    inherit controller;
+    config = incusSystem.config;
+  };
+  assignments = incusAssignments {
+    local = manager "controller-a";
+    remote = manager "controller-b";
+  };
   incusProxyProbe = runtimeAb.runtime.incus.helpers.mkIncusProxy {
     connectHost = "10.0.0.2";
     listenPort = 8443;
@@ -708,6 +718,18 @@ in
   assert builtins.attrNames runtimeAb.runtime.incus.scripts == ["certs" "manager"];
   assert builtins.attrNames runtimeAb.runtime.network == ["tunnels" "wireguard"];
   assert builtins.attrNames runtimeAb.runtime.network.tunnels == ["cloudflare" "managed" "rathole"];
+  assert map (a: [a.manager a.controller a.logicalName a.project a.instance a.state]) assignments
+  == [
+    ["local" "controller-a" "web" "default" "web" "stopped"]
+    ["local" "controller-a" "lab.vm" "lab" "guest" "stopped"]
+    ["remote" "controller-b" "web" "default" "web" "stopped"]
+    ["remote" "controller-b" "lab.vm" "lab" "guest" "stopped"]
+  ];
+  assert !(builtins.tryEval (incusAssignments {remote = manager " ";})).success;
+  assert !(builtins.tryEval (incusAssignments {
+    local = manager "controller-a";
+    remote = manager "controller-a";
+  })).success;
   assert incusProxyProbe.extraProperties.listen == "tcp:127.0.0.1:8443";
   assert incusProxyProbe.extraProperties.connect == "tcp:10.0.0.2:8443";
   assert incusImageProbe.hostName == "nixos";

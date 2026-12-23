@@ -2,6 +2,47 @@
   lib,
   config ? null,
 }: let
+  projectLogicalName = projectName: instanceName:
+    if projectName == "default"
+    then instanceName
+    else "${projectName}.${instanceName}";
+  projectInstanceEntries = cfg:
+    lib.concatLists (
+      lib.mapAttrsToList (
+        projectName: projectCfg:
+          lib.mapAttrsToList (
+            instanceName: machine: {
+              inherit projectName projectCfg instanceName;
+              logicalName = projectLogicalName projectName instanceName;
+              machine = machine // {project = projectName;};
+            }
+          )
+          projectCfg.instances
+      )
+      (builtins.removeAttrs cfg ["global"])
+    );
+
+  # Compare evaluated manager declarations without conflating the management
+  # host with the Incus controller or changing controller-local unit names.
+  instanceAssignments = managers: let
+    assignments = lib.concatLists (lib.mapAttrsToList (manager: {
+      controller,
+      config,
+    }:
+      assert lib.assertMsg (builtins.isString controller && !builtins.hasContext controller && builtins.match "[^[:space:]]+" controller != null) "Incus manager ${manager} needs a controller identity";
+        map (entry: {
+          inherit manager controller;
+          inherit (entry) logicalName;
+          inherit (entry.machine) project state reconcilePolicy;
+          instance = entry.machine.name;
+        }) (projectInstanceEntries config.services.incus-manager))
+    managers);
+    identity = assignment: builtins.toJSON [assignment.controller assignment.project assignment.instance];
+    conflicts = lib.filterAttrs (_: owners: builtins.length owners > 1) (builtins.groupBy identity assignments);
+    describe = key: owners: "${key} claimed by ${lib.concatMapStringsSep ", " (a: "${a.manager}/${a.logicalName}") owners}";
+  in
+    assert lib.assertMsg (conflicts == {}) "Duplicate Incus assignments: ${lib.concatStringsSep "; " (lib.mapAttrsToList describe conflicts)}"; assignments;
+
   defaultVideoGid =
     if config == null
     then null
@@ -196,6 +237,6 @@
         };
     };
 in {
-  inherit certsForUsers mkCertDelegation mkGpuDevices mkIncusProxy mkLxc mkUserCertsForProjects;
+  inherit certsForUsers instanceAssignments mkCertDelegation mkGpuDevices mkIncusProxy mkLxc mkUserCertsForProjects projectInstanceEntries;
   certs = import ./certs.nix;
 }

@@ -7,26 +7,7 @@
   cfg = config.services.incus-manager;
   globalCfg = cfg.global;
 
-  projectConfigs = builtins.removeAttrs cfg ["global"];
-  projectLogicalName = projectName: instanceName:
-    if projectName == "default"
-    then instanceName
-    else "${projectName}.${instanceName}";
-  projectInstanceEntries = lib.concatLists (
-    lib.mapAttrsToList (
-      projectName: projectCfg:
-        lib.mapAttrsToList (
-          instanceName: machine: let
-            logicalName = projectLogicalName projectName instanceName;
-          in {
-            inherit logicalName projectName projectCfg instanceName;
-            machine = machine // {project = projectName;};
-          }
-        )
-        projectCfg.instances
-    )
-    projectConfigs
-  );
+  projectInstanceEntries = (import ./lib.nix {inherit lib;}).projectInstanceEntries cfg;
   allInstances = lib.listToAttrs (
     map (entry: lib.nameValuePair entry.logicalName entry.machine) projectInstanceEntries
   );
