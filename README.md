@@ -1,72 +1,216 @@
-# AZ
+# az
 
-The `ab/` framework composes packages, NixOS services, runtimes and deployment
-stacks. This repository packages the [AZ CLI](pkgs/tools/az-cli/README.md),
-[host agent](pkgs/tools/az-agent/README.md) and Bash Nixbot together. It doesn't
-contain a deployment inventory or manage a fleet by itself.
+**Deploy applications and infrastructure as one dependency graph.**
+
+AZ is a Rust deployment engine. Start with one NixOS machine or an existing
+Terraform project. Connect builds, services and cloud resources through typed
+outputs. Deploy just the part you own.
+
+Use the CLI on its own or compose applications in Nix with `ab`. The goal is to
+grow from one machine to a multi-cloud platform without reorganizing your
+repository around a new tool.
+
+[Quick start](#quick-start) · [Deployment graph](#the-deployment-graph) ·
+[NixOS](#bring-your-own-flake) · [The ab framework](#use-the-framework) ·
+[Architecture](#architecture) · [Roadmap](#implementation-status-and-roadmap) ·
+[Engineering](#engineering)
+
+## Quick start
+
+**What would it take to ship a new version of a website?** The site needs a
+build and a DNS zone. The application team owns the build and the site. The
+platform team owns DNS.
+
+Save this as `az.toml`. You can inspect it with the
+[standalone CLI](#release-downloads) before creating any of the referenced
+directories, installing Nix or OpenTofu, or setting up credentials.
+
+```toml
+version = 1
+roots = ["production/site"]
+
+[stacks.platform.targets.dns]
+type = "terraform"
+directory = "infra/dns"
+outputs.zone_id = "string"
+
+[stacks.production.targets.bundle]
+type = "artifact"
+builder = "nix"
+package = "site"
+outputs.path = "path"
+
+[stacks.production.targets.site]
+type = "terraform"
+directory = "infra/site"
+services = ["website"]
+inputs.zone_id = { from = "platform/dns", output = "zone_id" }
+inputs.bundle = { from = "bundle", output = "path" }
+```
+
+Run `az fleet graph` next to the file. Or, from this repository on x86-64 Linux
+with Nix, run `nix run .#az -- fleet graph --manifest /path/to/az.toml`.
+
+```console
+$ az fleet graph
+platform/dns  terraform  check_only
+  apply: check only (outside scope)
+production/bundle  artifact  dependency
+  build: not granted
+production/site  terraform  root
+  apply: not granted
+  waiting: bundle <- production/bundle.path
+  waiting: zone_id <- platform/dns.zone_id
+```
+
+The site depends on the zone, but **selecting the website does not grant
+permission to change DNS**. The two `waiting` lines are typed references.
+Inspecting the graph doesn't read live values, run providers or contact a host.
+
+```sh
+az fleet targets                                  # Everything declared
+az fleet bindings                                 # Which target owns each name
+az --json fleet graph --service production/website # The website and its dependencies
+```
+
+Microsoft's Azure CLI also installs an `az` command. If both are installed, use
+the explicit executable path or the Nix app above.
+
+## The deployment graph
+
+A **target** is something you can deploy independently: a whole Terraform root,
+a Nix package or a NixOS system. A **stack** gives related targets a namespace
+and a set of entry points. A service or resource name selects its owning target,
+never just part of a Terraform state file.
+
+| Declaration | Effect when you select a target                                   |
+| ----------- | ----------------------------------------------------------------- |
+| `inputs`    | Include the producer and verify a named, typed output before use. |
+| `requires`  | Include a prerequisite without passing a value.                   |
+| `after`     | Order two targets only if both are already selected.              |
+| `roots`     | Choose where selection starts by default.                         |
+
+For the website, AZ can check DNS and resolve the bundle independently. Only the
+site needs both results. If the zone needs a change, the website deployment
+stops. The platform team can review `platform/dns` in its own scope.
+
+### From inspection to deployment
+
+Preview what would happen if you allowed just two operations. This command still
+only reads the declaration:
+
+```sh
+az fleet graph --service production/website \
+  --allow build:production/bundle --allow apply:production/site
+```
+
+To run the example, the project needs a flake package `.#site`, a DNS root
+exporting `zone_id` and a site root accepting `zone_id` and `bundle` as
+variables. The bundle is a local Nix store path. Use OpenTofu by default or set
+`engine = "terraform"` on a root. Each root keeps its own provider locks,
+backend and credentials.
+
+In a configured project, **plan** can read state and take backend locks.
+**Deploy** can build the bundle and apply changes to the site:
+
+```sh
+az fleet plan --manifest az.toml --target production/site
+az fleet deploy --manifest az.toml --target production/site \
+  --allow build:production/bundle --allow apply:production/site
+```
+
+Grants don't carry over from a preview. AZ applies the saved plan it prepared
+for that invocation and checks for remaining changes. A failed readiness check
+blocks dependents. Each system retains its own recovery procedure.
+
+[Graph schema and selectors](pkgs/tools/az-cli/README.md#inspect-a-deployment-graph)
+·
+[Local execution and recovery](pkgs/tools/az-cli/README.md#run-a-local-deployment)
+
+## Bring your own flake
+
+Already have `nixosConfigurations.web`? Add one output to the same flake:
+
+```nix
+az.fleet.hosts.web.target = "web.example.org";
+```
+
+```sh
+az fleet graph --flake .
+az fleet plan --flake . --host web
+```
+
+The local plan evaluates the desired system without building it or opening an
+SSH connection. To compare against a previously collected managed status report,
+add `--status-file ../status.json`. AZ distinguishes the running system from the
+persistent profile, so a machine that would boot a different generation shows up
+as drift.
+
+Add `az.fleet.hosts.web.deps = ["db"];` once you declare a database host. The
+same plan now evaluates `db` before `web`. You don't need an AZ flake input, a
+controller or a host agent for this path.
+
+Use a trusted, locked flake. Nix can fetch inputs. Outside NixOS, set `AZ_NIX`
+to the absolute path of the intended Nix executable. Keep `--flake .` explicit:
+the managed `az fleet plan` can contact hosts.
+
+[Host inventory](pkgs/tools/az-cli/README.md#read-a-nix-flake) ·
+[Local planning](pkgs/tools/az-cli/README.md#plan-nixos-systems-locally) ·
+[Switch and reversal](pkgs/tools/az-cli/README.md#plain-nixos-deployment-and-reversal)
 
 ## Use the framework
 
-For a flake input named `az`, the static registry is `inputs.az.lib`. Bind it to
-the caller's package set as needed:
+**AZ executes deployments. `ab` is a Nix library for defining what to deploy.**
+Use either independently. A package can use the builders without a fleet. An
+application can use the service modules without adopting a new deployment
+workflow.
+
+Add the private input to your flake and commit the reviewed `flake.lock`:
 
 ```nix
-{inputs, pkgs}: let
-  ab = inputs.az.lib.forPkgs {pkgs = pkgs;};
-in {
-  imports = [ab.services.kache.module];
-}
+inputs.az.url = "git+ssh://git@github.com/abird-ai/az?ref=main";
 ```
-
-Use `inputs.az.lib.core.mk` for the portable package-author surface or
-`inputs.az.lib.withRepository` for explicit repository bindings. Inventory,
-deployment authority and package overlays belong to the consumer. A sibling
-checkout is not required. Pin a reviewed release by its full revision.
-
-To try a local AZ checkout from a consumer using the input name `az`, add
-`--override-input az git+file:///absolute/path/to/az --no-write-lock-file` to a
-root flake check. This includes tracked edits, not untracked files or separate
-file-based entry points. For a repeatable comparison append `?rev=<full-commit>`
-to the Git URL. Promote only a reviewed upstream pin, not the local URL. Review
-the resulting lock, shared inputs and effective deployment changes. Keep the
-prior consumer revision, lock and matching tools together for rollback.
-
-Pass external derivations or constructors to `withRepository` through
-`externalPackagesFor system`, keyed by canonical manifest name. `ab.repo` keeps
-the packages and their metadata intact in `packages.stdPackages`. Format and
-lint tasks use `packages.localPackages`, which excludes external entries, their
-aliases and their tooling. Run source operations in the provider’s checkout.
 
 ### Add consumer services
 
-Select factories explicitly, then use the resulting registry for both flake
-assembly and package-set bindings:
+Keep a new service in your own repository. In `lib/registry.nix`, extend the
+built-in registry with your NixOS module:
 
 ```nix
-let
-  ab = inputs.az.lib.withExtensions [
-    {services.portal = import ./lib/services/portal;}
-  ];
-in
-  ab.mkFlake {inherit inputs repository;}
+az: az.lib.withExtensions [
+  {services.portal = _: {module = ./services/portal.nix;};}
+]
 ```
 
-A factory takes `{pkgs, lib, support}` and returns a service attribute set, for
-example `{module = ./module.nix;}`. Read it through
-`(ab.forPkgs {pkgs = pkgs;}).services.portal`. Registration composes with
-`withRepository` in either order. Only `services` is open; duplicate names
-(including built-ins) fail at namespace binding. Unselected factories remain
-lazy. No additions to the static module index or package-author scope.
+Bind the registry to your package set. A host definition can now import the
+local portal and the built-in Kache module through the same interface:
+
+```nix
+{inputs, pkgs}: let
+  ab = (import ./lib/registry.nix inputs.az).forPkgs {inherit pkgs;};
+in {
+  imports = [
+    ab.services.kache.module
+    ab.services.portal.module
+  ];
+}
+```
+
+A service factory receives `{pkgs, lib, support}`. Unused factories stay lazy;
+duplicate names fail. If the service moves upstream, remove the registration
+when you update the pin. Hosts still import `ab.services.portal.module`.
 
 ### Assemble a repository
 
-`az.lib.mkFlake` binds one repository to the caller's inputs. A package-only
-flake needs Nixpkgs, flake-utils and a manifest, not an inventory or scripts:
+Use the same registry for flake outputs. A package-only repository needs
+Nixpkgs, flake-utils and a manifest, but no inventory or deployment scripts:
 
 ```nix
-outputs = inputs @ {az, ...}:
-  az.lib.mkFlake {
-    inputs = inputs;
+outputs = inputs @ {az, ...}: let
+  ab = import ./lib/registry.nix az;
+in
+  ab.mkFlake {
+    inherit inputs;
     repository = {
       root = ./.;
       manifest = import ./pkgs/manifest.nix;
@@ -74,56 +218,152 @@ outputs = inputs @ {az, ...}:
   };
 ```
 
-- `repository` uses the `withRepository` contract. Add `tasks` for formatting,
-  lint and maintenance, and `externalPackagesFor` for upstream packages.
-- The default overlays install the toolchains followed by the repository
-  packages. Supply `overlays = {inputs, toolchains, packages}: ...;` to place
-  local overlays before, between or after them. `moduleSystem` selects the
-  platform for module exports independently of the system being deployed.
-- `devShells` and `extendedChecks` take `{system, pkgs, packageSet, tasks}`.
-  `checks` receives the repository check arguments plus the host context,
-  per-system outputs, standard outputs and package constructor for alternate
-  package sets. Reference sibling checks lazily, not during registration.
-- Add `fleet` for NixOS and deployment outputs. Pass `config`, an `inventory`
-  (attribute set or function of canonical stacks) and a `hosts` function of
-  effective stacks, machine profiles and `mkNixosSystem`. Options include
-  `profiles`, `defaultProfile`, `inputSets`, `phaseDirectory`,
-  `resourceForPlacement` and `images`. The image builder receives the same
-  hosts, not a second evaluation. The consumer owns those declarations. AZ
-  resolves placements, assembles module arguments and publishes lazy deployment
-  plans.
-- To expose the
-  [deployment graph](pkgs/tools/az-cli/README.md#inspect-a-deployment-graph),
-  declare `deployment.targets` and optional `deployment.roots` on the owning
-  stacks. The repository fold returns `config.deployment` from canonical stacks
-  only, not their placement aliases. Pass it as `fleet.deployment` to `mkFlake`
-  or export `az.fleet = config.deployment;` directly. Add project defaults
-  explicitly, e.g.
-  `fleet.deployment = config.deployment // { roots = ["production/site"]; };`
-  inside `mkFlake`. Omitting the option keeps existing flake outputs unchanged.
-- For an ordinary NixOS flake, add just
-  `az.fleet.hosts.web.target = "web.example.org";` to its outputs. Inspect with
-  `az fleet graph --flake .`. Resolve the desired NixOS system with
-  `az fleet plan --flake . --host web` without building or contacting the host.
-  No AZ input or stack required. The
-  [host shorthand](pkgs/tools/az-cli/README.md#read-a-nix-flake) also accepts
-  `nixbot.hosts` during migration. For live checks and explicitly permitted
-  changes see
-  [local execution](pkgs/tools/az-cli/README.md#run-a-local-deployment). Each
-  write needs a separate grant; a selected import is check-only.
+Without local extensions, use `ab = az.lib;` directly. Add shells, checks, hosts
+and deployment stacks independently. To expose a graph, declare
+`deployment.targets` on the owning stacks and pass
+`fleet.deployment = config.deployment;` to `mkFlake`, or export
+`az.fleet = config.deployment;` directly. No second inventory to maintain.
+
+[Package a web release](ab/core/packaging/web/README.md#http-releases) ·
+[Publish a website](ab/services/websites/README.md) ·
+[Allocate PostgreSQL databases](ab/services/postgres/README.md) ·
+[Collect signals](ab/services/observability/README.md) ·
+[Route analytics](ab/services/analytics/README.md)
+
+## Architecture
+
+```text
+az.toml / az.json ──────────┐
+ordinary NixOS flake ───────┼──► target graph ──► select ──► plan
+ab stacks ──► az.fleet ─────┘                                 │
+                                                              ▼
+                          release dependents ◄── verify ◄── execute
+```
+
+Choose one source per invocation. The graph describes **what depends on what**.
+The selected adapter knows **how to make and verify a change**. Your project
+supplies the accounts, placement, policy and authority.
+
+- **Builds** use Nix derivations and store paths. Consumers can require the
+  exact artifact rather than a mutable version label.
+- **Infrastructure** stays in native OpenTofu or Terraform roots. Cross-root
+  dependencies use declared, non-sensitive outputs. State stays with the
+  backend.
+- **Hosts** keep their NixOS configurations. A supervised switch records the
+  attempt on the target. After a lost connection, check that attempt and the
+  installed generations before deciding whether another change is safe.
+
+### Managed fleets and durable operations
+
+Consider moving a stateful service between hosts. The old writer must stop
+before the new writer takes over, and a rollback must preserve writes made after
+the move.
+
+The [AZ controller](pkgs/tools/az-cli/README.md#workflow-authority) journals the
+move. The [host agent](pkgs/tools/az-agent/README.md#durable-operations)
+persists jobs and service holds across restarts. A
+[service move](pkgs/tools/az-cli/README.md#migration-commands-and-states) can
+seed data while the source is active, hold both writers for a final checkpoint,
+switch traffic after verification and synchronize back before a reversal. The
+controller and agents are optional for ordinary local deployments.
+
+## Implementation status and roadmap
+
+**From a website to a platform.** Imagine the site now needs an API, a database
+and an inference service. The application declares what it needs. The deployment
+chooses where to satisfy those requirements:
+
+```text
+public route
+├── /       website       CDN serving a Nix-built bundle
+└── /api    API           managed Kubernetes
+            ├── database  PostgreSQL on NixOS
+            └── inference self-hosted GPU cluster
+```
+
+This is the target architecture, not a runnable cluster example. In staging, the
+API could use an external inference endpoint instead. Its contract stays the
+same. AZ coordinates the rollout; the cluster controller still reconciles the
+workload.
+
+| Area                    | Available today                                                                       | Next                                                                   |
+| ----------------------- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| Deployment graph        | TOML, JSON and Nix inputs; scoped selection, typed outputs and explicit grants        | Extend the same model to more runtimes                                 |
+| Local execution         | Nix artifacts, NixOS systems, OpenTofu and Terraform roots                            | Broader provider and recovery coverage                                 |
+| Application composition | Website routes, access policies, analytics and observability components               | Compose identity, network and gateway policies across placements       |
+| Infrastructure bindings | Inspect resource ownership, operations, readiness declarations and cluster references | Verify live provider bindings before allowing execution                |
+| Kubernetes              | Inspect a cluster reference exported by a Terraform root                              | Deploy workloads on existing, self-hosted and managed clusters         |
+| Managed fleets          | Rust CLI and agent; Bash still owns the installed `nixbot` entry point                | Complete native caller, packaging and recovery checks before switching |
+
+**Inspection is not enforcement.** Rich `ab` capability declarations make the
+whole exported graph inspection-only. They can catch a missing grant or a
+misrouted origin during evaluation. They don't prove live IAM permissions, DNS
+resolution or TLS readiness.
+
+## Engineering
+
+- [CLI and fleet workflows](pkgs/tools/az-cli/README.md) ·
+  [Graph implementation](pkgs/tools/az-cli/src/fleet/graph) ·
+  [Agent jobs and holds](pkgs/tools/az-agent/README.md)
+- [Component registry](ab/default.nix) · [Flake assembly](lib/flake) ·
+  [Isolated consumer tests](lib/tests) ·
+  [Update tasks](ab/repo/update/README.md)
+- [Rust packaging](ab/core/packaging/rust/README.md) ·
+  [Bun packaging](ab/core/packaging/bun/README.md) ·
+  [HTTP releases](ab/core/packaging/web/README.md)
+
+<!-- markdownlint-configure-file { "MD033": { "allowed_elements": ["details", "summary"] } } -->
+
+<details>
+<summary>Bind components, overlays and upstream packages</summary>
+
+### Standalone consumers
+
+Set `ab = inputs.az.lib;` for named resources such as `ab.runtime.incus.images`,
+`ab.repo.update.bash`, `ab.services.analytics.umami.compose` and
+`ab.services.stalwart.scripts.helper`. Prefer these to importing private paths.
+Use `ab.core.mk` for package authors, `ab.forPkgs` to bind a package set and
+`ab.withRepository` for a repository. Only `services` is open to
+`withExtensions`; registration works on either side of `withRepository`.
+Component `testing` attributes are for integration tests.
+
+- `repository.externalPackagesFor system` takes upstream derivations or
+  constructors keyed by manifest name. `packages.stdPackages` includes them;
+  `packages.localPackages` excludes them, their aliases and their tools from
+  local source tasks. Run those tasks in the provider's checkout.
+- `mkFlake` installs toolchain overlays before repository packages. Override
+  `overlays = {inputs, toolchains, packages}: ...;` to insert local overlays.
+  `moduleSystem` selects the platform for module exports.
+- `devShells` and `extendedChecks` receive `{system, pkgs, packageSet, tasks}`.
+  `checks` also has host and output context. Refer to sibling checks lazily.
+- `fleet` takes `config`, an inventory or function of canonical stacks, and a
+  host factory. The same hosts feed image generation. Only canonical stacks
+  export deployment targets, never their placement aliases. See
+  [fleet assembly](lib/flake/fleet.nix).
+
+To try tracked edits from a local checkout, add
+`--override-input az git+file:///absolute/path/to/az --no-write-lock-file` to
+the consumer's root flake check. Append `?rev=<full-commit>` for a fixed
+revision. File-based entry points are separate. Review the resulting upstream
+pin, shared inputs and deployment changes; never commit the local URL. Retain
+the prior consumer revision, lock and matching tools together for rollback.
+
+</details>
+
+<details>
+<summary>Connect storage, websites and public routes in ab</summary>
 
 ### Inspect infrastructure bindings
 
-The [consumer check](lib/tests/deployment-bindings.nix) projects a site, shared
-storage, a cluster reference and public routes through the same repository fold.
-Plain v1 targets need none of this. For richer declarations, add these fields to
-the **owning** Terraform targets, not to a standalone manifest:
+The website example passes values between targets. What if you also need to
+check **which application may read an asset bucket**? In the owning stacks,
+describe a resource on the producer and request an operation on the consumer:
 
 ```nix
 {
   platform.deployment.targets.storage = {
     type = "terraform";
-    directory = "tf/storage";
+    directory = "infra/storage";
     provider = "edge-prod";
     outputs = { bucket = "string"; ready = "bool"; };
     readiness = "ready";
@@ -131,51 +371,37 @@ the **owning** Terraform targets, not to a standalone manifest:
       kind = "bucket";
       output = "bucket";
       native = true;
-      operations.read."production/website" = {
+      operations.read."production/site" = {
         identity = "site";
         policy = "read-assets";
       };
     };
   };
 
-  production.deployment.targets.website = {
+  production.deployment.targets.site = {
     type = "terraform";
-    directory = "tf/site";
+    directory = "infra/site";
     provider = "edge-prod";
-    services = ["site" "static-assets"];
     bindings.assets = {
-      resource = { scope = "platform"; name = "assets"; kind = "bucket"; };
+      resource = "platform/assets";
+      kind = "bucket";
       operation = "read";
     };
   };
 }
 ```
 
-- An offer adds a resource selector on the whole owner. Existing `resources` and
-  `services` labels select work but grant no operation. Use a string
-  `resource = "platform/assets"; kind = "bucket";` equivalently. Bare names stay
-  local; placement aliases never own exports.
-- The producer declares each supported operation and exact consumer, with
-  nonsecret identity and policy references. Provider IDs identify instances, not
-  vendors. A binding defaults to the consumer's instance; specify `provider` to
-  expect another. Native bindings cannot cross instances.
-- Terraform offers require a string export and boolean readiness output. The
-  fold derives `inputs.assets` from the owner. Use native references within one
-  root. A NixOS offer instead adds the whole host to `requires`, without
-  fabricating an output or claiming that the application is ready. For a
-  consumed-only resource, use `deployment.external.NAME` with `provider` instead
-  of `output`. It has no target, selector or invented value. Inspect
-  `config.deploymentBindings."production/website".assets` for the resolved
-  contract; a null owner means unresolved external work.
-- A family stack can use `deployment = {publicDomains}: ...` to bind its
-  existing domain records. `ab.stack.deployment.httpsRoute` and `publicCname`
-  construct bindings for whole-host HTTPS and below-apex public CNAME records.
-  They check ownership and declared interfaces, not actual DNS, TLS or endpoint
-  values.
-- Nonempty capability declarations make the entire `config.deployment`
-  **inspection-only**. Export it intact. The v1 graph shows dependencies, not
-  runtime grants, credentials or evidence of readiness. It cannot enforce
-  external prerequisites or workload policy. No new executor or inventory.
+These are `ab` declarations, not standalone manifest fields. The
+[repository fold](lib/tests/deployment-bindings.nix) checks the consumer,
+operation, resource kind and provider instance. The grant names nonsecret
+identity and policy references. Native bindings cannot cross instances.
+
+For Terraform the fold derives an input from a string export and boolean
+readiness output. A NixOS offer adds the host to `requires` without claiming
+application readiness. An existing external resource can use
+`deployment.external.NAME` with a provider and no invented target or value.
+Inspect `config.deploymentBindings."production/site".assets` and export
+`config.deployment` intact: the graph is **inspection-only**.
 
 ### Route a host-backed website
 
@@ -204,68 +430,46 @@ The offer requires the exact canonical HTTPS host on the default port. Its
 `requiredClaim` rules out a missing or remapped route. Only `route` is offered:
 forwarding HTTP does not authorize API operations, model use or tool calls.
 
-### Standalone consumers
+</details>
 
-Use `ab = inputs.az.lib;` for named resources before binding a package set.
-Examples: `ab.repo.update.bash`, `ab.services.analytics.umami.compose`,
-`ab.services.stalwart.scripts.helper` and `ab.runtime.incus.images`. For an
-installed product, use its package, e.g. `packages.${system}.nixbot.completion`.
-Each component's `testing` attributes are only for downstream integration tests.
-None of these additions change the bound package-author API.
+<details>
+<summary>Integrate the controller, agent and Nixbot into a managed fleet</summary>
 
-Prefer a named resource over importing paths below the flake source. Use a
-[task](ab/repo/update/README.md#bash-units) when the framework owns execution.
+### Use the products
 
-AZ owns framework checks, not consumer topology or application libraries. Static
-builders require no particular frontend framework. Database bindings supply
-deployment metadata, never a bundled client. See
-[HTTP releases](ab/core/packaging/web/README.md#http-releases).
+Forward `az-cli`, `az-agent` and `nixbot` from `inputs.az.packages.${system}`
+and `az` and `nixbot` from `inputs.az.apps.${system}`. Expose the same packages
+to `inputs.az.nixosModules.az-agent` and `inputs.az.nixosModules.nixbot`.
+Optional age identity management needs the consumer's age module. The controller
+is `ab.services.az.module` on the bound registry.
 
-## Use the products
+- Keep `bin/az`, its `libexec/az` worker and the matching Nix adapter together.
+  Bash Nixbot uses the matching AZ delegate and generation admission helper. The
+  Rust compatibility binary is for testing, not a second installed launcher.
+- Managed inventory needs a Git worktree and its deployment dependencies. Keep
+  `hosts/nixbot.nix`, controller policy, Terraform roots and service
+  declarations in the infrastructure repository. Generated physical hosts use
+  `ab.system.storage.disko` and the consumer's `lib/profiles/disko.nix`.
+- For Bash re-execution, `pkgs/tools/nixbot/nixbot.sh` must dispatch the
+  selected worktree's own locked `#nixbot` app. Preserve the directory,
+  arguments, overlay selection and exit status. Never pick an ambient launcher.
+- The creator waits and removes only its own checkout. A child borrows that
+  worktree and allocates its own runtime and diagnostics. Never pass a user
+  checkout or user state through internal handoff variables. Failed Git removal
+  preserves the checkout; explicit `clean` is a separate operation.
 
-For a pinned input, forward `inputs.az.packages.${system}` entries `az-cli`,
-`az-agent` and `nixbot` directly. Expose the same derivations to the NixOS
-package set for the defaults in `inputs.az.nixosModules.az-agent` and
-`inputs.az.nixosModules.nixbot`. The latter's optional age identity management
-requires the consumer's age module. The controller module remains available as
-`ab.services.az.module` on the bound registry.
+</details>
 
-Forward `apps.${system}.az` and `apps.${system}.nixbot` from the same input.
-Bash owns the installed `nixbot` and uses the matched AZ delegate and generation
-admission helper. The Rust compatibility binary is Cargo-tested only. Keep
-`bin/az`, its `libexec/az` worker and its matching Nix adapter together.
+<details>
+<summary>Build and test on x86-64 Linux</summary>
 
-Managed commands operate on the **infrastructure checkout**. Keep its
-`hosts/nixbot.nix`, controller policy, Terraform roots and service declarations
-there. Generated physical hosts use the bound `ab.system.storage.disko` and the
-consumer's `lib/profiles/disko.nix`. Bash also requires
-`pkgs/tools/nixbot/nixbot.sh` in the selected worktree. Where re-execution is
-used, that entry must dispatch the worktree's own locked `#nixbot` app,
-preserving the invocation directory, arguments, overlay selection and exit
-status. Do not resolve an ambient or latest Nixbot instead.
+### Develop on x86_64-linux
 
-**Checkout lifetime.** The creating process waits for the selected launcher and
-removes only its own checkout. A re-executed child borrows the current linked
-worktree and creates its own runtime and diagnostics. Never set internal handoff
-variables to a user checkout or scratch directory. Failed Git removal preserves
-the unresolved checkout for inspection. Ordinary invocations no longer sweep
-other runs by age; explicit `clean` is a separate operation.
-
-Managed inventory commands require a Git worktree and its configured deployment
-dependencies. Outside NixOS, set `AZ_NIX` to the absolute Nix program for
-commands that evaluate inventory. The default is
-`/run/current-system/sw/bin/nix`. A version probe does not test this binding.
-
-## Develop on x86_64-linux
-
-Run **both** the native workspace and flake gates from the repository root. The
-workspace gate is required on a Linux host with ordinary filesystem ownership,
-ACLs and devices. Nix user namespaces can map root to UID 65534. The
-[agent](pkgs/tools/az-agent/default.nix) and
-[CLI](pkgs/tools/az-cli/default.nix) test selections reserve fixtures that
-depend on trusted ancestors or other host semantics for the workspace gate. The
-package check requires the native worker to refuse the adapter when ownership is
-remapped. Neither build relaxes runtime checks.
+Run both the native workspace and flake checks. The
+[CLI](pkgs/tools/az-cli/default.nix) and
+[agent](pkgs/tools/az-agent/default.nix) reserve tests of trusted ancestors,
+ownership, ACLs and devices for a normal Linux host. In a sandbox that remaps
+root, the packaged worker must refuse the native adapter.
 
 ```bash
 nix develop -f dev.nix default
@@ -290,48 +494,28 @@ export ABIRD_TEST_ACQUISITION_NIX="$(nix eval --raw .#az-cli.buildNativeNix.outP
 nix develop -f dev.nix rust --command cargo test --locked --workspace --lib --test fleet_native_admission -- --ignored installed_reader_requires_the_declared_raw_elf exact_native_consumer_passes native_development_preflight
 ```
 
-The file entry reads the same Nixpkgs pin without acquiring the checkout. The
-flake checks include isolated component consumers, stack and service
-composition, Cargo checks, packaged commands, Bash characterization, source
-maintenance and worktree tests. No deployed controller, host inventory or VM
-build is required.
+The [update policy](lib/update-policy.nix) covers AZ's flake, child wrappers and
+shared Compose defaults, not consumer pins or deployed images.
+`nix run .#update -- --report` contacts registries; the checks use fixtures.
 
-The [update task](ab/repo/update/README.md) uses
-[this repository's policy](lib/update-policy.nix). It owns the root flake,
-matching input references in the three child wrappers and tracked shared Compose
-defaults, not downstream release pins or deployed images. Reporting image
-versions with `nix run .#update -- --report` contacts registries; the checks use
-fixtures.
+</details>
 
-## Release downloads
+### Release downloads
 
-[Release tooling](lib/distribution.py) targets private GitHub Releases tagged
-`az-<full Git revision>`. Use **one** download mode, not an offline bundle on
-every upgrade:
+Choose a [standalone binary](lib/standalone.nix) for the CLI on x86-64 Linux
+(glibc 2.39 target, standard loader and libgcc). It runs without a Nix store but
+omits the native Nix adapter. Use the signed Nix cache for the full CLI, agent,
+Bash launcher, private source and support paths. Keep an
+[offline recovery bundle](#retain-a-runtime-for-recovery) separately if needed.
 
-- **Standalone** (default for ordinary Linux CLI users): one gzipped
-  [executable](lib/standalone.nix) for x86-64 Linux with the conventional glibc
-  2.39 loader and libgcc. No Nix store at startup. It's the same Rust CLI
-  without the Nix wrapper or owned Nix adapter. Read a local JSON inventory with
-  `az --controller local --config /path/to/hosts.json host list` without Nix or
-  SSH. For Nix inventory on a conventional host, set `AZ_NIX` to the absolute
-  path to Nix. Fleet inventory also needs a checkout. Terraform actions need
-  OpenTofu, and managed native acquisition needs the matched Nix package.
-- **Nix** (including `nix run .#az`): individual signed cache objects for the
-  private source, three products and their private support paths. Unchanged
-  objects are reusable by digest even across tags. Get public flake inputs
-  through the lock and standard dependencies from the trusted Nix cache. A new
-  empty store still has a first-download cost.
-- **Offline recovery:** [retain the runtime](#retain-a-runtime-for-recovery)
-  separately from any locked source archive. Neither is a bootstrap dependency
-  of the ordinary downloads.
+<details>
+<summary>Download the CLI or signed Nix cache</summary>
 
-A trusted bootstrap needs Python 3.11+, `gh` with read-only access to this
-repository, and a reviewed copy of the script. Supply the revision and SHA-256
-of `az-x86_64-linux.json` from protected policy **outside** the candidate
-checkout. The index binds the revision, system, source NAR, expected packages,
-signed cache metadata and compressed file digests. Never obtain the trusted
-digest from the same download or select a floating tag.
+Use a reviewed [downloader](lib/distribution.py), Python 3.11+ and `gh` with
+read-only access to this private repository. Get the **full revision** and
+**index SHA-256** from independent trusted policy, not the download itself.
+Releases are tagged `az-<full Git revision>`. Use a fresh private directory
+under a trusted parent for each download.
 
 ```bash
 python3 lib/distribution.py fetch standalone "$rev" --index-sha256 "$digest" --output "$fresh"
@@ -340,40 +524,35 @@ python3 lib/distribution.py fetch nix "$rev" --index-sha256 "$digest" \
   --output "$fresh" --reuse "$previous"
 ```
 
-Use a new private output directory under an existing trusted parent. End the
-credentialed step before execution. For standalone, decompress
+End the credentialed step before execution. Decompress the standalone
 `az-x86_64-linux-gnu.gz` to a fresh executable named `az`. For Nix, expose
 `$fresh/cache` read-only as a `file://` substituter alongside the approved
-public cache. Require signatures and separately provision the AZ public key.
-Keep a trusted store or cache of public dependencies across CI runs, keyed on
-their inputs, not the AZ revision. Do not share private caches with untrusted
-jobs. `--reuse` rechecks previous compressed files; it is not a Nix store
-backup.
+public cache. Require signatures and provision the approved AZ key separately.
+`--reuse` rechecks compressed objects by digest across releases. Never share
+private caches with untrusted jobs.
 
-## Retain a runtime for recovery
+</details>
 
-[Recovery](lib/recovery.py) is separate from normal downloads. Run the reviewed
-helper from the Git repository that produced the tools. Use the full signed
-revision and its original locks. Do not check out old code to get the verifier.
+<details>
+<summary>Retain and restore an offline runtime</summary>
+
+### Retain a runtime for recovery
+
+Use the reviewed [recovery helper](lib/recovery.py) from the repository that
+produced the tools. Keep its signed revision, Git history, locks and required
+sources separately. Recovery covers the runtime, not credentials, infrastructure
+or service data.
 
 ```bash
 # From the producing repository; AZ is an absolute path to reviewed tooling.
 python3 -IB "$AZ/lib/recovery.py" pack "$rev" --output "$assets"
 ```
 
-- Requires existing, trusted x86-64 Linux outputs and offline inputs. Never
-  builds. The packer checks the original closure and signs only the three
-  products, native adapter and Bash support paths with a disposable Nix key.
-  Only the public verifier survives. Third-party signatures remain intact.
-- The private directory contains `az-recovery-x86_64-linux.json` and
-  `az-recovery-x86_64-linux.nar`: an index and a Nix binary cache with zstd
-  objects. It covers the runtime, **not** a checkout, locked source archive,
-  credentials, infrastructure or service data. Retain matching Git history and
-  locks separately. Fully offline evaluation additionally needs the input
-  sources.
-- Review the outputs against the producing revision. Keep the approved index
-  digest and public verifier independently of the downloads. Repacking uses a
-  new key and requires a new review. Never replace published assets.
+Packing needs existing trusted x86-64 Linux outputs and offline inputs. It never
+builds. A disposable Nix key signs only the three products, native adapter and
+Bash support paths. Preserve third-party signatures. Review the resulting
+`az-recovery-x86_64-linux.json` and `az-recovery-x86_64-linux.nar` against the
+producing revision. Keep the index digest and public verifier independently.
 
 ```bash
 check=("$rev" --assets "$assets" --index-sha256 "$digest" --public-key "$verifier")
@@ -382,13 +561,11 @@ python3 -IB "$AZ/lib/recovery.py" verify "${check[@]}"
 python3 -IB "$AZ/lib/tests/recovery.py" "${check[@]}"
 ```
 
-Verification imports into an empty private store, using the operator's trusted
-Nix keys for dependencies and the approved verifier for private paths. No daemon
-trust changes. `--restore-to <new-directory>` keeps that store at
-`local?root=<absolute-directory>`; use a private writable parent. It does not
-install or activate the tools. The [rehearsal](lib/tests/recovery.py) refuses a
-damaged archive and an untrusted signer, then runs the three tools with only the
-restored store and no network.
+Verification imports into an empty private store without changing machine trust.
+`--restore-to <new-directory>` retains the store under a private parent without
+installing or activating it. The [rehearsal](lib/tests/recovery.py) rejects a
+damaged archive and an untrusted signer before exercising the three tools
+without a network.
 
 Only after explicit publication approval, the producing repository can use
 `verify … --publish OWNER/REPO`. Requires an existing signed annotated tag
@@ -399,9 +576,14 @@ private GitHub and uploads only the two verified copies. It never creates or
 moves tags. Qualify a fresh read-only download independently before relying on
 it. Keep current, previous and any still-supported recovery routes.
 
-## Rehearse a compatibility release
+</details>
 
-After the checks above, from a clean Git checkout on Linux with unprivileged
+<details>
+<summary>Rehearse, sign and qualify a release</summary>
+
+### Rehearse a compatibility release
+
+Start with the three products built in a clean Linux checkout with unprivileged
 user namespaces:
 
 ```bash
@@ -409,38 +591,29 @@ nix build --offline .#az-standalone --no-link
 nix develop --offline -f dev.nix default --command python3 -B lib/tests/release.py
 ```
 
-The [local rehearsal](lib/tests/release.py) runs both download modes against
-local assets with a disposable signer. It verifies the full closure in an empty
-store. Networkless consumers start with bootstrap tools and public inputs, but
-no private source or products. A synthetic Git lock selects the actual source
-NAR. The test checks:
+The [rehearsal](lib/tests/release.py) uses a disposable signer and local assets
+under `.cache/runs/`. It verifies both downloads and the full closure, then
+exercises a synthetic consumer lock pointing at the actual source NAR. Separate
+networkless stores start with bootstrap tools and public inputs only. The test
+requires the exact package and app paths, matching versions, zero builds and the
+same CI request across two inventories. A missing or untrusted CLI must stop
+before dispatch. It publishes nothing and changes no machine trust.
 
-- Cold substitution of the exact CLI, agent and Bash package and app paths. The
-  final Nixbot join must allow substitution even with zero builders.
-- Both installed versions, then the same CI request across two inventory
-  destinations. The infrastructure revision and SSH receiver are fixtures.
-- No build activity or dispatch when just the AZ root is missing or the signer
-  is untrusted.
+For development, `--source /nix/store/…-source` accepts a prepared export.
+`--upgrade-source /nix/store/…-source` checks a second, already-built CLI-only
+change against the first store with no public cache. It must reuse unchanged
+private blobs. Neither export proves a clean Git release.
 
-The test uses disposable keys and stores under `.cache/runs/`. It changes no
-machine trust and publishes nothing. `--source /nix/store/…-source` accepts a
-prepared source for development, not proof of a clean Git release. Add
-`--upgrade-source /nix/store/…-source` for a second already-built revision with
-a CLI-only change. It must reuse unchanged private blobs and run against the
-first consumer's store **with the public cache removed**.
+### Prepare and qualify a release
 
-## Prepare and qualify a release
+Keep signing keys and publication credentials **outside Actions**. The
+[manual workflow](.github/workflows/qualify-release.yml) only reads releases.
+Signing, tag approval, publication and consumer trust are separate decisions.
 
-Keep the cache key and release writer **outside Actions**. A private repository
-on GitHub Free has no protected environment reviewers. The
-[qualification workflow](.github/workflows/qualify-release.yml) is manual,
-read-only and never publishes. Signing, tag approval, publication and consumer
-trust are separate decisions.
-
-1. Build and qualify the reviewed upstream revision, including `az-standalone`,
-   using its own locks. Do not expose release credentials to builds or pull
-   requests. On an isolated signing host with the same already-verified paths
-   and clean signed checkout, run:
+1. Build and qualify the reviewed revision with its own locks, including
+   `az-standalone`. On an isolated signing host with the verified paths and a
+   clean signed checkout, use a new Nix key named `az-release-<revision prefix>`
+   on private temporary storage. Never reuse Git, fleet or rehearsal keys.
 
    ```bash
    python3 lib/distribution.py pack "$rev" --key-file "$keyfile" \
@@ -448,24 +621,14 @@ trust are separate decisions.
      --public-key "$verifier" --output "$new_assets"
    ```
 
-   Repeat `--against` for every supported release, including rollback pins.
-   Supply each retained index file and its independently approved SHA-256.
-   Before signing, the packer hashes the local bytes at each overlapping store
-   path and compares the NAR hash, not the compressed digest. On a mismatch, use
-   the original verified object in a clean store or produce a genuinely new
-   output path. Never re-sign conflicting bytes or replace a retained asset.
-
-   Use a dedicated Nix key named `az-release-<revision prefix>`. Generate a
-   fresh key for each release on private temporary storage. Discard the signing
-   key after packing; retain the public verifier with the approval. No secret in
-   source, build inputs, GitHub secrets or logs. Do not reuse the Git identity,
-   a fleet key or the rehearsal key. The packer checks the signed commit,
-   disables builds and signs only AZ paths. It prints the index digest and does
-   not tag, upload or configure trust.
-2. Transfer only the assets to the publisher. Use a reviewed verifier and Git
-   signer policy, not a trust file supplied by the release. Compare the source,
-   expected outputs, index digest and verifier with the independently approved
-   values. Verify locally before authorizing a tag:
+   Supply `--against` for **every** supported release, including rollback pins.
+   The packer compares local NARs at overlapping paths against independently
+   approved indexes. If bytes differ, recover the verified object in a clean
+   store or produce a new path. Never sign conflicting bytes. Discard the
+   private key after packing. Keep the public verifier and index digest with the
+   approval.
+2. Transfer only the assets to the publisher. Verify the source, outputs, digest
+   and key against independent policy before authorizing a tag:
 
    ```bash
    check=(python3 lib/distribution.py verify "$rev" --assets "$new_assets"
@@ -473,38 +636,27 @@ trust are separate decisions.
    "${check[@]}"
    ```
 
-3. Use private `abird-ai/az`. GitHub release immutability is not required. After
-   approval, create and push only the signed annotated tag `az-$rev` at that
-   exact commit. Its subject must be `AZ $rev $digest`; include
-   `Nix-Public-Key: $verifier` on its own line in the body. Expand the full
-   values. Verify the tag with trusted Git signer policy before using those
-   values, never just the release notes. With explicit publication approval, use
-   `"${check[@]}" --publish` from a trusted checkout containing the tag. It
-   verifies both Git signatures and the remote tag object, rechecks the approved
-   payloads and passes only the verified files to
-   `gh release create --verify-tag`. If interrupted, inspect any remote draft or
-   release before proceeding. Never overwrite a tag or asset.
-4. Dispatch the [cold qualification](lib/tests/published.py) from reviewed
-   `main` with the separate approval values (all public metadata):
+3. Only after approval, use a signed annotated tag `az-$rev` on private
+   `abird-ai/az` at that exact commit. Its subject must be `AZ $rev $digest`;
+   include `Nix-Public-Key: $verifier` on its own body line. Expand all values.
+   Verify the tag against trusted Git signer policy. With explicit publication
+   approval, `"${check[@]}" --publish` checks the signatures, remote tag object
+   and payloads before calling `gh release create --verify-tag`. Inspect drafts
+   after interruption. Never overwrite a tag or asset.
+4. With authorization, run the [cold check](lib/tests/published.py) from
+   reviewed `main` with approved public metadata:
 
    ```bash
    gh workflow run qualify-release.yml --repo abird-ai/az --ref main \
      -f revision="$rev" -f index_sha256="$digest" -f cache_public_key="$verifier"
    ```
 
-   Inspect the completed run and workflow SHA. It checks the published tag and
-   non-draft release, then downloads both modes with `contents: read`. It runs
-   [standalone checks](lib/tests/standalone.sh) before Nix: startup, local JSON
-   host listing, refusal of a missing evaluator and selection of an explicit
-   `AZ_NIX` fixture. It then installs the pinned official Nix bootstrap,
-   verifies the signed cache and runs the locked consumer in separate stores.
-   This is not a cross-repository grant or authority to update a consumer.
-   Retain current, previous and all supported rollback releases, their locks,
-   verifiers and recoverable dependencies. Recheck a previous pin before
-   retiring a supported route.
-5. Test the [read-only bootstrap](#release-downloads) on a fresh runner. From a
-   separate locked consumer with no warm AZ paths, use its enforced substituter
-   and signature policy and disable local and remote builds:
+   Check the workflow revision and result. It verifies the tag and non-draft
+   release, runs [standalone checks](lib/tests/standalone.sh) before installing
+   Nix, verifies the signed cache and exercises the consumer in separate stores.
+   This doesn't grant another repository access.
+5. Separately test a real locked consumer on a fresh runner. Enforce cache and
+   signature policy with no warm AZ paths, local builds or remote builders:
 
    ```bash
    export AZ_NIX="$(command -v nix)"
@@ -515,10 +667,56 @@ trust are separate decisions.
    nix build "${flags[@]}" --no-link --print-out-paths .#az-cli .#az-agent .#nixbot
    ```
 
-   Compare the paths against the reviewed release, not just the versions.
-   Exercise request construction with an isolated receiver. Missing or untrusted
-   outputs must stop before dispatch. Enforce the same acquisition policy for
-   actual CI invocations; do not silently build from source. Intentional
-   controller builds of deployment targets are separate.
+   Compare paths, not just versions. Exercise request construction with an
+   isolated receiver. Missing or untrusted outputs must block dispatch without a
+   source build. Apply the same acquisition policy in CI. Intentional builds of
+   deployment targets are separate. Retain supported rollback releases, their
+   locks, verifiers and recoverable dependencies. Recheck a prior pin before
+   retiring a recovery route.
 
-See [source attribution](NOTICE.md).
+</details>
+
+## FAQ
+
+**Do I need Nix?** Not for standalone graph inspection or a Terraform-only
+project. Use the selected Terraform engine for planning and changes. NixOS
+systems, Nix artifacts and the `ab` library need Nix.
+
+**Do I have to adopt the whole framework?** No. Keep your flake, use `az.toml`
+or `az.json`, or export a graph from `ab`. The graph is the interface. You can
+also use just one builder or service module without running AZ.
+
+**Does a successful plan authorize a deployment?** No. Selection, permission,
+backend authorization and target admission are separate checks. A managed
+`deploy --dry` can still build systems; use `graph` for declaration-only review.
+
+**Does changing the source pin require a binary release?** No. A project can
+build from its locked input. A runner with builds disabled needs trusted
+substitutes for the exact paths the lock selects.
+
+## Related projects
+
+- **[AW](https://github.com/abird-ai/aw)** programs agents, tools and graphs of
+  work.
+- **[ZeroGravity](https://github.com/abird-ai/zerogravity)** programs model
+  inference, from kernels to serving.
+
+AZ can deploy the hosts and services behind either project. It requires neither.
+
+## Contributing
+
+Keep examples small enough to run outside a managed fleet. For a change to
+selection or execution, show which targets are selected, which operations are
+allowed and what happens when a prerequisite fails. For an `ab` change, test the
+public interface from a consumer.
+
+## AI disclosure
+
+AI assists with implementation, tests and documentation. Humans own the design,
+review and release decisions.
+
+## License
+
+AZ will be released under the [MIT License](https://opensource.org/license/mit).
+Third-party components retain their respective licenses. See
+[source attribution and notices](NOTICE.md).
