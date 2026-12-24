@@ -241,8 +241,25 @@ fi
 // collection of independent grep matches could authorize contradictory fields.
 const READ_RECEIPT: &str = r#"
 declare -A receipt=()
+# Review is a separate operator decision, never inferred from output or exit 1.
+rejected_switch() {
+    local dir=${latest%/*}
+    [[ ! -L $dir && $(stat -c '%u:%a' -- "$dir") == "$EUID:700" &&
+       -O "$dir/${receipt[DeploymentUnit]}.result" &&
+       ${receipt[DeploymentUnit]} == nixbot-switch-* && ${receipt[Goal]} == switch &&
+       ${receipt[Promotion]} == profile-only && ${receipt[Phase]} == switching &&
+       ${receipt[Admitted]} == 1 && ${receipt[Result]} == exit-code && ${receipt[ExecMainStatus]} == 1 &&
+       ${receipt[PreviousSystemPath]} == "${receipt[PreviousProfilePath]}" &&
+       ${receipt[PreviousSystemPath]} != "${receipt[RequestedSystemPath]}" ]]
+}
+rejection_writer_idle() {
+    local unit=${receipt[DeploymentUnit]} active job
+    active=$(systemctl show -p ActiveState --value "$unit") || return 1
+    [[ $active == inactive || $active == failed ]] || return 1
+    job=$(systemctl show -p Job --value "$unit") && [[ -z $job ]]
+}
 read_receipt() {
-    local name file key value
+    local name file key value review
     name=$(readlink "$latest") || return 1
     [[ $name =~ ^nixbot-(switch|rollback)-to-configuration-[a-fA-F0-9]{32}-[a-f0-9]{16}\.result$ ]] || return 1
     file=${latest%/*}/$name
@@ -262,17 +279,29 @@ read_receipt() {
             [[ ( ${receipt[Result]-} == running && ${receipt[ExecMainStatus]-} == 255 ) ||
                ( ${receipt[Result]-} == exit-code && ${receipt[ExecMainStatus]-} =~ ^[1-9][0-9]{0,2}$ && ${receipt[ExecMainStatus]} -le 255 ) ]] ;;
         *) return 1 ;;
-    esac
+    esac || return 1
+    [[ ! -v receipt[RejectionReview] ]] || return 1
+    review=$file.reviewed-rejection
+    if [[ -e $review || -L $review ]]; then
+        rejected_switch && [[ -f $review && ! -L $review && ! $review -ef $file &&
+            $(stat -c '%u:%a' -- "$review") == "$EUID:600" ]] &&
+            cmp -s -- "$review" "$file" || return 1
+        if rejection_writer_idle; then receipt[RejectionReview]=confirmed; fi
+    fi
 }
 "#;
 
 // Apply the same retry fence to snapshots and new switches.
 const CHECK_PRIOR_ATTEMPT: &str = r#"
 if [[ -e $latest || -L $latest ]]; then
-    read_receipt && [[ ${receipt[Phase]} == complete ||
-        ( ${receipt[Phase]} == preparation && ${receipt[DeploymentUnit]} == nixbot-switch-* &&
-          ${receipt[PreviousSystemPath]} == "$previous" && ${receipt[PreviousProfilePath]} == "$profile" ) ]] ||
-        { echo 'unsettled prior activation; inspect az fleet status before retrying' >&2; exit 1; }
+    prior_settled() {
+        read_receipt || return 1
+        [[ ${receipt[Phase]} == complete ]] && return 0
+        [[ ${receipt[PreviousSystemPath]} == "$previous" && ${receipt[PreviousProfilePath]} == "$profile" ]] || return 1
+        [[ ${receipt[Phase]} == preparation && ${receipt[DeploymentUnit]} == nixbot-switch-* ]] && return 0
+        [[ ${receipt[RejectionReview]-} == confirmed ]]
+    }
+    prior_settled || { echo 'unsettled prior activation; inspect az fleet status before retrying' >&2; exit 1; }
 fi
 "#;
 
@@ -663,7 +692,10 @@ repair_logind_user_managers() {
         [[ "$uid" =~ ^[0-9]+$ ]] || continue
         [ -n "$user" ] || continue
         gid="$(id -g "$user" 2>/dev/null || true)"
-        [ -n "$gid" ] || return 1
+        if [ -z "$gid" ]; then
+            echo "[pre-switch] user=${user} primary-group=unresolved" >&2
+            return 1
+        fi
         if ! systemctl is-active --quiet "user@${uid}.service" 2>/dev/null; then
             systemctl start "user@${uid}.service" || return 1
         fi
@@ -1458,6 +1490,59 @@ fn set_once<T>(field: &mut Option<T>, value: T, key: &str) -> Result<()> {
     Ok(())
 }
 
+/// Record an operator's review of one terminal agent veto. Preserve the failed
+/// result, log, candidate lease and latest pointer. A new deploy still needs
+/// ordinary admission; an unconfirmed or later switch cannot use this review.
+pub fn acknowledge_rejection_command(
+    unit: &str,
+    requested: &SystemGeneration,
+    previous: &SystemGeneration,
+    lock_wait: Duration,
+) -> Result<CommandSpec> {
+    validate_switch_unit(unit)?;
+    let host_lock = host_activation_lock(lock_wait);
+    let system = requested.as_str();
+    let original = previous.as_str();
+    let script = format!(
+        r#"set -Eeuo pipefail
+{host_lock}
+[[ -d {ACTIVATION_RESULT_DIR} && ! -L {ACTIVATION_RESULT_DIR} ]]
+cd {ACTIVATION_RESULT_DIR}
+exec 9<.
+{SYSTEM_FLOCK} -n 9
+latest=./latest
+{READ_RECEIPT}
+read_receipt
+[[ ${{receipt[DeploymentUnit]}} == {unit} && ${{receipt[RequestedSystemPath]}} == {system} &&
+   ${{receipt[PreviousSystemPath]}} == {original} ]]
+rejected_switch
+rejection_writer_idle
+[[ $({SYSTEM_READLINK} -e {CURRENT_SYSTEM}) == {original} && $({SYSTEM_READLINK} -e {SYSTEM_PROFILE}) == {original} ]]
+file={unit}.result
+log={unit}.log
+[[ -f $log && ! -L $log && -O $log ]]
+[[ $({SYSTEM_TAIL} -n 2 -- "$log") == "Pre-switch check 'az-agent-generation' failed"$'\n'"Pre-switch checks failed" ]]
+# Publish only a complete, byte-bound decision; never edit or replace evidence.
+if [[ ! -v receipt[RejectionReview] ]]; then
+    tmp=$(mktemp .review.XXXXXXXX)
+    trap 'rm -f -- "$tmp"' EXIT
+    {SYSTEM_CAT} "$file" >"$tmp"
+    ln -T -- "$tmp" "$file.reviewed-rejection"
+fi
+"#
+    );
+    Ok(CommandSpec::new(SYSTEM_BASH, ["-c".to_owned(), script]))
+}
+
+fn validate_switch_unit(unit: &str) -> Result<()> {
+    if !unit.starts_with("nixbot-switch-to-configuration-")
+        || !unit.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        bail!("invalid deployment unit");
+    }
+    Ok(())
+}
+
 /// Only a successfully switched container with no remaining managed restart
 /// can finish by setting its profile. Re-read the receipt under the writer
 /// lock. No switch, bootloader action, or new activation submission here.
@@ -1468,11 +1553,7 @@ pub fn resume_promotion_command(
     previous_profile: &SystemGeneration,
     lock_wait: Duration,
 ) -> Result<CommandSpec> {
-    if !unit.starts_with("nixbot-switch-to-configuration-")
-        || !unit.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
-    {
-        bail!("invalid deployment unit");
-    }
+    validate_switch_unit(unit)?;
     let system = requested.as_str();
     let original = previous_system.as_str();
     let previous = previous_profile.as_str();

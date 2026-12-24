@@ -18,6 +18,18 @@ consumer's Bash re-exec path unchanged.
   too.
 - The inspection-only fold rejects competing public CNAMEs across zones without
   changing the full claims. It does not observe DNS.
+- [Fleet inspection](../../pkgs/az-cli/README.md#plan-and-inspect-a-deployment)
+  keeps the `unavailable` transition and reports a sanitized reason in text and
+  JSON. A proxy disconnect cannot turn denied SSH authentication into a parent
+  provisioning request. Preparation reports unresolved primary groups for
+  retained logind users and still stops before the switch.
+- Listing an empty queue leaves `jobs/jobs.lock`. Enrollment and retirement now
+  lock both idle store mutexes during inspection. Records and busy locks still
+  block. The offline `az-agent-generation` check passed in both directions. A
+  [reviewed veto](../../pkgs/az-cli/README.md#recover-a-native-switch) can
+  permit a fresh deployment, not a replay. Seventeen focused agent, supervisor
+  and CLI tests passed with isolated state and synthetic transport. No live or
+  release qualification.
 - [Managed resume](../../pkgs/az-cli/README.md#recover-a-native-switch) now
   rejects a replaced generation or preimage under the same attempt ID. An
   unconfirmed promotion or health check does not release the candidate lease.

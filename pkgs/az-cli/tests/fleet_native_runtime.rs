@@ -2625,6 +2625,63 @@ printf 'AZ-OBSERVE %s\n' "$CLOSURE" "$CLOSURE" legacy - true false
 }
 
 #[test]
+fn inspection_reports_the_failure_without_echoing_remote_data() {
+    for (action, command, reason) in [
+        (
+            "plan",
+            "echo 'Permission denied (publickey). Connection closed by UNKNOWN port 65535' >&2; exit 255",
+            "SSH authentication denied",
+        ),
+        (
+            "status",
+            "echo 'Connection refused' >&2; exit 255",
+            "check guest presence",
+        ),
+        ("status", "exit 255", "SSH exited 255"),
+        (
+            "status",
+            "echo 'Host key verification failed' >&2; exit 255",
+            "SSH host key verification failed",
+        ),
+        ("status", "exit 124", "timed out"),
+        (
+            "status",
+            "echo 'AZ-OBSERVE incomplete'",
+            "invalid or incomplete",
+        ),
+    ] {
+        let temp = tempdir();
+        let fixture = remote_distribution_command(
+            temp.path(),
+            action,
+            &format!("#!/bin/sh\necho private-probe-output >&2\n{command}\n"),
+        );
+        let result = json_fleet(&fixture)
+            .args(fixture.get_args())
+            .env("FLEET_APP", serde_json::json!({
+                "target":"app.invalid", "parent":"builder", "parentReconcileCommand":"reconcile",
+                "knownHosts":"app.invalid ssh-ed25519 AAAA"
+            }).to_string())
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+        let host = report["result"]["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|host| host["host"] == "app")
+            .unwrap();
+        assert_eq!(host["transition"], "unavailable");
+        assert!(
+            host["detail"].as_str().unwrap().contains(reason),
+            "{report}"
+        );
+        assert!(!report.to_string().contains("private-probe-output"));
+    }
+}
+
+#[test]
 fn inspection_does_not_confuse_failures_with_missing_optional_metadata() {
     for action in ["deploy", "status"] {
         let temp = tempdir();
@@ -2693,6 +2750,7 @@ case "$argv" in
           CLOSURE=/nix/store/def-nixos-system-other; current=$CLOSURE; profile=$CLOSURE
         fi ;;
       changed-preimage) if [ -e "$FIXTURE/healthy" ]; then previous=/nix/store/def-nixos-system-other; fi ;;
+      rejection) current=$old; profile=$old; phase=switching; outcome=exit-code; rc=1 ;;
       switching|status) phase=switching; outcome=running; rc=255 ;;
       active) if [ ! -e "$FIXTURE/waiting" ]; then touch "$FIXTURE/waiting"; active=active; phase=switching; outcome=running; rc=255; fi ;;
       superseded) if [ -e "$FIXTURE/healthy" ]; then UNIT="$ROLLBACK"; fi ;;
@@ -2702,6 +2760,8 @@ case "$argv" in
       "RequestedSystemPath=$CLOSURE" "PreviousSystemPath=$previous" \
       "PreviousProfilePath=$old" "Phase=$phase" "Admitted=$admitted" \
       "Result=$outcome" "ExecMainStatus=$rc" "ActiveState=$active" Promotion=profile-only ;;
+  *'.reviewed-rejection'*'ln -T -- '*)
+    test "$CASE" = rejection; touch "$FIXTURE/reviewed" ;;
   *'receipt[Phase]} == promotion'*)
     test ! -e "$FIXTURE/promoted" || { touch "$FIXTURE/unexpected"; exit 1; }
     touch "$FIXTURE/promoted"
@@ -2726,6 +2786,8 @@ esac
     };
     if phase == "status" {
         az.args(["status", "--host=app"]);
+    } else if phase == "rejection" {
+        az.args(["deploy", "--acknowledge-rejection", &format!("app:{id}")]);
     } else {
         az.args(["deploy", "--resume", &format!("app:{id}")]);
     }
@@ -2740,6 +2802,27 @@ esac
         az.arg("--host=app");
     }
     az
+}
+
+#[test]
+fn rejection_review_cannot_trigger_a_switch_or_mix_with_resume() {
+    let root = tempdir();
+    let mut command = resume_command(root.path(), "rejection");
+    let result = command.output().unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
+    assert!(result.status.success(), "{report}");
+    assert_eq!(report["result"]["activated"], false);
+    assert!(root.path().join("reviewed").exists());
+    assert!(!root.path().join("unexpected").exists());
+    assert!(!root.path().join("released").exists());
+    assert!(
+        !command
+            .args(["--resume", &format!("app:{RESUME_ATTEMPT}")])
+            .output()
+            .unwrap()
+            .status
+            .success()
+    );
 }
 
 #[test]

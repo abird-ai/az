@@ -772,7 +772,11 @@ bootstrap targets, realize systems, prefetch, reconcile parents or switch.
 - `status` reports running and persistent generations, installed bindings and
   the latest retained native attempt where available. An unreadable required
   target returns `unavailable` and a nonzero exit status. `--json` returns one
-  schema-versioned document, including per-host reasons on a blocked plan.
+  schema-versioned document, including per-host reasons on a blocked plan. Check
+  `detail` for the failure category, not raw SSH output. If the connection to a
+  guest was refused or lost, verify its presence and address on the parent.
+  Authentication and host key failures block inspection even if a proxy also
+  reports a disconnect. They do not request parent provisioning.
 
 ### Recover a native switch
 
@@ -791,6 +795,12 @@ failed health verdict.
   deadline is not proof that the writer stopped.
 - `retry_preparation`: the switch was not entered and both generations still
   match the preimage. Use a fresh admitted deployment, not a replayed switch.
+  For `primary-group=unresolved`, compare `loginctl list-users` with `id -g`.
+  Check sessions, jobs and processes before retiring an orphaned manager. A
+  failed lookup alone does not establish that the account was removed.
+- `retry_after_rejection`: an operator confirmed an agent pre-switch veto. The
+  failed receipt remains failed. Run a new plan and an admitted deployment, not
+  `--resume`.
 - `resume_promotion`: only a completed switch on a container with no pending
   managed restart can finish profile promotion. Recheck evidence, writer state,
   current admission and both paths under lock. Never replay the bootloader.
@@ -799,6 +809,20 @@ failed health verdict.
 - `blocked`: inspect the unit and retained result. An interrupted switch,
   contradictory evidence or a superseding rollback cannot certify success.
   Preserve the record, candidate root and any external fence for recovery.
+
+For a blocked container switch, independently verify the latest unit, its
+journal and retained log, the unchanged running system and profile, and the
+agent state. Only if the agent vetoed the switch **before any activation**, use
+`az fleet deploy --acknowledge-rejection HOST:ATTEMPT` as a direct operator. Do
+not use this for an interruption, a partial switch or uncertain evidence.
+
+Under both target locks the command requires a settled, admitted, profile-only
+forward switch at `switching`, exit 1, the agent pre-switch failure diagnostic,
+no active or queued writer and both paths still at the same preimage. It binds
+the operator decision to the exact result without replacing it, releasing the
+candidate or submitting a switch. On a lost reply, inspect `az fleet status`.
+Fix the rejection cause before retrying. The next deployment still checks
+current authority and runs all pre-switch checks.
 
 The local action lock uses `NIXBOT_STATE_LOCK_TIMEOUT` (default 30 seconds).
 Submission, observation and reconnect share a monotonic activation budget based

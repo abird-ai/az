@@ -400,9 +400,13 @@ impl JobStore {
         Ok(job)
     }
 
+    pub(crate) fn job_lock_path(&self) -> PathBuf {
+        self.jobs_dir().join("jobs.lock")
+    }
+
     fn with_job_lock<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
         self.prepare_directories()?;
-        let lock_path = self.jobs_dir().join("jobs.lock");
+        let lock_path = self.job_lock_path();
         let lock = open_lock(&lock_path)?;
         lock.lock()
             .with_context(|| format!("lock job state {}", lock_path.display()))?;

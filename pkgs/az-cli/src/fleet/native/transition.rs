@@ -6,6 +6,65 @@ use crate::fleet::plan::{
 };
 use crate::fleet::{build, deploy, health, health_runtime, inventory, signal, transport};
 
+// Never interpolate an SSH diagnostic, partial receipt or local command into a report.
+#[derive(Debug)]
+struct ObservationFailure(&'static str);
+
+impl std::fmt::Display for ObservationFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+fn read_observation(host: &str, output: &ProcessOutput) -> Result<Option<Observation>> {
+    if output.succeeded() {
+        return Observation::parse(host, &output.stdout)
+            .map(Some)
+            .context(ObservationFailure(
+                "invalid or incomplete target observation",
+            ));
+    }
+
+    // Host key and authentication failures take precedence over a dropped proxy hop.
+    let reason = match output.status {
+        ProcessStatus::Signal(_) => "target observation interrupted by signal",
+        ProcessStatus::Code(124) => "target observation timed out",
+        _ if transport::output_indicates_host_key_failure(&output.stderr) => {
+            "target not observed; SSH host key verification failed"
+        }
+        ProcessStatus::Code(255) if output.stderr.contains("Permission denied") => {
+            "target not observed; SSH authentication denied"
+        }
+        ProcessStatus::Code(255)
+            if output_indicates_transport_loss(&output.stderr)
+                || output.stderr.contains("Connection refused") =>
+        {
+            return Ok(None);
+        }
+        ProcessStatus::Code(255) => "target not observed; SSH exited 255; check route and target",
+        _ if output.stderr.contains("sudo:") => "target not observed; check sudo read authority",
+        _ => "target observation command failed; check read authority and installed state",
+    };
+    Err(anyhow!(ObservationFailure(reason)))
+}
+
+fn observation_detail(error: &anyhow::Error) -> &'static str {
+    if let Some(failure) = error.downcast_ref::<ObservationFailure>() {
+        return failure.0;
+    }
+    match error
+        .downcast_ref::<std::io::Error>()
+        .map(std::io::Error::kind)
+    {
+        Some(std::io::ErrorKind::BrokenPipe) => {
+            "target observation pipe closed before dispatch completed"
+        }
+        Some(std::io::ErrorKind::NotFound) => "target observation executable or path not found",
+        Some(_) => "target observation I/O failed",
+        None => Transition::Unavailable.reason(),
+    }
+}
+
 impl NativeFleetEffects<'_> {
     /// Query only selected contracts. Native plans are optional; a flake
     /// without them still goes through exact, target-side admission.
@@ -68,15 +127,7 @@ impl NativeFleetEffects<'_> {
                 EffectKind::ReadOnly,
                 task,
             )?;
-            if output.status == ProcessStatus::Code(255)
-                && !transport::output_indicates_host_key_failure(&output.stderr)
-                && (output_indicates_transport_loss(&output.stderr)
-                    || output.stderr.contains("Connection refused"))
-            {
-                return Ok(None);
-            }
-            anyhow::ensure!(output.succeeded(), "target observation failed");
-            Observation::parse(host, &output.stdout).map(Some)
+            read_observation(host, &output)
         })
     }
 
@@ -109,11 +160,13 @@ impl NativeFleetEffects<'_> {
             |host| {
                 let entry = &inventory.hosts[host];
                 let desired = desired_for(host);
+                let outcome =
+                    |transition: Transition, facts| (transition, facts, transition.reason());
                 if !status && entry.deploy == DeployMode::Skip {
-                    return (Transition::Skipped, None);
+                    return outcome(Transition::Skipped, None);
                 }
                 if !explicit && desired.is_none() {
-                    return (Transition::NotAssessed, None);
+                    return outcome(Transition::NotAssessed, None);
                 }
                 match context.create().and_then(|mut worker| {
                     let target = worker.inspection_target(host)?;
@@ -125,16 +178,24 @@ impl NativeFleetEffects<'_> {
                             None if status => Transition::Observed,
                             None => Transition::NotAssessed,
                         };
-                        (transition, Some(facts))
+                        outcome(transition, Some(facts))
                     }
                     Ok(None)
                         if !status
                             && entry.parent.is_some()
                             && entry.parent_reconcile_command.is_some() =>
                     {
-                        (Transition::ProvisionParent, None)
+                        outcome(Transition::ProvisionParent, None)
                     }
-                    _ => (Transition::Unavailable, None),
+                    Ok(None) => {
+                        let detail = if entry.parent.is_some() {
+                            "SSH transport lost or refused; check guest presence and address on the parent"
+                        } else {
+                            "target not observed; SSH transport lost or refused"
+                        };
+                        (Transition::Unavailable, None, detail)
+                    }
+                    Err(error) => (Transition::Unavailable, None, observation_detail(&error)),
                 }
             },
             |_| context.stopped(),
@@ -146,11 +207,11 @@ impl NativeFleetEffects<'_> {
         let mut blockers = Vec::new();
         for (host, inspection) in self.selection.ordered.iter().zip(inspections) {
             let entry = &self.inventory.hosts[host];
-            let (transition, observed) = inspection.context("deployment inspection interrupted")?;
+            let (transition, observed, detail) =
+                inspection.context("deployment inspection interrupted")?;
             let required = entry.deploy == DeployMode::Strict;
             let blocker =
                 transition.blocks() || (explicit && transition == Transition::NotAssessed);
-            let detail = transition.reason();
             if required && blocker {
                 blockers.push(format!("{host}: {detail}"));
             }
@@ -193,7 +254,7 @@ impl NativeFleetEffects<'_> {
         Ok(None)
     }
 
-    pub(in crate::fleet) fn resume_activation(
+    pub(in crate::fleet) fn recover_activation(
         &mut self,
         host: &str,
         attempt: &str,
@@ -231,6 +292,37 @@ impl NativeFleetEffects<'_> {
                 !receipt.rollback,
                 "{id}: superseded by rollback; inspect fleet status"
             );
+            if matches!(self.invocation.action, Action::AcknowledgeRejection { .. }) {
+                anyhow::ensure!(
+                    receipt.reviewable_rejection,
+                    "{id}: not a settled switch rejection"
+                );
+                let command = deploy::acknowledge_rejection_command(
+                    &receipt.unit,
+                    &receipt.requested,
+                    &receipt.previous,
+                    Duration::from_secs(self.settings.state_lock_timeout_seconds),
+                )?;
+                let reviewed = self.host_runtime.execute_remote_root_command_bounded(
+                    &target,
+                    &command,
+                    EffectKind::Mutation,
+                    InternalTask::new(format!("review-rejection-{host}")),
+                );
+                anyhow::ensure!(
+                    reviewed.is_ok_and(|output| output.succeeded()),
+                    "{id}: rejection review refused or unconfirmed; inspect fleet status"
+                );
+                if crate::progress::json_output() {
+                    return Ok(Some(
+                        serde_json::json!({"deployment_id":id,"review":"pre_switch_rejection","activated":false}),
+                    ));
+                }
+                eprintln!(
+                    "{id}: rejection acknowledged; no activation submitted; run a fresh plan"
+                );
+                return Ok(None);
+            }
             if let Some(previous) = &prior {
                 anyhow::ensure!(
                     receipt.continues(previous),
@@ -321,6 +413,9 @@ impl NativeFleetEffects<'_> {
                 }
                 Recovery::RetryPreparation => {
                     bail!("{id}: preparation never switched; request a new admitted deployment")
+                }
+                Recovery::RetryAfterRejection => {
+                    bail!("{id}: reviewed pre-switch veto; request a new admitted deployment")
                 }
                 Recovery::Blocked => bail!(
                     "{id}: unsafe to resume phase {}; no activation replayed",

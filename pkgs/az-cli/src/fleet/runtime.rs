@@ -833,8 +833,10 @@ fn run_native_workflow(
                         &selection,
                         Some(diagnostic_dir),
                     )?;
-                    if let Action::Resume { host, attempt } = &invocation.action {
-                        return effects.resume_activation(host, attempt);
+                    if let Action::Resume { host, attempt }
+                    | Action::AcknowledgeRejection { host, attempt } = &invocation.action
+                    {
+                        return effects.recover_activation(host, attempt);
                     }
                     if matches!(invocation.action, Action::Plan | Action::Status) {
                         return effects.inspect_transitions(Some((

@@ -26,6 +26,7 @@ pub enum Action {
     Plan,
     Status,
     Resume { host: String, attempt: String },
+    AcknowledgeRejection { host: String, attempt: String },
     Run,
     Deploy,
     Prepare,
@@ -336,6 +337,13 @@ fn fleet_command() -> Command {
                         .long("resume")
                         .value_name("HOST:ATTEMPT")
                         .help("Resume a retained target attempt without resubmitting activation"),
+                )
+                .arg(
+                    Arg::new("acknowledge-rejection")
+                        .long("acknowledge-rejection")
+                        .conflicts_with("resume")
+                        .value_name("HOST:ATTEMPT")
+                        .help("Confirm an independently reviewed agent pre-switch veto; never activate"),
                 ),
         )
         .subcommand(Command::new("prepare").about("Build and acquire hosts without activation"))
@@ -769,18 +777,20 @@ impl Invocation {
         };
         let mut action = canonical_action(&matches)?;
         let mut options = apply_canonical_options(&matches, options, jobs_per_domain_explicit)?;
-        let resume = matches
-            .subcommand_matches("deploy")
-            .and_then(|args| args.get_one::<String>("resume"));
+        let recovery = matches.subcommand_matches("deploy").and_then(|args| {
+            ["resume", "acknowledge-rejection"]
+                .into_iter()
+                .find_map(|flag| args.get_one::<String>(flag).map(|id| (flag, id)))
+        });
         if let Some(mode) = last_value(&matches, "clean-legacy") {
-            if matches!(action, Action::Plan | Action::Status) || resume.is_some() {
-                bail!("plan, status and resume cannot be combined with --clean");
+            if matches!(action, Action::Plan | Action::Status) || recovery.is_some() {
+                bail!("plan, status and recovery cannot be combined with --clean");
             }
             action = Action::Clean(parse_clean_mode(&mode)?);
         }
-        if let Some(id) = resume {
+        if let Some((flag, id)) = recovery {
             let Some((host, attempt)) = id.split_once(':') else {
-                bail!("--resume requires HOST:ATTEMPT from fleet status");
+                bail!("--{flag} requires HOST:ATTEMPT from fleet status");
             };
             validate_host_name(host)?;
             if attempt.len() != 32 || !attempt.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -805,13 +815,15 @@ impl Invocation {
                 || options.goal != ActivationGoal::Switch
                 || matches.contains_id("goal")
             {
-                bail!("--resume cannot override selection, source, goal or recovery policy");
+                bail!("--{flag} cannot override selection, source, goal or recovery policy");
             }
             options.host = Some(host.into());
             options.no_override = true;
-            action = Action::Resume {
-                host: host.into(),
-                attempt: attempt.into(),
+            let (host, attempt) = (host.to_owned(), attempt.to_owned());
+            action = if flag == "resume" {
+                Action::Resume { host, attempt }
+            } else {
+                Action::AcknowledgeRejection { host, attempt }
             };
         }
         enable_parallel_log_prefixes(&mut options);
@@ -1182,11 +1194,11 @@ fn validate(action: &Action, options: &Options) -> Result<()> {
     }
     if matches!(
         action,
-        Action::Plan | Action::Status | Action::Resume { .. }
+        Action::Plan | Action::Status | Action::Resume { .. } | Action::AcknowledgeRejection { .. }
     ) && (options.ci_trigger || options.bootstrap || options.dry_run || options.use_repo_script)
     {
         bail!(
-            "plan, status and resume do not accept --ci-trigger, --bootstrap, --dry and --use-repo-script"
+            "plan, status and recovery do not accept --ci-trigger, --bootstrap, --dry and --use-repo-script"
         );
     }
     if options.restart_managed {

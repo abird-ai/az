@@ -54,9 +54,40 @@ pub fn require_pristine_directory(directory: &Path, allow_state_lock: bool) -> R
             bail!("retained host-agent state: {}", ancestor.display());
         }
     }
-    let lock = directory.join("state.lock");
+    // Lock each existing mutex before enumerating its directory. In particular,
+    // a writer must not finish a job between a buffered readdir and our lock.
+    let mutexes = [
+        directory.join("state.lock"),
+        crate::job::JobStore::new(directory).job_lock_path(),
+    ];
+    let mut locks = Vec::new();
     let mut pending = vec![directory.to_owned()];
     while let Some(path) = pending.pop() {
+        if allow_state_lock
+            && let Some(mutex) = mutexes.iter().find(|p| p.parent() == Some(&path))
+            && binding_present(mutex)?
+        {
+            let info = mutex.symlink_metadata()?;
+            if !info.is_file() {
+                bail!("retained host-agent state: {}", mutex.display());
+            }
+            let lock = OpenOptions::new()
+                .read(true)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+                .open(mutex)
+                .with_context(|| format!("inspect agent mutex {}", mutex.display()))?;
+            lock.try_lock()
+                .with_context(|| format!("cannot exclude agent writer at {}", mutex.display()))?;
+            let held = lock.metadata()?;
+            if (held.dev(), held.ino()) != (info.dev(), info.ino())
+                || held.nlink() != 1
+                || held.len() != 0
+                || held.uid() != directory.metadata()?.uid()
+            {
+                bail!("retained host-agent state: {}", mutex.display());
+            }
+            locks.push((mutex, lock));
+        }
         for entry in fs::read_dir(&path)
             .with_context(|| format!("inspect host-agent directory {}", path.display()))?
         {
@@ -65,15 +96,16 @@ pub fn require_pristine_directory(directory: &Path, allow_state_lock: bool) -> R
             let metadata = entry
                 .metadata()
                 .with_context(|| format!("inspect host-agent state {}", entry.path().display()))?;
-            if metadata.is_dir() {
-                pending.push(entry.path());
-            } else if !(allow_state_lock
-                && entry.path() == lock
-                && metadata.is_file()
-                && metadata.len() == 0
-                && metadata.nlink() == 1)
-            {
-                bail!("retained host-agent state: {}", entry.path().display());
+            let path = entry.path();
+            if let Some((_, lock)) = locks.iter().find(|(mutex, _)| **mutex == path) {
+                let held = lock.metadata()?;
+                if (held.dev(), held.ino()) != (metadata.dev(), metadata.ino()) {
+                    bail!("retained host-agent state: {}", path.display());
+                }
+            } else if metadata.is_dir() {
+                pending.push(path);
+            } else {
+                bail!("retained host-agent state: {}", path.display());
             }
         }
     }
@@ -1270,6 +1302,30 @@ mod tests {
         fs::write(&lock, b"retained").unwrap();
         assert!(require_pristine_directory(&directory, true).is_err());
         assert_eq!(fs::read(&lock).unwrap(), b"retained");
+    }
+
+    #[test]
+    fn pristine_directory_accepts_only_an_idle_empty_job_store() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let jobs = crate::job::JobStore::new(root);
+        assert!(jobs.list().unwrap().is_empty());
+        let path = jobs.job_lock_path();
+        let mutex = File::open(&path).unwrap();
+        let inode = mutex.metadata().unwrap().ino();
+        require_pristine_directory(root, true).unwrap();
+        assert!(require_pristine_directory(root, false).is_err());
+        mutex.lock().unwrap();
+        assert!(require_pristine_directory(root, true).is_err());
+        drop(mutex);
+        assert_eq!(path.metadata().unwrap().ino(), inode);
+
+        let alias = root.join("alias");
+        fs::hard_link(&path, &alias).unwrap();
+        assert!(require_pristine_directory(root, true).is_err());
+        fs::remove_file(alias).unwrap();
+        fs::write(root.join("jobs/retained.json"), b"job").unwrap();
+        assert!(require_pristine_directory(root, true).is_err());
     }
 
     #[test]

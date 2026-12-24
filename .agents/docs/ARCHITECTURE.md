@@ -18,12 +18,18 @@
   [receipt](../../pkgs/az-cli/src/fleet/plan.rs) against its predecessor. A
   writer may advance without changing the unit, goal, candidate, preimage or
   promotion mode. After health succeeds, confirm the completed switch again
-  before releasing the matching lease.
+  before releasing the matching lease. A separately
+  [reviewed pre-switch veto](../../pkgs/az-cli/README.md#recover-a-native-switch)
+  permits only fresh admission on the unchanged preimage, never a replay or a
+  success verdict.
 - [Host jobs and holds](../../pkgs/az-agent/README.md#durable-operations)
   outlive the caller. After a lost response, reconcile with the target's
   recorded attempt and actual state before another mutation. Reusing a
   successful activation job requires its release and the current start grant. A
-  later hold revokes the grant, not the job history.
+  later hold revokes the grant, not the job history. At the agent-free boundary
+  the [pristine-state check](../../pkgs/az-agent/src/state.rs) tolerates only
+  empty scaffolding and the two idle, empty, singly linked store mutexes
+  (`state.lock`, `jobs/jobs.lock`) in the agent state directory.
 - [Local data jobs](../../pkgs/az-agent/src/cli.rs) derive the root plan,
   exclusions and transfers together at materialization and revalidate them from
   the current declaration. Quiesced backup, restore and wipe share the state

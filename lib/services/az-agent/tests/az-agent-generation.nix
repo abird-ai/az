@@ -146,11 +146,14 @@ in
       ln -s /missing-declarations "$retired"
       reject 'retired agent configuration' modern bootstrap switch normal
 
-      # Actual empty hold reconciliation creates only scaffolding + its mutex.
+      # Empty hold reconciliation and job listing leave both store mutexes.
       ${agent}/bin/az-agent --resource-manifest modern/etc/az/agent/resources.json \
         _reconcile hold apply
       test -f state/state.lock
       test ! -s state/state.lock
+      ${agent}/bin/az-agent --resource-manifest modern/etc/az/agent/resources.json job list
+      test -f state/jobs/jobs.lock
+      test ! -s state/jobs/jobs.lock
       admit legacy modern switch normal >/dev/null
       admit modern legacy switch rollback >/dev/null
 
@@ -211,7 +214,7 @@ in
       # Every retained artifact, including unknown future state, blocks both edges.
       for evidence in state/holds/hold.json state/desired-resource-state-receipts/receipt.json \
         state/desired-resource-state-deferrals/deferral.json state/activation-authorizations/token \
-        state/declaration-releases/release.json state/jobs/job.json state/.future-state \
+        state/declaration-releases/release.json state/jobs/job.json state/jobs/execution.lock state/.future-state \
         default-state/holds/hold.json canonical-state/holds/hold.json \
         canonical-state/backups/archive backups/snapshot runtime/broker/token; do
         mkdir -p "$(dirname "$evidence")"

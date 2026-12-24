@@ -1067,6 +1067,7 @@ fn supervisor_fences_the_snapshot_and_only_reverses_its_own_completed_switch() {
             .replace("/run/current-system", &local("current"))
             .replace("/nix/var/nix/profiles/system", &local("profile"))
             .replace("/var/lib/nixbot/activation-results", &local("results"))
+            .replace(deploy::HOST_LOCAL_ACTIVATION_LOCK, &local("host-lock"))
             .replace("/etc/systemd/user/", &local("unused/"))
             .replace(generation("old").as_str(), &local("old"))
             .replace(generation("new").as_str(), &local("new"));
@@ -1124,6 +1125,20 @@ fn supervisor_fences_the_snapshot_and_only_reverses_its_own_completed_switch() {
     assert!(!latest.exists());
     fs::remove_file(dir.join("profile")).unwrap();
     std::os::unix::fs::symlink(dir.join("old"), dir.join("profile")).unwrap();
+    // logind can retain a manager after the service account was removed.
+    executable(
+        &dir.join("loginctl"),
+        "#!/bin/sh\necho '2501 retired-app no closing'\n",
+    );
+    let orphan = switch("3", "old");
+    assert!(!run(&orphan.script).status.success());
+    let log = dir.join(format!("results/{}.log", orphan.unit));
+    assert!(
+        fs::read_to_string(log)
+            .unwrap()
+            .contains("[pre-switch] user=retired-app primary-group=unresolved")
+    );
+    assert!(!dir.join("events").exists());
     // The dispatcher accepts the snapshot but changes its answer during
     // preparation. No switch or reversal is permitted; fresh admission is.
     executable(&dir.join("loginctl"), "#!/bin/sh\ntouch prepared\n");
@@ -1207,6 +1222,72 @@ fn supervisor_fences_the_snapshot_and_only_reverses_its_own_completed_switch() {
     assert_eq!(
         fs::canonicalize(dir.join("current")).unwrap(),
         dir.join("old")
+    );
+
+    // A terminal agent veto is still blocked without an exact operator review.
+    executable(
+        &dir.join("new/bin/switch-to-configuration"),
+        "#!/bin/sh\necho \"Pre-switch check 'az-agent-generation' failed\" >&2\necho 'Pre-switch checks failed' >&2\nexit 1\n",
+    );
+    let veto = switch("4", "old");
+    assert_eq!(run(&veto.script).status.code(), Some(1));
+    let original = fs::read_to_string(&latest).unwrap();
+    let review = deploy::acknowledge_rejection_command(
+        &veto.unit,
+        &generation("new"),
+        &generation("old"),
+        timeout,
+    )
+    .unwrap();
+    let review = review.args.last().unwrap();
+    assert_bash_syntax(review);
+    assert!(!run(&snapshot_command().args[1]).status.success());
+    assert!(!run(review).status.success()); // unknown writer
+    for body in [
+        "echo inactive; exit 1",
+        "if [ \"$3\" = ActiveState ]; then echo inactive; else echo queued; fi",
+    ] {
+        executable(&dir.join("systemctl"), &format!("#!/bin/sh\n{body}\n"));
+        assert!(!run(review).status.success());
+    }
+    executable(
+        &dir.join("systemctl"),
+        "#!/bin/sh\nif [ \"$3\" = ActiveState ]; then echo inactive; fi\n",
+    );
+    let log = dir.join(format!("results/{}.log", veto.unit));
+    let log_content = fs::read(&log).unwrap();
+    fs::write(&log, b"some other switch failure\n").unwrap();
+    assert!(!run(review).status.success());
+    fs::write(&log, log_content).unwrap();
+    let lock = fs::File::open(dir.join("results")).unwrap();
+    lock.lock().unwrap();
+    assert!(!run(review).status.success());
+    drop(lock);
+    assert!(
+        !run(&review.replace(&veto.unit, &switch("5", "old").unit))
+            .status
+            .success()
+    );
+    let result = run(review);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert!(run(review).status.success());
+    assert_eq!(fs::read_to_string(&latest).unwrap(), original);
+    assert!(run(&snapshot_command().args[1]).status.success());
+    let marker = dir.join(format!("results/{}.result.reviewed-rejection", veto.unit));
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o644)).unwrap();
+    assert!(!run(&snapshot_command().args[1]).status.success());
+    fs::set_permissions(&marker, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::write(&latest, original.replace(&local("new"), &local("other"))).unwrap();
+    assert!(!run(&snapshot_command().args[1]).status.success());
+    fs::write(&latest, &original).unwrap();
+    assert_eq!(
+        fs::read_to_string(dir.join("events")).unwrap(),
+        "switch\nswitch\nswitch\n"
     );
 
     executable(

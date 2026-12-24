@@ -82,6 +82,7 @@ impl WorkflowPlan {
             Action::Deps | Action::CheckDeps => vec![Phase::DependencyCheck],
             Action::Tofu(_) => vec![Phase::Tofu],
             Action::Resume { .. }
+            | Action::AcknowledgeRejection { .. }
             | Action::Plan
             | Action::Status
             | Action::Help
@@ -187,6 +188,7 @@ impl Observation {
 pub(super) enum Recovery {
     Reattach,
     RetryPreparation,
+    RetryAfterRejection,
     ResumePromotion,
     Verify,
     Blocked,
@@ -207,6 +209,8 @@ pub(super) struct Attempt {
     pub recovery: Recovery,
     #[serde(skip)]
     profile_only: bool,
+    #[serde(skip)]
+    pub(super) reviewable_rejection: bool,
 }
 
 impl Attempt {
@@ -233,7 +237,9 @@ impl Attempt {
             && match prior.recovery {
                 Recovery::Reattach => rank(&self.phase) >= rank(&prior.phase),
                 Recovery::ResumePromotion | Recovery::Verify => self.recovery == Recovery::Verify,
-                Recovery::Blocked | Recovery::RetryPreparation => false,
+                Recovery::Blocked | Recovery::RetryPreparation | Recovery::RetryAfterRejection => {
+                    false
+                }
             }
     }
 
@@ -294,6 +300,17 @@ impl Attempt {
             "inconsistent activation result"
         );
         let original_profile = previous_profile.as_ref().map(SystemGeneration::as_str);
+        let reviewable_rejection = matches!(active, "inactive" | "failed")
+            && !rollback
+            && phase == "switching"
+            && goal == "switch"
+            && profile_only
+            && sample.exec_main_status == Some(1)
+            && result == "exit-code"
+            && previous != requested
+            && current == previous.as_str()
+            && profile == Some(current)
+            && original_profile == profile;
         let recovery = if matches!(active, "activating" | "active" | "deactivating") {
             Recovery::Reattach
         } else if !matches!(active, "inactive" | "failed") {
@@ -304,6 +321,8 @@ impl Attempt {
             && profile == original_profile
         {
             Recovery::RetryPreparation
+        } else if reviewable_rejection && record.get("RejectionReview") == Some(&"confirmed") {
+            Recovery::RetryAfterRejection
         } else if current != requested.as_str() || goal != "switch" {
             Recovery::Blocked
         } else if phase == "complete" && profile == Some(requested.as_str()) {
@@ -325,6 +344,7 @@ impl Attempt {
             previous,
             previous_profile,
             profile_only,
+            reviewable_rejection,
             goal: goal.into(),
             phase: phase.into(),
             result: result.into(),
@@ -407,7 +427,11 @@ pub(super) fn installed_blocker(
     // A completed attempt can be superseded by later drift.
     if attempt.is_some_and(|(writer, phase, recovery)| {
         !matches!(writer, "inactive" | "failed")
-            || (phase != "complete" && recovery != Recovery::RetryPreparation)
+            || (phase != "complete"
+                && !matches!(
+                    recovery,
+                    Recovery::RetryPreparation | Recovery::RetryAfterRejection
+                ))
     }) {
         return Some(Transition::UnsettledAttempt);
     }
@@ -533,6 +557,18 @@ mod tests {
         ] {
             assert_eq!(recover(&raw, NEW, Some(OLD)), Recovery::Blocked);
         }
+        let veto = record
+            .replace("promotion", "switching")
+            .replace("running", "exit-code")
+            .replace("Status=255", "Status=1");
+        assert_eq!(recover(&veto, OLD, Some(OLD)), Recovery::Blocked);
+        let reviewed = format!("{veto}\nAZ-RESULT RejectionReview=confirmed");
+        assert_eq!(
+            recover(&reviewed, OLD, Some(OLD)),
+            Recovery::RetryAfterRejection
+        );
+        assert_eq!(recover(&reviewed, NEW, Some(OLD)), Recovery::Blocked);
+        assert_eq!(recover(&reviewed, OLD, Some(NEW)), Recovery::Blocked);
         // A settled receipt is history, not authority to resume after drift.
         let completed = record
             .replace("Phase=promotion", "Phase=complete")

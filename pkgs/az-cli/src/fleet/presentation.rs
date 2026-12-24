@@ -1918,7 +1918,8 @@ fn valid_pre_switch_user_status(value: &str) -> bool {
     safe_name(user)
         && matches!(
             state,
-            "manager=active bus=unreachable"
+            "primary-group=unresolved"
+                | "manager=active bus=unreachable"
                 | "manager=inactive action=starting"
                 | "manager=start-failed"
         )
@@ -2811,6 +2812,11 @@ mod tests {
             None
         );
         assert_eq!(format_dashboard_line("arbitrary subprocess chatter"), None);
+        let unresolved = "[pre-switch] user=retired-app primary-group=unresolved";
+        assert_eq!(
+            format_dashboard_line(unresolved).as_deref(),
+            Some(unresolved)
+        );
         assert_eq!(
             format_dashboard_line("[pre-switch] candidate resources ready"),
             Some("[pre-switch] activity; see diagnostics".to_owned())
