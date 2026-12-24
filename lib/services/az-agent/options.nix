@@ -469,6 +469,27 @@
       description = "Package providing the az-agent executable.";
     };
 
+    legacyHandoff = lib.mkOption {
+      type = lib.types.nullOr (lib.types.submodule {
+        options = {
+          predecessor = lib.mkOption {
+            type = lib.types.strMatching "/nix/store/[a-z0-9]{32}-nixos-system-[a-zA-Z0-9+._-]+";
+            description = "Exact retained system for this handoff, not a mutable profile.";
+          };
+          publish = lib.mkOption {
+            type = lib.types.bool;
+            description = "Publish the read-only registry mirror; false retires the pinned mirror.";
+          };
+        };
+      });
+      default = null;
+      description = ''
+        Fenced upgrade from a staged, unregistered legacy agent. Pin the
+        original system for publication, then the bridge for retirement.
+        Remove after retirement. Does not stop writers or move state.
+      '';
+    };
+
     stateDirectory = lib.mkOption {
       type = lib.types.str;
       default = "/var/lib/az/agent";

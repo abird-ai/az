@@ -30,6 +30,12 @@
   the [pristine-state check](../../pkgs/az-agent/src/state.rs) tolerates only
   empty scaffolding and the two idle, empty, singly linked store mutexes
   (`state.lock`, `jobs/jobs.lock`) in the agent state directory.
+- [Generation admission](../../lib/services/az-agent/generation-preflight.sh)
+  rejects deferred projection changes. A physical bootloader refresh still runs
+  admission and requires the target, running system and persistent profile to
+  agree. The opt-in [legacy handoff](../../pkgs/az-cli/README.md#agent-handoff)
+  pins each predecessor and exposes the same files under both names, with one
+  writer and one state directory.
 - [Local data jobs](../../pkgs/az-agent/src/cli.rs) derive the root plan,
   exclusions and transfers together at materialization and revalidate them from
   the current declaration. Quiesced backup, restore and wipe share the state

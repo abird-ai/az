@@ -49,9 +49,8 @@ EOF_AUTHORITY
 	exit 1
 fi
 
-require_canonical_config "$current_system" "$incoming"
-incoming_dir="$incoming/etc/az/agent"
-current_dir="$current_system/etc/az/agent"
+current_dir="$(authority_directory "$current_system" "$incoming")"
+incoming_dir="$(authority_directory "$incoming" "$current_system")"
 placement_name="service-placement-contract.json"
 desired_name="desired-resource-states.json"
 resources_name="resources.json"

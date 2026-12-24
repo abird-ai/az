@@ -16,6 +16,16 @@
     configurationDirectories = ["${root}/live-config" "${root}/retired-config"];
   };
   tools = import ../admission-tools.nix toolArgs;
+  transition = predecessor: publish:
+    import ../admission-tools.nix (toolArgs
+      // {
+        legacyHandoff = {
+          predecessor = "${root}/${predecessor}";
+          publish = publish;
+        };
+      });
+  publish = transition "staged" true;
+  retire = transition "bridge" false;
   checkState = fileSystems:
     pkgs.writeShellScript "check-agent-state" (builtins.replaceStrings
       ["/run/current-system"]
@@ -124,6 +134,23 @@ in
       reject 'missing the projection admission registry' modern legacy switch normal
       reject 'boot activation cannot guarantee projection admission' legacy modern boot normal
       reject 'boot activation cannot guarantee agent-free admission' modern legacy boot rollback
+
+      # Physical promotion is followed by a bootloader-only refresh.
+      saved_preflight="$PREFLIGHT"
+      substitute "$PREFLIGHT" ./refresh \
+        --replace-fail /run/current-system "$PWD/running" \
+        --replace-fail /nix/var/nix/profiles/system "$PWD/profile"
+      chmod +x ./refresh
+      PREFLIGHT="$PWD/refresh"
+      ln -s modern running
+      ln -s legacy profile
+      reject 'boot activation cannot guarantee projection admission' modern modern boot normal
+      ln -sfn modern profile
+      admit modern modern boot normal | jq -e '.result.checks | length == 2'
+      reject 'boot activation cannot guarantee projection admission' legacy modern boot normal
+      ln -sfn legacy running
+      reject 'boot activation cannot guarantee projection admission' modern modern boot normal
+      PREFLIGHT="$saved_preflight"
 
       # Even byte-identical or dangling retired views veto both directions.
       cp -a modern dual
@@ -316,6 +343,44 @@ in
       admit modern modern switch normal >/dev/null
       admit legacy modern switch normal >/dev/null
       admit modern legacy switch rollback >/dev/null
+
+      # Register against the exact staged authority, then retire its single
+      # read-only mirror. Exercise both adjacent dispatchers and both adapters.
+      cp -a no-domains staged
+      mv staged/etc/az/agent staged/etc/abird-host-agent
+      mkdir -p staged/sw/bin
+      ln -s ${pkgs.runtimeShell} staged/sw/bin/abird-host-agent-generation-preflight
+      for phase in bridge exit; do
+        cp -a modern "$phase"
+        mkdir -p "$phase/sw/bin"
+        if [[ $phase == bridge ]]; then
+          dispatcher=${lib.getExe publish.generation}
+          adapter=${lib.getExe publish.statefulServicePlacement}
+        else
+          dispatcher=${lib.getExe retire.generation}
+          adapter=${lib.getExe retire.statefulServicePlacement}
+        fi
+        ln -s "$dispatcher" "$phase/sw/bin/az-agent-generation-preflight"
+        jq --arg adapter "$adapter" '.domains[0].program = $adapter' ${registry} >"$phase/etc/az/agent/generation-admission-registry.json"
+      done
+      mirror=bridge/etc/abird-host-agent
+      mkdir "$mirror"
+      ln bridge/etc/az/agent/*.json "$mirror/"
+      printf '%064d' 0 >bridge/etc/az/agent/authority
+      reject 'retired agent configuration' bridge exit switch normal
+      PREFLIGHT=${lib.getExe publish.generation}
+      admit staged bridge switch normal | jq -e '.result.checks | length == 2'
+      admit bridge staged switch rollback >/dev/null
+      cp -a staged other
+      reject 'retired agent configuration' other bridge switch normal
+      for PREFLIGHT in ${lib.getExe publish.generation} ${lib.getExe retire.generation}; do
+        admit bridge exit switch normal >/dev/null
+        admit exit bridge switch rollback >/dev/null
+      done
+      reject 'retired agent configuration' staged exit switch normal
+      rm "$mirror/resources.json"
+      cp ${resources} "$mirror/resources.json"
+      reject 'retired agent configuration' bridge exit switch normal
 
       mkdir "$out"
       printf '%s\n' 'Pre-agent install/rollback and retained-authority regressions passed.' >"$out/result"

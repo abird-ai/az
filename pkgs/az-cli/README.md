@@ -432,12 +432,28 @@ job to replace its own writer. Verify running and persistent generations,
 watchers, holds and health. A collision with retired units vetoes activation; AZ
 does not stop them or prepare a pre-AZ generation for migration.
 
-**First upgrade restriction:** a generation with the polling
-`az-agent-holds-ready.service` can start another waiter at the next login. An
-idle manager is not proof of retirement. Live transition from that generation,
-or from an unqualified predecessor without the required authority binding, is
-blocked. A separately qualified bridge or offline maintenance is required. Do
-not synthesize readiness, clear holds or use a forced deploy to get past it.
+**First upgrade restriction:** a polling hold gate can start another waiter at
+the next login. An idle manager is not proof of retirement. Use offline
+maintenance unless a bridge is separately qualified. Never synthesize readiness,
+clear holds or force a switch.
+
+For a legacy dispatcher with an empty staging registry, unchanged schema-3
+placement, retained state and backup roots and no desired operations:
+
+1. Fence submissions, new logins and user-manager starts through verification.
+   Drain writers and retire idle legacy triggers and the hold gate externally.
+2. Set `services.abird.az-agent.legacyHandoff` to
+   `{ predecessor = "<exact old system store path>"; publish = true; }`. Use the
+   predecessor's direct Nix deployer, not AZ fleet. One AZ agent owns both
+   views. The old name accepts only JSON status and hold-list probes.
+3. After verification, deploy with the AZ caller, pinning the exact bridge
+   system as `predecessor` and setting `publish = false`. Verify the legacy
+   files and alias are gone. Remove the option on the next release.
+
+Check both directions before deploying. Admission is not rollback: disable
+automatic rollback across the binding change. Never select a different system
+with `boot` to avoid admission. A post-switch loader refresh runs the checks
+again against the already running and promoted system.
 
 ## Fleet commands
 

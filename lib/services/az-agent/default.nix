@@ -6,6 +6,7 @@
   ...
 }: let
   cfg = config.services.abird.az-agent;
+  publishMirror = cfg.legacyHandoff != null && cfg.legacyHandoff.publish;
   legacyState = "/var/lib/abird-host-agent";
   canonicalState = "/var/lib/az/agent";
   paths = (import ../../core).validationPaths {inherit lib;};
@@ -53,7 +54,7 @@
     pkgs = pkgs;
     host = config.networking.hostName;
     agent = configuredPackage;
-    inherit (cfg) stateDirectory backupRoot;
+    inherit (cfg) stateDirectory backupRoot legacyHandoff;
     systemStateDirectories = [legacyState canonicalState];
     runtimeDirectories = ["/run/az/agent" proofDir "/run/abird-host-agent"];
     configurationDirectories = ["/etc/az/agent" "/etc/abird-host-agent"];
@@ -254,6 +255,15 @@
         --set AZ_AGENT_SSH_HOST_ED25519_PUBLIC_KEY ${lib.escapeShellArg sshHostEd25519PublicKey}
     '';
   };
+  # Predecessor Nixbot silently omits both probes when the old name is absent.
+  legacyHealth = pkgs.writeShellScriptBin "abird-host-agent" ''
+    if [[ $# == 2 && $1 == --json && $2 == status ]] ||
+        [[ $# == 3 && $1 == --json && $2 == hold && $3 == list ]]; then
+      exec ${configuredPackage}/bin/az-agent "$@"
+    fi
+    echo "Legacy handoff supports read-only health probes only" >&2
+    exit 2
+  '';
   generationPreflight = admissionTools.generation;
   unitHandoff = import ./unit-handoff.nix {
     inherit pkgs;
@@ -604,6 +614,18 @@ in {
         message = "services.abird.az-agent requires a non-empty networking.hostName for evidence identity.";
       }
       {
+        assertion =
+          cfg.legacyHandoff
+          == null
+          || (cfg.stateDirectory
+            == legacyState
+            && cfg.backupRoot == "${legacyState}/backups"
+            && effectiveDesiredResourceStates == {}
+            && builtins.attrNames registeredAdmissions == ["serviceMoves"]
+            && (servicePlacementAdmission.schema_version or null) == 3);
+        message = "Legacy handoff requires the retained state and backup roots, schema-3 placement and no desired operations.";
+      }
+      {
         assertion = invalidAdmissionDomains == [];
         message = "projection admission domains have invalid schema, adapter, or authority paths: ${lib.concatStringsSep ", " invalidAdmissionDomains}";
       }
@@ -813,8 +835,13 @@ in {
     ];
 
     environment = {
-      systemPackages = [configuredPackage generationPreflight];
-      etc = agentEtc;
+      systemPackages = [configuredPackage generationPreflight] ++ lib.optional publishMirror legacyHealth;
+      # One owner and one set of source files. No legacy writer or trigger.
+      etc =
+        agentEtc
+        // lib.optionalAttrs publishMirror
+        (lib.genAttrs (map (name: "abird-host-agent/${name}") admissionTools.documents)
+          (path: agentEtc."az/agent/${baseNameOf path}"));
     };
 
     system = {
