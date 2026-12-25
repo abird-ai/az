@@ -288,8 +288,9 @@ checkout, not AZ.
   full caller list, then reuses the listener rule generator.
   [Protected aliases](../../lib/stack/protected-ingress.nix) share both checks
   and a fixed edge policy. Their `upstreamProtocol` is independent of the
-  listener. HTTPS uses the alias domain for both Host and TLS name. The consumer
-  passes names, not endpoints, to the composer.
+  listener. `mkProtectedAliasProxy` consumes that normalized profile and the
+  stack's registry. It binds the vhost, sign-in origin and Host to one name and
+  verifies that name for HTTPS upstreams using the gateway's CA defaults.
 - [nginx HTTP and stream proxies](../../lib/services/nginx/ingress-composer.nix)
   and `websites.backendForClient` use the same
   [registry lookup](../../lib/services/support/backend-for-client.nix). The

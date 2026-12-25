@@ -220,13 +220,76 @@ rec {
         upstreamTlsName = hostName;
       });
 
+    systemCa = "/etc/ssl/certs/ca-certificates.crt";
+    validCa = path: builtins.isString path && builtins.match "/[A-Za-z0-9_./-]+" path != null;
+    withEdgeAuthClient = client:
+      assert builtins.isString client && client != "";
+        mkIngressComposer (options // {edgeAuthClient = client;});
+
+    # Only the fixed protectedServices profile, not arbitrary HTTP declarations.
+    mkProtectedAliasProxy = {
+      alias,
+      upstreamCaCertificate ? systemCa,
+    }: let
+      inherit (alias.upstream) protocol;
+      tls = protocol == "https";
+      hostName = registry.domainFor alias.domain;
+      profile = without alias ["service" "domain" "port" "client" "edgeAuthClient"];
+      protectedProxy =
+        if alias ? edgeAuthClient
+        then (withEdgeAuthClient alias.edgeAuthClient).mkEdgeProtectedProxy
+        else mkEdgeProtectedProxy;
+      proxy = protectedProxy {
+        serviceName = alias.service;
+        portName = alias.port;
+        hostGroup = alias.domain;
+        client = alias.client or null;
+        extra =
+          {
+            upstreamHost = hostName;
+            upstreamProtocol =
+              if tls
+              then "https"
+              else "http";
+          }
+          // optional tls {
+            upstreamTlsName = hostName;
+            inherit upstreamCaCertificate;
+          };
+      };
+      authRequest = proxy.authRequest // {publicOrigin = "https://${hostName}";};
+    in
+      assert (builtins.elem protocol [null "http" "https"]
+        && profile
+        == {
+          rootRedirect = null;
+          policy = {
+            auth = "edge";
+            csp = "upstream";
+            rateLimit = "web";
+          };
+          upstream = {
+            inherit protocol;
+            host = "domain";
+            tlsName =
+              if tls
+              then "domain"
+              else null;
+          };
+        })
+      || throw "Expected a normalized protected service alias";
+      assert registry.domains.${alias.domain} == [hostName] || throw "A protected alias needs one hostname";
+      assert edgeAuthClient == null || !(alias ? edgeAuthClient) || edgeAuthClient == alias.edgeAuthClient || throw "Conflicting edge authentication clients";
+      assert !tls || validCa upstreamCaCertificate || throw "A protected alias needs an absolute upstream CA bundle path";
+        builtins.deepSeq authRequest (proxy // {inherit authRequest;});
+
     # The route fixes the public identity, not the caller's private admission.
     mkHttpsGatewayProxy = {
       route,
       client,
       serviceName,
       portName ? "https",
-      upstreamCaCertificate ? "/etc/ssl/certs/ca-certificates.crt",
+      upstreamCaCertificate ? systemCa,
     }: let
       claim = route.claim or null;
       name =
@@ -251,7 +314,7 @@ rec {
       || throw "Expected a whole-host HTTPS claim";
       assert (builtins.isString client && client != "")
       || throw "An HTTPS gateway needs a named registry client";
-      assert (builtins.isString upstreamCaCertificate && builtins.match "/[A-Za-z0-9_./-]+" upstreamCaCertificate != null)
+      assert validCa upstreamCaCertificate
       || throw "An HTTPS gateway needs an absolute upstream CA bundle path";
       assert proxy.upstreams
       == [(hostPort route.endpoint)]
@@ -477,15 +540,13 @@ rec {
         mkLogoutUrl
         mkOauth2SignOutUrl
         mkOauth2ProxyRoute
+        mkProtectedAliasProxy
         mkServiceProxy
         mkServiceRoute
         mkTcpServiceProxy
         mkUdpServiceProxy
         ;
-      inherit logoutPath urlEncode;
+      inherit logoutPath urlEncode withEdgeAuthClient;
       withEdgeAuthBinding = binding: mkIngressComposer (options // {edgeAuthBinding = binding;});
-      withEdgeAuthClient = client:
-        assert builtins.isString client && client != "";
-          mkIngressComposer (options // {edgeAuthClient = client;});
     };
 }

@@ -1401,6 +1401,26 @@ independently.
 The list form `["search" "find"]` uses both defaults without named clients.
 Neither form accepts policy, address or hostname overrides.
 
+To render these aliases with the package-bound nginx library:
+
+```nix
+let
+  nginx = ab.services.nginx;
+  composer = nginx.ingressComposerFor stack.serviceRegistry;
+  aliases = stack.ingress.declarations.http.proxies;
+in nginx.renderProxyServers {
+  search = composer.mkProtectedAliasProxy {alias = aliases.search;};
+  find = composer.mkProtectedAliasProxy {alias = aliases.find;};
+}
+```
+
+Use this helper only for the fixed `protectedServices` policy. Each vhost keeps
+its own HTTPS sign-in origin and the application's CSP. The composer resolves
+the OAuth2 caller independently of the application. For HTTPS upstreams it
+verifies the alias name against the system CA bundle. Pass
+`upstreamCaCertificate` alongside `alias` for an absolute private CA bundle
+path.
+
 To use an inference service from a particular client, resolve its private
 listeners through the same registry:
 

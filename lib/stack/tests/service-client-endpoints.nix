@@ -134,6 +134,7 @@
     mail
     // {
       policy.auth = "edge";
+      policy.csp = "upstream";
       edgeAuthClient = "native";
     };
   auth = {
@@ -230,6 +231,7 @@
       ollamaEndpoints = [nativeApis.ollama nativeApis.gpu];
     }).ollama;
   composer = ingressComposerFor ipv6;
+  mailProxy = composer.mkProtectedAliasProxy {alias = declared.http.proxies.mail;};
   inherit (declared.http) routes;
   edge = composer.withEdgeAuthClient routes.inbox.edgeAuthClient;
   inbox = {
@@ -346,6 +348,8 @@ in
   assert pkgs.lib.hasInfix "mail.example.test stream_relay;" streamConfig;
   assert pkgs.lib.hasInfix "listen 10026 udp;" streamConfig;
   assert declared.http.proxies.mail.edgeAuthClient == routes.inbox.edgeAuthClient;
+  assert mailProxy.upstreamProtocol == "http" && mailProxy.useUpstreamCsp && mailProxy.upstreams == proxy.upstreams;
+  assert mailProxy.authRequest.upstream == "[fd42::62]:4180" && mailProxy.authRequest.publicOrigin == "https://mail.example.test";
   assert map (call: [call.client call.service call.portName call.protocol]) (pkgs.lib.unique (ab.stack.ingress.clientCalls declared))
   == [
     ["app" "mail" "web" "tcp"]

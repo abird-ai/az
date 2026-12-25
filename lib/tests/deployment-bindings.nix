@@ -141,19 +141,24 @@
         deployment.targets = shared;
       };
     };
-  protected = entry:
+  protectedStack = entry:
     (import ./fixtures/repository/fleet.nix {
       inherit ab;
       deployment = {};
       protectedServices.manual = entry;
-    }).stacks.production.ingress.declarations.http.proxies;
+    }).stacks.production;
+  protected = entry: (protectedStack entry).ingress.declarations.http.proxies;
   manualHosts = {
     hostNames = ["guide" "docs"];
     client = "edge";
     port = "web";
     upstreamProtocol = "https";
   };
-  aliases = protected manualHosts;
+  aliasStack = protectedStack manualHosts;
+  aliases = aliasStack.ingress.declarations.http.proxies;
+  aliasComposer = (nginx.ingressComposerFor aliasStack.serviceRegistry).withEdgeAuthBinding listener.binding;
+  aliasProxies = builtins.mapAttrs (_: alias: aliasComposer.mkProtectedAliasProxy {inherit alias;}) aliases;
+  aliasConfig = nginx.renderProxyServers aliasProxies;
   config = fold studio platform;
   graph = config.deployment;
   production = config.stacks.production.deployment;
@@ -837,6 +842,14 @@ in
   assert aliases.guide.client == "edge" && aliases.docs.port == "web";
   assert aliases.guide.policy.auth == "edge" && aliases.docs.upstream.host == "domain";
   assert aliases.guide.upstream.protocol == "https" && aliases.docs.upstream.tlsName == "domain";
+  assert aliasProxies.docs.upstreams == ["10.10.1.20:8081"] && aliasProxies.docs.authRequest.upstream == "[fd42::20]:8443";
+  assert builtins.all (directive: pkgs.lib.hasInfix directive aliasConfig) [
+    "proxy_set_header Host guide.example.test;"
+    "proxy_ssl_name docs.example.test;"
+    "proxy_ssl_verify on;"
+    "auth_request /oauth2/auth;"
+  ];
+  assert !(builtins.tryEval (aliasComposer.mkProtectedAliasProxy {alias = aliases.docs // {policy.auth = null;};})).success;
   assert !(builtins.tryEval (protected (manualHosts // {upstreamProtocol = "tcp";}))).success;
   assert !(builtins.tryEval (protected (manualHosts // {client = "backup";})).guide).success;
   assert !(builtins.tryEval (protected (manualHosts // {policy.auth = null;}))).success;
