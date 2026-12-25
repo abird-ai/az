@@ -22,6 +22,7 @@
     origin,
     provider,
     requiredPolicy ? null,
+    requiredRoutes ? {},
   }:
     {
       resource = origin;
@@ -34,6 +35,11 @@
       if requiredPolicy == null
       then {}
       else {inherit requiredPolicy;}
+    )
+    // (
+      if requiredRoutes == {}
+      then {}
+      else {inherit requiredRoutes;}
     );
 in {
   inherit httpsRoute;
@@ -118,6 +124,11 @@ in {
         if site.policy == null
         then {}
         else {sitePolicy = site.policy;}
+      )
+      // (
+        if site.routes or {} == {}
+        then {}
+        else {siteRoutes = builtins.mapAttrs (_: route: {inherit (route) match policy;}) site.routes;}
       );
 
   # The edge consumes a route grant and offers a separate DNS grant.
@@ -127,11 +138,12 @@ in {
     provider,
     output ? null,
     requiredPolicy ? null,
+    requiredRoutes ? {},
     grants,
   }: let
     alias = cname domain;
   in {
-    route = httpsRoute {inherit domain origin provider requiredPolicy;};
+    route = httpsRoute {inherit domain origin provider requiredPolicy requiredRoutes;};
     hostname =
       {
         inherit (alias) kind;

@@ -289,8 +289,10 @@
             logDirectory = "/var/log/docs";
             providers.identity.staff.upstream = "127.0.0.1:4180";
             policies.staff.identity = "staff";
+            providers.backends.search.upstreams = ["127.0.0.1:8080"];
             sites.manual = {
               access.policy = "staff";
+              routes."/search".backend = "search";
               origin = "https://www.example.test";
               root = pkgs.emptyDirectory;
             };
@@ -350,7 +352,15 @@
     pkgs.lib.recursiveUpdate viaHost {
       targets = {
         proxy.provides.manual = publishManual origin;
-        edge.bindings.site = (httpsGateway (gateway // {requiredPolicy = "staff";})).route;
+        edge.bindings.site =
+          (httpsGateway (gateway
+            // {
+              requiredPolicy = "staff";
+              requiredRoutes."/search" = {
+                match = "exact";
+                policy = "staff";
+              };
+            })).route;
       };
     };
   viaListener = client: {serviceRegistry}:
@@ -597,12 +607,10 @@ in
   assert routed.deployment == hostChain;
   assert routed.deploymentBindings."production/edge".site.sitePolicy == "staff";
   assert routed.deploymentBindings."production/edge".site.policy == "tls";
-  assert rejects (staffRoute (manual
-    // {
-      policy = null;
-      routes."/search".policy = "staff";
-    }))
-  platform;
+  assert rejects (staffRoute (manual // {policy = null;})) platform;
+  assert rejects (staffRoute (manual // {routes = {};})) platform;
+  assert rejects (staffRoute (pkgs.lib.recursiveUpdate manual {routes."/search".policy = null;})) platform;
+  assert rejects (staffRoute (pkgs.lib.recursiveUpdate manual {routes."/search".match = "prefix";})) platform;
   assert rejects (changeRoute {requiredPolicy = "tls";}) platform;
   assert routed.deploymentBindings."production/edge".site.endpoint
   == {

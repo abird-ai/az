@@ -77,6 +77,17 @@
     host = managed && owner.target.type or null == "nixos";
     requiredClaim = declaration.requiredClaim or null;
     sitePolicy = declaration.sitePolicy or null;
+    siteRoutes = declaration.siteRoutes or {};
+    validMount = path: let
+      route = siteRoutes.${path};
+    in
+      builtins.match "/.+" path
+      != null
+      && builtins.isAttrs route
+      && requireOnly ["match" "policy"] route "${id}: ${path}"
+      && elem (route.match or null) ["exact" "prefix"]
+      && route ? policy
+      && (route.policy == null || plain route.policy);
     provider =
       if managed
       then owner.target.provider or null
@@ -91,7 +102,7 @@
         if !managed
         then ["provider" "s3"]
         else if host
-        then ["s3" "sitePolicy"]
+        then ["s3" "sitePolicy" "siteRoutes"]
         else ["output"]
       );
     hostOrigin = let
@@ -133,6 +144,7 @@
     assert require (builtins.isBool native) "${id}: native must be a boolean";
     assert require (label (declaration.kind or null) && label provider) "${id}: missing kind or provider instance";
     assert !(declaration ? sitePolicy) || require (hostOrigin && plain sitePolicy) "${id}: sitePolicy needs a canonical host origin and a policy name";
+    assert !(declaration ? siteRoutes) || require (hostOrigin && builtins.isAttrs siteRoutes && builtins.all validMount (attrNames siteRoutes)) "${id}: expected published mounts on a canonical host origin";
     assert !(declaration ? s3)
     || (
       require (declaration.kind == "bucket" && builtins.isAttrs s3) "${id}: S3 needs a bucket declaration"
@@ -150,7 +162,7 @@
         && label (owner.target.readiness or null)
         && owner.target.outputs.${owner.target.readiness} or null == "bool"
       )) "${id}: expected a Terraform string output and boolean readiness"; {
-      inherit hostOrigin native operations output provider requiredClaim s3 sitePolicy;
+      inherit hostOrigin native operations output provider requiredClaim s3 sitePolicy siteRoutes;
       kind = declaration.kind;
       owner =
         if managed
@@ -197,9 +209,15 @@
     host = target.type or null == "nixos";
     # A host route adds an activation dependency, never a runtime input.
     hostRoute = source.hostOrigin && operation == "route";
+    # Compare the declared mount itself, not URLs that a prefix might cover.
+    meetsRoute = path: let
+      required = binding.requiredRoutes.${path};
+    in
+      require (builtins.isAttrs required && plain (required.policy or null) && source.siteRoutes.${path} or null == required)
+      "${context}: ${qualified} does not meet the required mount and access policy at ${path}";
   in
     assert require (builtins.isAttrs binding) "${context}: expected a binding";
-    assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs" "requiredPolicy"] binding context;
+    assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs" "requiredPolicy" "requiredRoutes"] binding context;
     assert require (label input && label kind && label operation) "${context}: invalid binding";
     assert require (builtins.isString qualified && source != null) "${context}: unknown resource or missing capability";
     assert require (source.kind == kind && source.provider == (binding.provider or target.provider)) "${context}: incompatible kind or provider instance for ${qualified}";
@@ -208,6 +226,9 @@
     assert require (grant != null) "${context}: ${operation} not granted by ${qualified}";
     assert require (source.requiredClaim == null || source.requiredClaim == (binding.claim or null)) "${context}: claim does not match ${qualified}";
     assert !(binding ? requiredPolicy) || require (hostRoute && plain binding.requiredPolicy && binding.requiredPolicy == source.sitePolicy) "${context}: ${qualified} does not meet the required whole-site access policy";
+    assert !(binding ? requiredRoutes)
+    || (require (hostRoute && builtins.isAttrs binding.requiredRoutes) "${context}: requiredRoutes needs a host origin and a mount map"
+      && builtins.all meetsRoute (attrNames binding.requiredRoutes));
     assert require (!host || (target.inputs or {}) == {}) "${context}: NixOS only accepts connection.host at runtime";
     assert require (objectStore == (binding ? verbs)) "${context}: specify verbs only for S3 bindings";
     assert !objectStore || validVerbs context grant.verbs binding.verbs;

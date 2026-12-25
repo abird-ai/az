@@ -1071,7 +1071,13 @@ The proxy grants only `route`, not application access. To require a protected
 site, set `requiredPolicy = "staff";` on `httpsGateway` or `httpsRoute`. The
 fold compares the name with `websites.publishedSites.manual.policy`. Neither a
 protected mount on a public site nor the grant's `policy = "tls"` satisfies it.
-A URL string still works as `websiteOrigin.origin` without a policy requirement.
+
+To check a specific mount with or without a whole-site requirement, set
+`requiredRoutes."/search" = { match = "exact"; policy = "staff"; };` on the same
+gateway or route. The published mount must have that exact key, match mode
+(`exact` or `prefix`) and effective policy, including inheritance. A parent
+prefix doesn't count. A URL string still works as `websiteOrigin.origin` when
+neither check is requested.
 
 For a protected site, `config.deploymentBindings."production/edge".manual`
 reports `sitePolicy` separately from the route grant's `policy`. This checks

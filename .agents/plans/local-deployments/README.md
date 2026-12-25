@@ -106,8 +106,8 @@ library, package names and consumer checkout contract stable.
   and DNS claims only for a same-domain gateway; preserve explicit aliases. Host
   gateways use activation dependencies, not synthetic Terraform outputs. Resolve
   private listeners for the requesting service without replacing the public
-  name. A whole-host route may require the site's named policy, not a mount
-  policy or a route grant. Do not infer live authentication or DNS authority.
+  name. Check a named mount's effective policy independently of whole-site
+  access and the route grant. Do not infer live authentication or DNS authority.
 - Test cutover and rollback on an isolated agent with synthetic units and real
   temporary data. Cache job outcomes, not authorization. Keep the failed
   provider isolated during recovery. Confirm the service state, not just the

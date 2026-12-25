@@ -154,9 +154,12 @@ implementation. Continue with the next unblocked change.
 36. [x] Select several services and resources together by exact scoped names.
         Resolve whole owners once per graph, reject unknown names and keep write
         grants tied to target IDs.
-37. [ ] Let a gateway require a named policy on a specific website mount. Match
+37. [x] Let a gateway require a named policy on a specific website mount. Match
         the published path and route mode without treating that mount as
         protection for the whole site or changing ingress behavior.
+38. [ ] Let nginx HTTP proxies and routes resolve the upstream visible to a
+        named client through the service registry. Respect listener admission
+        and placement. Keep existing defaults for callers that don't opt in.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -195,9 +198,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       without masking host observations. No package build, CLI or provider
       invocation.
 - [x] Offline `extraction` and `deployment-bindings` evaluation and Nix lint
-      passed. A gateway accepted the site's policy alongside its private
-      listener, not a protected mount alone or the route grant's policy. The
-      inspection graph stayed unchanged. No build, live access or CLI run.
+      passed. A gateway accepted an inherited mount policy and rejected missing,
+      public and differently matched mounts. A protected mount did not satisfy
+      whole-site access. The v1 graph stayed unchanged. No build or live access.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave
