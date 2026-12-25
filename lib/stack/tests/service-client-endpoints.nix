@@ -542,6 +542,8 @@ in
   ];
   assert fails (declare {http.staticSites.help = declared.http.staticSites.help // {edgeAuthClient = "denied";};});
   assert ab.stack.ingress.clientCalls selective == staticCalls;
+  assert (builtins.head (ab.stack.ingress.explainCalls selective staticCalls)).ingressPaths
+  == [["http" "staticSites" "help" "routes" 0 "edgeAuthClient"]];
   assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" loginConfig && pkgs.lib.hasInfix "proxy_set_header Host mail.example.test;" loginConfig;
   assert !(pkgs.lib.hasInfix "auth_request /oauth2/auth;" (nginx.renderer.http {ingress = selectiveSplit.rest;}));
   assert fails (declare {http.staticSites.help = helpWithLogin "denied";});
@@ -582,6 +584,15 @@ in
     ["app" "mail" "smtp" "udp"]
     ["app" "mail" "smtp" "tcp"]
     ["native" "oauth2-proxy" "http" "tcp"]
+  ];
+  assert map (row: map (path: builtins.elemAt path 2) row.ingressPaths)
+  (ab.stack.ingress.explainCalls declared (pkgs.lib.unique listenerCalls))
+  == [
+    ["mail" "inbox"]
+    ["datagram"]
+    ["relay" "unnamed"]
+    ["mail" "auth" "inbox" "help"]
+    []
   ];
   assert sources.mail.smtp.tcp == mixedSources.allowedClientCidrsFor "mail" "smtp" // {port = 10026;};
   assert sources.mail.smtp.udp

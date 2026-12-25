@@ -584,9 +584,12 @@ implementation. Continue with the next unblocked change.
 181. [x] Show which selected roots need each export in a multi-output
          `graph --why` trace. Keep unused exports visible and exclude
          ordering-only paths and the producer itself.
-182. [ ] Trace planned network calls back to the ingress declarations that need
+182. [x] Trace planned network calls back to the ingress declarations that need
          them. Include every matching application and edge-auth caller path
          without copying configuration into the plan.
+183. [ ] Support verified HTTPS upstreams on declared whole-host service
+         proxies. Reuse the route's domain and CA rules, retaining listener
+         admission, proxy policy and protected alias behavior.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -697,16 +700,18 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       calls kept native TCP out of UDP on the same private port. Mail input
       rules kept the IPv6 Podman subnet and excluded the OAuth listener. A
       service with no incoming calls got no rules. Ingress declarations kept
-      application and OAuth callers separate. They rejected denied listeners,
-      role overrides, unused auth callers and callback routes with an
-      application client. The combined projection kept streams in `rest` and
-      rejected callback routes and duplicate upstream keys. TCP listened and
-      mapped on 587 with SNI, keeping upstream 10026. UDP defaulted to 10026.
-      Dedicated TCP skipped preread; shared SNI used one fallback and rejected
-      two. Protected aliases rendered their own Host and verified TLS name; the
-      HTTP alias used a separate OAuth2 caller. The mail proxy streamed uploads
-      with a 30s timeout. The inbox route kept port 8443 and rendered HTTPS with
-      Host and certificate verification for the mail name. Streaming kept an 8k
+      application and OAuth callers separate. Call paths distinguished UDP from
+      both TCP aliases and identified the protected static mount. Unrelated
+      calls had no paths. Declarations rejected denied listeners, role
+      overrides, unused auth callers and callback routes with an application
+      client. The combined projection kept streams in `rest` and rejected
+      callback routes and duplicate upstream keys. TCP listened and mapped on
+      587 with SNI, keeping upstream 10026. UDP defaulted to 10026. Dedicated
+      TCP skipped preread; shared SNI used one fallback and rejected two.
+      Protected aliases rendered their own Host and verified TLS name; the HTTP
+      alias used a separate OAuth2 caller. The mail proxy streamed uploads with
+      a 30s timeout. The inbox route kept port 8443 and rendered HTTPS with Host
+      and certificate verification for the mail name. Streaming kept an 8k
       header buffer and 90s read/10s send timeouts. Both kept private cache
       headers with logs off and shared a 16m IPv6 OAuth2 check for 2m and 16m
       uploads. Same-host and cross-host root redirects kept queries and a

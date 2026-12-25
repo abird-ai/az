@@ -332,10 +332,13 @@ checkout, not AZ.
   rules before nginx's path fallback. Only the composer supplies regexes and
   captures. Unsupported overrides fail rather than dropping policy.
 - [`ingress.clientCalls`](../../lib/stack/ingress-model.nix) projects explicit
-  application, stream and auth calls from normalized declarations. Incus
-  `planCallAccess` and `forwardRulesForCalls` resolve the same distinct calls
-  through `forService`, not the listener's full caller list. The preview reports
-  incomplete paths; only the strict projection produces forwarding rules.
+  application, stream and auth calls from normalized declarations.
+  `ingress.explainCalls` indexes the same uses by caller, service, private port
+  name and protocol. Only caller field paths enter the plan, not declaration
+  contents. Incus `planCallAccess` and `forwardRulesForCalls` resolve the same
+  distinct calls through `forService`, not the listener's full caller list. The
+  preview reports incomplete paths; only the strict projection produces
+  forwarding rules.
 - [Protected aliases](../../lib/stack/protected-ingress.nix) share both checks
   and a fixed edge policy. Their `upstreamProtocol` is independent of the
   listener. `mkProtectedAliasProxy` consumes that normalized profile and the

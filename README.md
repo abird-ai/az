@@ -1193,6 +1193,19 @@ callback routes and static sites. No caller is inferred. Each call needs
 registry admission; only the named crossings need grants and attachments.
 Repeated aliases don't add duplicate rules.
 
+To find which declarations need a call, pass `coverage` or the multi-router
+`routes.plan` below to `ab.stack.ingress.explainCalls`:
+
+```nix
+review = ab.stack.ingress.explainCalls stack.ingress.declarations coverage;
+```
+
+Each row keeps its status and gains `ingressPaths`, a list of paths to matching
+caller fields. For example, `["http" "routes" "inbox" "client"]` identifies an
+application caller. `["http" "staticSites" "help" "routes" 0 "edgeAuthClient"]`
+identifies sign-in on the first mount. Calls with no matching declaration get an
+empty list.
+
 To include PostgreSQL traffic, bind the allocation to a listener in the same
 service registry and use this list for both planning and forwarding:
 

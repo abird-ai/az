@@ -39,24 +39,56 @@
   };
 
   # Only normalized declarations with explicit callers imply service calls.
-  clientCalls = declarations: let
-    http = builtins.attrValues declarations.http.proxies ++ builtins.attrValues declarations.http.routes;
-    sites = builtins.attrValues (declarations.http.staticSites or {});
-    authSources = http ++ sites ++ builtins.concatMap (site: site.routes or []) sites;
-    upstream = entry: {
-      inherit (entry) client service;
-      portName = entry.port;
-      protocol = entry.protocol or "tcp";
+  callUses = declarations: let
+    named = prefix: entries:
+      map (name: {
+        path = prefix ++ [name];
+        entry = entries.${name};
+      }) (builtins.attrNames entries);
+    http = named ["http" "proxies"] declarations.http.proxies ++ named ["http" "routes"] declarations.http.routes;
+    streams = named ["stream" "proxies"] declarations.stream.proxies;
+    sites = named ["http" "staticSites"] (declarations.http.staticSites or {});
+    mounts = site: let
+      routes = site.entry.routes or [];
+    in
+      builtins.genList (index: {
+        path = site.path ++ ["routes" index];
+        entry = builtins.elemAt routes index;
+      }) (builtins.length routes);
+    upstream = {
+      entry,
+      path,
+    }: {
+      path = path ++ ["client"];
+      call = {
+        inherit (entry) client service;
+        portName = entry.port;
+        protocol = entry.protocol or "tcp";
+      };
     };
-    auth = client: {
-      inherit client;
-      service = "oauth2-proxy";
-      portName = "http";
-      protocol = "tcp";
+    auth = {
+      entry,
+      path,
+    }: {
+      path = path ++ ["edgeAuthClient"];
+      call = {
+        client = entry.edgeAuthClient;
+        service = "oauth2-proxy";
+        portName = "http";
+        protocol = "tcp";
+      };
     };
   in
-    map upstream (builtins.filter (entry: entry ? client) (http ++ builtins.attrValues declarations.stream.proxies))
-    ++ map auth (builtins.catAttrs "edgeAuthClient" authSources);
+    map upstream (builtins.filter (source: source.entry ? client) (http ++ streams))
+    ++ map auth (builtins.filter (source: source.entry ? edgeAuthClient) (http ++ sites ++ builtins.concatMap mounts sites));
+
+  clientCalls = declarations: builtins.catAttrs "call" (callUses declarations);
+
+  explainCalls = declarations: plan: let
+    key = call: builtins.toJSON [call.client call.service call.portName call.protocol];
+    byCall = builtins.groupBy (use: key use.call) (callUses declarations);
+  in
+    map (row: row // {ingressPaths = builtins.catAttrs "path" (byCall.${key row} or []);}) plan;
 
   hasAny = hostnameSet: names:
     builtins.any (name: builtins.elem name hostnameSet) names;
@@ -100,5 +132,5 @@
       normalized.http.staticSites
     ];
 in {
-  inherit clientCalls empty hasHttpEntries normalize splitByServerNames;
+  inherit clientCalls empty explainCalls hasHttpEntries normalize splitByServerNames;
 }
