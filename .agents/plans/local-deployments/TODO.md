@@ -185,9 +185,12 @@ implementation. Continue with the next unblocked change.
 46. [x] Project private AI service API URLs for a named registry client. Use the
         admitted HTTP listener for the port, base URL and OpenAI-compatible URL.
         Keep the existing projection for callers without a client.
-47. [ ] Let AI consumers use projected service API records directly instead of
+47. [x] Let AI consumers use projected service API records directly instead of
         silently rebuilding the URL with the default host. Preserve endpoint
         order and model metadata. Render IPv6 host overrides correctly.
+48. [ ] Let AI deployments expose several HTTP listeners on one registry
+        service. Select a named port per API alias and check client admission on
+        that port, preserving the `http` shorthand.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -234,8 +237,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 - [x] Offline service-client, AI projection, extraction and component-boundary
       evaluation and Nix lint passed. Website, HTTP and stream clients used
       admitted upstreams. Logout kept its public redirect. AI clients used the
-      Podman host or bracketed IPv6. Denied clients and competing upstreams
-      failed. No build or live traffic.
+      Podman host or bracketed IPv6. Consumer views kept the service URL and
+      model IDs. Denied clients and competing upstreams failed. No build or live
+      traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

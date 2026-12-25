@@ -80,9 +80,19 @@
       llamaRouter.deployments = [{runtime = "prism";}];
     };
   };
+  registryApi =
+    (autoProjection.mkApi {
+      urlPrivateFor = _: _: _: "http://registry:11434";
+      portFor = _: _: 11434;
+    }).ollama;
   registryConsumers = projectionLib.mkConsumers {
-    ollamaEndpoints = [{url = "http://registry:11434";}];
-    llamaEndpoints = [{url = "http://registry:11436";}];
+    ollamaEndpoints = [(registryApi // {modelIds = ["chat"];})];
+    llamaEndpoints = [
+      {
+        url = "http://registry:11436";
+        baseUrl = "http://unused";
+      }
+    ];
   };
   duplicatePolicy = projectionLib.resolvePolicy {
     catalog = {
@@ -378,11 +388,6 @@ in
     baseUrl = "http://x";
     openAiBaseUrl = "http://x/v1";
   };
-  assert (autoProjection.mkApi {
-    urlPrivateFor = _: _: _: "http://y";
-    portFor = _: _: 9;
-  }).ollama.port
-  == 9;
   assert !(invalidProjection (projectionLib.hfCatalogById {
     first = {
       id = "same";
@@ -463,6 +468,7 @@ in
   };
   # Device lookup is the single source for single-endpoint consumers.
   assert (projectionLib.mkConsumers {
+    defaultHost = "fd42::1";
     ollamaEndpoints = [
       {
         device = "rocm";
@@ -470,19 +476,25 @@ in
       }
       {
         device = "cpu";
+        host = "[fd42::2]";
         port = 2;
       }
     ];
   }).ollama.openaiByDevice
   == {
-    rocm = ["http://127.0.0.1:1/v1"];
-    cpu = ["http://127.0.0.1:2/v1"];
+    rocm = ["http://[fd42::1]:1/v1"];
+    cpu = ["http://[fd42::2]:2/v1"];
   };
   # A required primary with no deployed endpoint fails with one clear message.
   assert !(builtins.tryEval (projectionLib.mkConsumers {}).ollama.default).success;
-  # Endpoints may be fully resolved URLs (registry-driven consumers).
+  assert builtins.head registryConsumers.ollama.endpoints
+  == {
+    port = 11434;
+    modelIds = ["chat"];
+    url = registryApi.baseUrl;
+  };
+  assert registryConsumers.ollama.openaiDefault == registryApi.openAiBaseUrl;
   assert registryConsumers.llama.openaiDefault == "http://registry:11436/v1";
-  assert !(builtins.head registryConsumers.ollama.endpoints ? host);
     pkgs.runCommand "ai-projection-test" {} ''
       touch $out
     ''

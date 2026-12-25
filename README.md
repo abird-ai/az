@@ -1091,6 +1091,11 @@ for its configured `apiServices`. A denied client fails instead of falling back
 to the service address. Omit `client` or keep `projection.mkApi serviceRegistry`
 for the original address lookup.
 
+Pass the result directly to `ab.services.ai.projection.mkConsumers`, for example
+`mkConsumers { ollamaEndpoints = [apis.ollama]; }`. An explicit `url` takes
+precedence over the service's `baseUrl`. Only host/port entries without a URL
+use `defaultHost` when the host is omitted.
+
 ### Route a host-backed website
 
 In the owning stack, use the

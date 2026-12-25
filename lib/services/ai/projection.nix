@@ -538,9 +538,9 @@ in rec {
     builtins.map (model: model.id) (builtins.filter (model: !(model.internal or false) && (model.pinned or false)) (builtins.attrValues catalog));
 
   # Consumer-facing endpoint view: the single source of truth for consumers.
-  # Endpoints are ordered descriptors
-  # `{ host?; port; instance?; device?; modelIds?; }`; an endpoint without
-  # `host` uses `defaultHost`. `modelIds` is the exact ordered set of client
+  # Ordered endpoints accept an explicit URL, a service API record or a
+  # host/port pair. Only the last form uses defaultHost when host is omitted.
+  # `modelIds` is the exact ordered set of client
   # model IDs admitted to that endpoint. Each backend (`ollama`, `llama`)
   # yields ordered `endpoints`, native `urls` and OpenAI `openaiUrls`, a
   # `default` / `openaiDefault` primary, and `byDevice` / `openaiByDevice`
@@ -552,18 +552,24 @@ in rec {
     llamaEndpoints ? [],
     openaiApiKey ? "ollama",
   }: let
-    # Endpoints are either fully resolved (`url`) or a `host`/`port` pair; an
-    # absent or explicitly null `host` uses `defaultHost`.
-    resolveHost = endpoint: let
-      host = endpoint.host or null;
+    resolve = endpoint: let
+      url =
+        if (endpoint.url or null) != null
+        then endpoint.url
+        else endpoint.baseUrl or null;
+      address = {
+        host =
+          if (endpoint.host or null) == null
+          then defaultHost
+          else endpoint.host;
+        inherit (endpoint) port;
+      };
+      # Consumers derive both API views from the native URL.
+      normalized = {modelIds = [];} // builtins.removeAttrs endpoint ["baseUrl" "openAiBaseUrl"];
     in
-      if host == null
-      then defaultHost
-      else host;
-    resolveUrl = endpoint:
-      if (endpoint.url or null) != null
-      then endpoint.url
-      else "http://${resolveHost endpoint}:${toString endpoint.port}";
+      if url != null
+      then normalized // {inherit url;}
+      else normalized // address // {url = "http://${hostPort address}";};
     # The primary is required: a consumer that reaches for it must have the
     # backend deployed. Fail with one clear message instead of a null URL, so
     # no consumer ever guards or coerces a missing endpoint.
@@ -572,18 +578,7 @@ in rec {
       then throw "AI consumers: no ${backend} endpoint is deployed on this host"
       else builtins.head urls;
     build = backend: endpoints: let
-      resolved = builtins.map (endpoint:
-        endpoint
-        // (
-          if (endpoint.url or null) != null
-          then {}
-          else {host = resolveHost endpoint;}
-        )
-        // {
-          modelIds = endpoint.modelIds or [];
-          url = resolveUrl endpoint;
-        })
-      endpoints;
+      resolved = builtins.map resolve endpoints;
       urls = builtins.map (endpoint: endpoint.url) resolved;
       openaiUrls = builtins.map (url: "${url}/v1") urls;
       # Device lookup is a list per class, so several endpoints of one class are

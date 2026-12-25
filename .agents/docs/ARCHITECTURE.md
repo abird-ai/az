@@ -183,9 +183,11 @@ checkout, not AZ.
   separate `connect` grant between NixOS targets. Only the dependency enters v1,
   never the endpoint or a public claim.
 - [AI service APIs](../../lib/services/ai/projection.nix) derive the native and
-  OpenAI-compatible URLs from one admitted HTTP endpoint for a named client. The
-  [host and port formatter](../../lib/services/support/host-port.nix) also
-  handles IPv6 for nginx and website upstreams. Neither selects model policy.
+  OpenAI-compatible URLs from one admitted HTTP endpoint for a named client.
+  `mkConsumers` normalizes a service record to its native URL before deriving
+  primary and per-device views. Only host/port inputs need the
+  [IPv6 formatter](../../lib/services/support/host-port.nix) shared with nginx
+  and website upstreams.
 - [Object storage](../../README.md#bind-a-garage-bucket-to-a-backup-client)
   resolves a permitted service endpoint and bucket grant per client. A
   host-backed bucket adds a prerequisite, not a runtime input. Client settings
