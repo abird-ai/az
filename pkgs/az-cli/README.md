@@ -553,6 +553,9 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   name must match its kind. Don't mix these with `--target`, `--stack` or
   `--host`. Here `--service production/website --resource production/worker`
   selects `production/site` once. Grants still name the target, not its labels.
+- Each service or resource has one owner per kind and scope. An explicit
+  Terraform `state` must be unique across stacks. On conflict, the manifest
+  reader names both targets without printing the state identity.
 - `requires` and input references select predecessors. `after` orders only
   already selected targets. Each appears once, in dependency waves with ID
   tie-breaking. Imports and their dependencies are `check_only` unless also

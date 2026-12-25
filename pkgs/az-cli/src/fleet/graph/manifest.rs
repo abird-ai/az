@@ -450,8 +450,8 @@ impl Manifest {
         for root in &self.roots {
             ensure!(targets.contains_key(root), "unknown project root {root}");
         }
-        let mut states = BTreeSet::new();
-        let mut bindings = BTreeSet::new();
+        let mut states = BTreeMap::new();
+        let mut bindings = BTreeMap::new();
         for (id, target) in &mut targets {
             let scope = super::scope(id).unwrap_or_default();
             target
@@ -459,21 +459,22 @@ impl Manifest {
                 .with_context(|| format!("target {id}"))?;
             if let Implementation::Terraform(root) = &target.implementation
                 && let Some(state) = &root.state
+                && let Some(previous) = states.insert(state.as_str(), id.as_str())
             {
-                ensure!(
-                    states.insert(state.clone()),
-                    "{id}: duplicate Terraform state owner"
-                );
+                bail!("{id}: duplicate Terraform state owner (conflicts with {previous})");
             }
             for (kind, labels) in [
                 ("resource", &target.resources),
                 ("service", &target.services),
             ] {
                 for label in labels {
-                    ensure!(
-                        bindings.insert((scope.to_owned(), kind, label.clone())),
-                        "{id}: duplicate {kind} owner for {label}"
-                    );
+                    if let Some(previous) =
+                        bindings.insert((scope, kind, label.as_str()), id.as_str())
+                    {
+                        bail!(
+                            "{id}: duplicate {kind} owner for {label} (conflicts with {previous})"
+                        );
+                    }
                 }
             }
         }
@@ -511,4 +512,32 @@ impl Manifest {
             inventory: None,
         })
     }
+}
+
+#[cfg(test)]
+#[test]
+fn ownership_conflicts_name_both_targets_without_disclosing_state() {
+    use serde_json::json;
+
+    let conflict = |stacks: serde_json::Value| {
+        DeploymentSpec::from_projection(
+            Path::new("/absent"),
+            json!({"version": 1, "stacks": stacks}),
+        )
+        .err()
+        .unwrap()
+        .to_string()
+    };
+
+    let root = json!({"type": "terraform", "directory": "infra", "state": "private-state"});
+    let state = conflict(json!({
+        "core": {"targets": {"dns": root}},
+        "site": {"targets": {"edge": root}}
+    }));
+    assert!(state.contains("core/dns") && state.contains("site/edge"));
+    assert!(!state.contains("private-state"));
+
+    let zone = json!({"type": "terraform", "directory": "infra", "resources": ["zone"]});
+    let resource = conflict(json!({"site": {"targets": {"dns": zone, "edge": zone}}}));
+    assert!(resource.contains("site/dns") && resource.contains("site/edge"));
 }

@@ -349,9 +349,12 @@ implementation. Continue with the next unblocked change.
 102. [x] Show which targets on a `graph --why` dependency path are check-only
          imports. Use the current selection, honor output filters and omit
          unrelated imports.
-103. [ ] Name both targets when a manifest or flake projection declares two
+103. [x] Name both targets when a manifest or flake projection declares two
          owners for a state, service or resource. Keep state identities private
          and service and resource names scoped.
+104. [ ] Summarize the required hosts blocking a saved-status plan in text and
+         JSON. Distinguish their own blockers from downstream targets waiting on
+         dependencies. Preserve per-target comparisons and exit behavior.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -385,15 +388,16 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       listener overrides. A matching database and role requirement preserved the
       graph and SSH settings. Wrong roles, wrong databases, missing grants and
       extra client fields failed. No build or live database access.
-- [x] Offline graph tests, CLI Clippy and workspace rustfmt passed. Synthetic
-      Nix evaluation accepted single and multi-output defaults and named `doc`,
-      rejecting a foreign derivation and a default path switched to `doc`. Graph
-      details showed scoped bindings and waves, including imports and selected
-      `after` edges. A mixed cycle excluded a blocked consumer. Both traces
-      distinguished typed inputs from readiness gates. Impact showed affected
-      selectors. Explanations traced `connection.host` and check-only imports,
-      excluding independent roots from the latter. An unused export showed no
-      imports or responsible roots. Nix-only previews showed readiness
+- [x] Offline graph tests, CLI Clippy and workspace rustfmt passed. State and
+      resource conflicts named both owners without disclosing state identities.
+      Synthetic Nix evaluation accepted single and multi-output defaults and
+      named `doc`, rejecting a foreign derivation and a default path switched to
+      `doc`. Graph details showed scoped bindings and waves, including imports
+      and selected `after` edges. A mixed cycle excluded a blocked consumer.
+      Both traces distinguished typed inputs from readiness gates. Impact showed
+      affected selectors. Explanations traced `connection.host` and check-only
+      imports, excluding independent roots from the latter. An unused export
+      showed no imports or responsible roots. Nix-only previews showed readiness
       declarations and waves on request, kept host references unresolved and
       rejected NixOS exports. A saved host blocker crossed a package and an
       unplanned Terraform root without replacing the consumer's generation

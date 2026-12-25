@@ -5,11 +5,12 @@
 - [File manifests](../../pkgs/az-cli/src/fleet/graph/manifest.rs) and
   [flake inventory](../../pkgs/az-cli/src/fleet/graph/flake.rs) feed the
   [same graph](../../pkgs/az-cli/src/fleet/graph.rs). Resolve services and
-  resources by kind and scoped name. The graph deduplicates whole owners;
-  rollback still requires one selector. Ordering never selects a target. A
-  cross-stack import is a check, not an implicit write grant. On ordering
-  failure, follow unresolved predecessors to the first repeat. Report that cycle
-  separately from the full blocked set.
+  resources by kind and scoped name. Check explicit Terraform state identities
+  globally. Report both owners on conflict, not the state identity. The graph
+  deduplicates whole owners; rollback still requires one selector. Ordering
+  never selects a target. A cross-stack import is a check, not an implicit write
+  grant. On ordering failure, follow unresolved predecessors to the first
+  repeat. Report that cycle separately from the full blocked set.
 - [Graph commands](../../pkgs/az-cli/src/fleet/graph/commands.rs) expose the
   selection. `graph --details` and `plan --flake DIR --details` share the same
   projection, including unplanned roots in mixed previews. Both use the scoped
