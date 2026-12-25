@@ -569,9 +569,12 @@ implementation. Continue with the next unblocked change.
 176. [x] Project managed policy inputs per router from named calls. Keep
          attachment settings and quarantine defaults, replacing broad grants
          with only the assigned calls. Block partial projections.
-177. [ ] Show which named calls match each expanded fabric grant and which TCP
+177. [x] Show which named calls match each expanded fabric grant and which TCP
          and UDP ports they leave unmatched. Keep the review available before
          route selection succeeds.
+178. [ ] Render nftables input rules for one service from admitted named calls.
+         Keep the private port, protocol and source CIDR together, including
+         local container callers.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -778,9 +781,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       and rejected denied access. Both candidates stayed visible for `app-cold`
       to `east`; only the selected mirror got rules. Its policy rendered the TCP
       443 address pair. Idle routers kept no broad grants. An unresolved
-      crossing blocked even an idle router's policy inputs. Offline fabric,
-      service, binding, component and extraction evaluations and Nix lint
-      passed.
+      crossing blocked even an idle router's policy inputs but not grant review.
+      Repeated TCP calls matched once and left UDP on the same port unmatched.
+      Offline fabric, service, binding, component and extraction evaluations and
+      Nix lint passed.
 - [x] Offline component and extraction evaluations passed. The Incus comparison
       distinguished a missing guest, a state change and extra declarations on
       another controller.

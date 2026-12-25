@@ -187,6 +187,7 @@
   };
   splitDefinition = pkgs.lib.recursiveUpdate definitions.app {
     endpointGroups.cold.network.reservations.metrics.addressId = 22;
+    access.self.udp = [8443];
     # An unused segment can be routed before placing any member on it.
     network.segments.west.subnetId = 4;
     access.admin = {
@@ -550,6 +551,9 @@ in
     ["same-fabric" []]
     ["missing-grant" ["cold"]]
   ];
+  assert map (row: builtins.catAttrs "client" row.calls) across.grantUsage == [[] ["web"] ["standby"] []];
+  assert map (row: row.unmatchedTcpPorts) across.grantUsage == [[8443] [] [] [22]];
+  assert (builtins.elemAt across.grantUsage 2).unmatchedUdpPorts == [8443];
   assert !(builtins.tryEval across.forwardRules.core).success;
   assert !(builtins.tryEval across.inputs.core.defaultPolicy).success;
   assert (route {calls = [standbyCall (webCall "web") standbyCall];}).forwardRules

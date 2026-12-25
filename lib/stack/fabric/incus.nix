@@ -293,6 +293,25 @@
         // lib.optionalAttrs (status == "projected") {router = builtins.head eligible;};
     };
     entries = mapCalls contract serviceRegistry route calls;
+    # A call can match several grants, even without a usable router.
+    matches = entry: let
+      call = entry.call // {inherit (entry.plan) port status;};
+    in
+      map (grant: {
+        inherit (grant) id;
+        inherit call;
+      })
+      entry.trace.grants;
+    byGrant = builtins.groupBy (match: match.id) (lib.concatMap matches entries);
+    usage = edge: let
+      matched = builtins.catAttrs "call" (byGrant.${edge.id} or []);
+      ports = protocol: builtins.catAttrs "port" (builtins.filter (call: call.protocol == protocol) matched);
+    in {
+      inherit (edge) id logicalEdge;
+      calls = matched;
+      unmatchedTcpPorts = lib.subtractLists (ports "tcp") (edge.tcpPorts or []);
+      unmatchedUdpPorts = lib.subtractLists (ports "udp") (edge.udpPorts or []);
+    };
     routerFor = entry:
       assert requirePath entry.call entry.plan.status; entry.plan.router;
     assigned = builtins.groupBy routerFor (builtins.filter (entry: !entry.trace.sameFabric) entries);
@@ -305,6 +324,7 @@
     assert builtins.all (router: builtins.seq router true) (builtins.attrValues fabrics); {
       inherit forwardRules;
       plan = map (entry: entry.plan) entries;
+      grantUsage = map usage contract.access;
       inputs = builtins.mapAttrs (name: selected:
         fabrics.${name}.plan.inputs // {forwardRules = selected;})
       forwardRules;

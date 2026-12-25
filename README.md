@@ -1231,7 +1231,13 @@ grant list with forwarding rules for assigned calls only. Idle routers get no
 forwarding rules. To inspect just the rules, read `routes.forwardRules.east`.
 
 An unresolved crossing blocks both outputs for every router. You can still
-inspect `routes.plan`. This checks declarations, not live routes.
+inspect `routes.plan` and `routes.grantUsage`.
+
+`routes.grantUsage` lists every expanded grant (`id`, `logicalEdge`) in contract
+order. Each row shows matching `calls` with their private `port` and route
+`status`, plus `unmatchedTcpPorts` and `unmatchedUdpPorts`. A call can match
+several grants. Unmatched ports mean no supplied call requested them, not that
+they see no live traffic.
 
 Each custom `forwardRules` entry takes `from`, `to` and at least one nonempty
 list of `tcpPorts` or `udpPorts`. Optional `source` and `destination` addresses

@@ -274,16 +274,18 @@ checkout, not AZ.
   `forwardRulesForListener` rejects incomplete crossings and projects only
   assigned role addresses and the listener's port and protocol through the same
   rule generator. `routeCalls` resolves each distinct call once on a shared
-  contract. Check all crossings before exposing rules or inputs for any router.
-  `inputs` replaces each router's grant rules with its assigned call rules,
-  including an empty list on idle routers. A directed pair needs one common
-  router. An explicit `via` selects among attached candidates without changing
-  the grants or the reverse path. Never break ties implicitly or substitute a
-  different router. Force IPv6 parsing during validation so policy assertions
-  report malformed subnets and overlap checks skip them. Reject unknown
-  forwarding fields before rendering so a typo cannot widen a grant. Check
-  explicit addresses against `enabledFamilies` even for interface selectors
-  without a family. The physical owner still installs routes.
+  contract. `grantUsage` groups trace matches by expanded grant ID and compares
+  private ports per protocol without requiring a router assignment. Check all
+  crossings before exposing rules or inputs for any router. `inputs` replaces
+  each router's grant rules with its assigned call rules, including an empty
+  list on idle routers. A directed pair needs one common router. An explicit
+  `via` selects among attached candidates without changing the grants or the
+  reverse path. Never break ties implicitly or substitute a different router.
+  Force IPv6 parsing during validation so policy assertions report malformed
+  subnets and overlap checks skip them. Reject unknown forwarding fields before
+  rendering so a typo cannot widen a grant. Check explicit addresses against
+  `enabledFamilies` even for interface selectors without a family. The physical
+  owner still installs routes.
 - The [service registry](../../lib/stack/registry.nix) projects each listener's
   explicit callers by address family, deduplicated in policy order.
   `clientSourcesForCalls` checks named callers before grouping by service,
