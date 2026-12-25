@@ -1680,12 +1680,17 @@ With edge auth, `policy.authCache = "no-cache";` requests revalidation. nginx
 already serves `/oauth2/`; don't add a callback route. Use the lower-level
 composer for regex matches, other upstream overrides or logout chains.
 
-Routes use HTTP to the service by default. For verified HTTPS, set
-`upstream = { protocol = "https"; host = "domain"; tlsName = "domain"; };` on
-the route. nginx connects to the selected private listener, sends the route
-hostname as Host and SNI, and verifies the certificate for that name against the
-system CA bundle. Select the TLS listener with `port`; the protocol doesn't
-change the port or the OAuth2 connection.
+Proxies and routes use HTTP to the service by default. For verified HTTPS, use a
+domain group with one DNS hostname and set this on the proxy or route:
+
+```nix
+upstream = { protocol = "https"; host = "domain"; tlsName = "domain"; };
+```
+
+nginx connects to the selected private listener, sends the hostname as Host and
+SNI, and verifies the certificate for that name against the system CA bundle.
+Select the TLS listener with `port`; the protocol doesn't change the port or the
+OAuth2 connection.
 
 To rewrite redirects **returned by the service**, set `upstreamRedirects` on the
 proxy or route. For example, move links from a legacy origin to the mail host

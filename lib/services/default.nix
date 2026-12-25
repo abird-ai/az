@@ -36,10 +36,6 @@ assert core.name == "ab-core"; let
         stream,
       }: let
         composer = nginx.ingressComposerFor serviceRegistry;
-        proxy = _: declaration:
-          if declaration ? upstream
-          then composer.mkProtectedAliasProxy {alias = declaration;}
-          else composer.mkDeclaredServiceProxy declaration;
         # HTTP proxies and routes share upstreams and rate zones. Streams have their own namespace.
         distinctNames = names:
           lib.all paths.isName names
@@ -49,7 +45,7 @@ assert core.name == "ab-core"; let
         assert require (distinctNames (builtins.attrNames stream.proxies)) "nginx requires safe, distinct stream proxy names";
           composer.mkIngressModel {
             serviceConfigs = [];
-            proxies = lib.mapAttrs proxy http.proxies;
+            proxies = lib.mapAttrs (_: composer.mkDeclaredServiceProxy) http.proxies;
             routes = lib.mapAttrs (_: composer.mkDeclaredServiceRoute) http.routes;
             redirects = nginx.redirectVhostsFromDeclarations serviceRegistry http.redirects;
             staticSites = staticSitesFromDeclarations serviceRegistry http.staticSites;

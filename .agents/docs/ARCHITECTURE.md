@@ -319,8 +319,9 @@ checkout, not AZ.
   callback routes require separate composition. `mkDeclaredServiceProxy` covers
   the domain group; `mkDeclaredServiceRoute` serves a literal prefix or exact
   path on one host. Exact matches preserve the trailing slash and cannot shadow
-  OAuth2 callbacks. For HTTPS, the route uses that hostname for Host, SNI and
-  certificate verification with the system CA bundle. The private endpoint still
+  OAuth2 callbacks. For HTTPS, both adapters require one DNS hostname for Host,
+  SNI and certificate verification with the system CA bundle. Only the exact
+  protected alias profile uses the alias composer. The private endpoint still
   comes from the selected listener. Both adapters use the same mapping for auth,
   rates, headers and independent request/response buffering. Header buffer size
   is independent of body streaming. Resolve named body limits and read/send

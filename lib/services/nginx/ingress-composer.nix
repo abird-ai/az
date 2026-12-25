@@ -403,6 +403,47 @@ rec {
           portName = port;
         };
 
+    # Only the fixed protectedServices profile, not arbitrary HTTP declarations.
+    isProtectedAlias = alias: let
+      protocol = alias.upstream.protocol or null;
+      profile = without alias ["service" "domain" "port" "client" "edgeAuthClient"];
+    in
+      builtins.elem protocol [null "http" "https"]
+      && profile
+      == {
+        rootRedirect = null;
+        policy = {
+          auth = "edge";
+          csp = "upstream";
+          rateLimit = "web";
+        };
+        upstream = {
+          inherit protocol;
+          host = "domain";
+          tlsName =
+            if protocol == "https"
+            then "domain"
+            else null;
+        };
+      };
+
+    declaredHttpsArgs = declaration: args: let
+      inherit (declaration) domain upstream;
+      hostName = registry.domainFor domain;
+    in
+      assert upstream
+      == {
+        protocol = "https";
+        host = "domain";
+        tlsName = "domain";
+      }
+      || throw "Expected HTTPS with the declared domain for Host and TLS";
+      assert builtins.length registry.domains.${domain}
+      == 1
+      && (httpsOrigin "https://${hostName}").host or null == hostName
+      || throw "A verified HTTPS upstream needs one DNS hostname";
+        withExtra (args // {inherit hostName;}) {upstreamCaCertificate = systemCa;};
+
     mkDeclaredServiceProxy = proxy @ {
       accessLog ? true,
       domain,
@@ -410,14 +451,19 @@ rec {
       rootRedirect,
       ...
     }: let
-      args = declaredServiceArgs (without proxy ["accessLog" "errorLog" "rootRedirect"]);
+      service = declaredServiceArgs (without proxy ["accessLog" "errorLog" "rootRedirect" "upstream"]);
       serverNames = registry.domains.${domain};
+      args = withExtra service {
+        inherit accessLog errorLog;
+        rootRedirect = declaredRootRedirect serverNames rootRedirect;
+      };
     in
       assert serverNames != [] || throw "A declared service proxy needs at least one hostname";
-        mkServiceProxy (withExtra args {
-          inherit accessLog errorLog;
-          rootRedirect = declaredRootRedirect serverNames rootRedirect;
-        });
+        if !(proxy ? upstream)
+        then mkServiceProxy args
+        else if isProtectedAlias proxy
+        then mkProtectedAliasProxy {alias = proxy;}
+        else mkHttpsServiceProxy (declaredHttpsArgs proxy args);
 
     mkDeclaredServiceRoute = route @ {
       domain,
@@ -434,7 +480,6 @@ rec {
         if exact
         then withExtra (service // {inherit path;}) {location = "= ${path}";}
         else service // {path = prefix;};
-      hostName = registry.domainFor domain;
     in
       assert target == "service" && logout == null || throw "Expected a service route without a logout chain";
       assert builtins.length registry.domains.${domain} == 1 || throw "A declared service route needs one hostname";
@@ -449,18 +494,8 @@ rec {
       assert (!exact && policy.auth != "edge") || (prefix != "/oauth2" && !lib.hasPrefix "/oauth2/" prefix) || throw "The renderer owns the OAuth2 callback path";
         if !(route ? upstream)
         then mkServiceRoute args
-        else
-          assert route.upstream
-          == {
-            protocol = "https";
-            host = "domain";
-            tlsName = "domain";
-          }
-          || throw "Expected HTTPS with the route domain for Host and TLS";
-          assert (httpsOrigin "https://${hostName}").host or null == hostName || throw "A verified HTTPS route needs a DNS hostname";
-            mkHttpsServiceRoute (withExtra (args // {inherit hostName;}) {upstreamCaCertificate = systemCa;});
+        else mkHttpsServiceRoute (declaredHttpsArgs route args);
 
-    # Only the fixed protectedServices profile, not arbitrary HTTP declarations.
     mkProtectedAliasProxy = {
       alias,
       upstreamCaCertificate ? systemCa,
@@ -468,7 +503,6 @@ rec {
       inherit (alias.upstream) protocol;
       tls = protocol == "https";
       hostName = registry.domainFor alias.domain;
-      profile = without alias ["service" "domain" "port" "client" "edgeAuthClient"];
       protectedProxy =
         if alias ? edgeAuthClient
         then (declaredEdgeClient alias.edgeAuthClient).mkEdgeProtectedProxy
@@ -493,25 +527,7 @@ rec {
       };
       authRequest = proxy.authRequest // {publicOrigin = "https://${hostName}";};
     in
-      assert (builtins.elem protocol [null "http" "https"]
-        && profile
-        == {
-          rootRedirect = null;
-          policy = {
-            auth = "edge";
-            csp = "upstream";
-            rateLimit = "web";
-          };
-          upstream = {
-            inherit protocol;
-            host = "domain";
-            tlsName =
-              if tls
-              then "domain"
-              else null;
-          };
-        })
-      || throw "Expected a normalized protected service alias";
+      assert isProtectedAlias alias || throw "Expected a normalized protected service alias";
       assert registry.domains.${alias.domain} == [hostName] || throw "A protected alias needs one hostname";
       assert !tls || validCa upstreamCaCertificate || throw "A protected alias needs an absolute upstream CA bundle path";
         builtins.deepSeq authRequest (proxy // {inherit authRequest;});

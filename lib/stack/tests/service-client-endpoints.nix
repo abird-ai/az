@@ -369,6 +369,7 @@
       http.proxies.mail =
         protectedMail
         // {
+          inherit (inboxRoute) upstream;
           policy = routes.inbox.policy // {authBodyLimit = "upload";};
           requestBody = {
             maxSize = "message";
@@ -627,7 +628,9 @@ in
   assert protected.authRequest.upstream == "[fd42::62]:4180";
   assert declaredInbox.useUpstreamCsp && declaredInbox.useUpstreamReferrer && declaredInbox.rateLimit == nginx.rateLimitProfiles.web;
   assert pkgs.lib.hasInfix "location ^~ /inbox/" inboxConfig && pkgs.lib.hasInfix "server 10.10.30.60:8443;" inboxConfig;
+  assert inboxProxy.upstreams == declaredInbox.upstreams && inboxProxy.upstreamCaCertificate == declaredInbox.upstreamCaCertificate;
   assert builtins.all (directive: pkgs.lib.hasInfix directive inboxConfig) [
+    "proxy_pass https://mail;"
     "proxy_pass https://inbox;"
     "proxy_redirect ~^http://old[.]example[.]test([/?#].*)?$ https://mail.example.test$1;"
     "proxy_redirect ~^(/(?!/).*)$ https://mail.example.test/inbox/;"
