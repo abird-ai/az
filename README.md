@@ -1596,9 +1596,20 @@ in nginx.renderServers {
 ```
 
 The proxy serves every host in its domain group. Set `accessLog` or `errorLog`
-to `false` on the proxy to disable that log. To redirect only `/`, set
-`rootRedirect = { path = "/inbox/"; status = 308; };`. The destination must be a
-literal non-root path on the same host. nginx keeps the query string.
+to `false` on the proxy to disable that log. To redirect only `/` to a path on
+the same host, set `rootRedirect = { path = "/inbox/"; status = 308; };`. To
+name the destination host, use `to` instead of `path`:
+
+```nix
+rootRedirect = {
+  status = 308;
+  to = { scheme = "https"; domain = "legacy"; path = "/"; };
+};
+```
+
+The destination group must name one host. A redirect to `/` must leave all hosts
+served by the proxy. Both forms keep the query string and leave other paths
+alone.
 
 Use a domain group with one host and a literal non-root path. By default,
 `/inbox` also serves `/inbox/…` without stripping the prefix. To serve only

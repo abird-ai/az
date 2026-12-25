@@ -554,9 +554,12 @@ implementation. Continue with the next unblocked change.
 171. [x] Rewrite upstream redirects on declared service proxies and routes.
          Resolve structured URL and path sources to fixed destinations or
          preserve the path when moving to another origin.
-172. [ ] Send a proxy's root requests to a named destination on another host
+172. [x] Send a proxy's root requests to a named destination on another host
          without moving the rest of the service. Keep the incoming query and
          reject direct root loops.
+173. [ ] Explain the links in DOT deployment diagrams. Show which inputs use
+         which outputs, explicit requirements and readiness gates. Keep
+         output-filtered traces scoped and never show resolved values.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -673,10 +676,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       Host and certificate verification for the mail name. Streaming kept an 8k
       header buffer and 90s read/10s send timeouts. Both kept private cache
       headers with logs off and shared a 16m IPv6 OAuth2 check for 2m and 16m
-      uploads. Same-host and public mail redirects preserved queries. Rendered
-      rules kept paths on legacy URLs and sent root-relative redirects to a
-      fixed URL. Public `/status/` kept only the app listener and rendered no
-      subtree match.
+      uploads. Same-host and cross-host root redirects kept queries and a
+      self-redirect failed. Rendered rules kept paths on legacy URLs and sent
+      root-relative redirects to a fixed URL. Public `/status/` kept only the
+      app listener and rendered no subtree match.
 - [x] The same evaluation split static roots and mounts with distinct callback
       hosts, preserving `/help.v1/` and `/help_v1/`, read-only volume and store
       context. Mount-only sign-in left siblings public. Denied callers, mixed

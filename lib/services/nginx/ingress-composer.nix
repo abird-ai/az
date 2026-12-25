@@ -316,15 +316,19 @@ rec {
       && (httpsOrigin "https://${host}").host or null == host
       || throw "A redirect origin needs one DNS hostname"; "${scheme}://${host}";
 
+    redirectUrl = to:
+      assert to.path
+      == "/"
+      || literalPrefix (lib.removeSuffix "/" to.path)
+      || throw "Expected a literal absolute redirect path";
+        redirectOrigin to + to.path;
+
     declaredRedirect = redirect: let
       inherit (redirect) source to;
       preserve = redirect.preservePath or false;
     in
       assert redirect ? source && !(redirect ? from) || throw "Expected a structured upstream redirect source";
-      assert to.path
-      == "/"
-      || (!preserve && literalPrefix (lib.removeSuffix "/" to.path))
-      || throw "Expected a literal redirect path, or / to preserve the upstream path"; {
+      assert !preserve || to.path == "/" || throw "Preserving the upstream path requires a / destination"; {
         from =
           if source == {kind = "path";}
           then "~^(/(?!/).*)$"
@@ -332,13 +336,32 @@ rec {
           then "~^${builtins.replaceStrings ["."] ["[.]"] (redirectOrigin source)}([/?#].*)?$"
           else throw "Expected a path or URL redirect source";
         to =
-          redirectOrigin to
-          + (
-            if preserve
-            then "$1"
-            else to.path
-          );
+          if preserve
+          then redirectOrigin to + "$1"
+          else redirectUrl to;
       };
+
+    declaredRootRedirect = serverNames: redirect:
+      if redirect == null
+      then null
+      else
+        assert (redirect ? path) != (redirect ? to) || throw "Expected either rootRedirect.path or rootRedirect.to";
+        assert builtins.elem redirect.status [301 302 303 307 308] || throw "Invalid root redirect status"; {
+          inherit (redirect) status;
+          path =
+            if redirect ? path
+            then
+              assert literalPrefix (lib.removeSuffix "/" redirect.path) || throw "Expected a literal non-root redirect on the same host";
+                redirect.path
+            else let
+              inherit (redirect) to;
+            in
+              assert to.path
+              != "/"
+              || !(builtins.elem (registry.domainFor to.domain) (map lib.toLower serverNames))
+              || throw "A proxy cannot redirect / back to its own root";
+                redirectUrl to;
+        };
 
     # After removing proxy/route fields, reject any unsupported overrides here.
     declaredServiceArgs = {
@@ -388,16 +411,13 @@ rec {
       ...
     }: let
       args = declaredServiceArgs (without proxy ["accessLog" "errorLog" "rootRedirect"]);
+      serverNames = registry.domains.${domain};
     in
-      assert registry.domains.${domain} != [] || throw "A declared service proxy needs at least one hostname";
-      assert rootRedirect
-      == null
-      || (rootRedirect ? path
-        && !(rootRedirect ? to)
-        && literalPrefix (lib.removeSuffix "/" rootRedirect.path)
-        && builtins.elem rootRedirect.status [301 302 303 307 308])
-      || throw "Expected a literal non-root redirect on the same host";
-        mkServiceProxy (withExtra args {inherit accessLog errorLog rootRedirect;});
+      assert serverNames != [] || throw "A declared service proxy needs at least one hostname";
+        mkServiceProxy (withExtra args {
+          inherit accessLog errorLog;
+          rootRedirect = declaredRootRedirect serverNames rootRedirect;
+        });
 
     mkDeclaredServiceRoute = route @ {
       domain,

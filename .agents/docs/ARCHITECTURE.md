@@ -310,11 +310,11 @@ checkout, not AZ.
   is independent of body streaming. Resolve named body limits and read/send
   timeouts to literals before rendering. OAuth2 inherits the request limit
   unless explicitly configured; all users of a callback must agree on its limit.
-  The proxy adds logging switches and an optional same-host redirect for `/`
-  without replacing auth cache headers. Both adapters translate structured
-  upstream redirects into ordered `proxy_redirect` rules before nginx's path
-  fallback. Only the composer supplies regexes and captures. Unsupported
-  overrides fail rather than dropping policy.
+  The proxy adds logging switches and an optional redirect for `/` to a path or
+  named URL. Check for direct root loops against all proxy hostnames. Both
+  adapters translate structured upstream redirects into ordered `proxy_redirect`
+  rules before nginx's path fallback. Only the composer supplies regexes and
+  captures. Unsupported overrides fail rather than dropping policy.
 - [`ingress.clientCalls`](../../lib/stack/ingress-model.nix) projects explicit
   application, stream and auth calls from normalized declarations. Incus
   `planCallAccess` and `forwardRulesForCalls` resolve the same distinct calls

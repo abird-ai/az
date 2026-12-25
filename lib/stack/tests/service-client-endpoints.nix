@@ -344,7 +344,7 @@
   composer = ingressComposerFor ipv6;
   mailProxy = gateway.http.proxies.mail;
   inherit (declared.http) routes;
-  declaredMail = path:
+  declaredMail = redirect:
     nginx.ingressFromDeclarations ipv6 (declare {
       http.routes = {
         inbox = inboxRoute;
@@ -380,13 +380,18 @@
           timeout = "mail";
           accessLog = false;
           errorLog = false;
-          rootRedirect = {
-            inherit path;
-            status = 308;
-          };
+          rootRedirect = redirect // {status = 308;};
         };
     });
-  inboxIngress = declaredMail "/inbox/";
+  inboxIngress = declaredMail {path = "/inbox/";};
+  rootTo = domain:
+    declaredMail {
+      to = {
+        inherit domain;
+        scheme = "https";
+        path = "/";
+      };
+    };
   declaredInbox = inboxIngress.http.routes.inbox;
   inboxProxy = inboxIngress.http.proxies.mail;
   inboxConfig = nginx.renderer.http {ingress = inboxIngress;};
@@ -617,7 +622,9 @@ in
   assert fails (composer.mkDeclaredServiceRoute (routes.inbox // {responseHeaderBufferSize = "$host";}));
   assert pkgs.lib.hasInfix "return 308 /inbox/$is_args$args;" inboxConfig;
   assert pkgs.lib.hasInfix "access_log off;" inboxConfig && pkgs.lib.hasInfix "error_log /dev/null;" inboxConfig;
-  assert fails (declaredMail "//outside.example.test");
+  assert pkgs.lib.hasInfix "return 308 https://old.example.test/$is_args$args;" (nginx.renderer.http {ingress = rootTo "legacy";});
+  assert fails (rootTo "mail");
+  assert fails (declaredMail {path = "//outside.example.test";});
   # An explicit callback isn't a service route.
   assert fails (nginx.ingressFromDeclarations ipv6 declared);
   assert fails (nginx.ingressFromDeclarations ipv6 (declare {
