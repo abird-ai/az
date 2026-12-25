@@ -70,9 +70,10 @@
       client,
       serviceName,
       upstreamPortName,
+      defaultUpstreams ? registry.upstreamsForService serviceName upstreamPortName,
     }: config:
       if client == null
-      then {upstreams = registry.upstreamsForService serviceName upstreamPortName;} // config
+      then {upstreams = defaultUpstreams;} // config
       else if config ? upstreams
       then throw "Cannot override upstreams with a named client for ${serviceName}.${upstreamPortName}"
       else
@@ -196,7 +197,7 @@
         upstreamTlsName = hostName;
       });
 
-    mkStreamServiceProxy = protocol: {
+    mkStreamServiceProxy = protocol: args @ {
       serviceName,
       portName,
       hostGroup ? null,
@@ -206,7 +207,8 @@
         if hostGroup == null
         then []
         else registry.domains.${hostGroup},
-      upstream ? registry.upstreamForService serviceName upstreamPortName,
+      client ? null,
+      upstream ? null,
       tcpTimeout ? registry.limits.tcpTimeouts.default or null,
       extra ? {},
     }: let
@@ -217,17 +219,23 @@
           proxyTimeout = tcpTimeout.server;
         }
         else {};
+      proxy =
+        {
+          port = listenPort;
+          protocols = [protocol];
+          openFirewall = true;
+          upstreamProtocol = protocol;
+          nginxHostNames = serverNames;
+        }
+        // optional (args ? upstream) {upstreams = [upstream];}
+        // streamTimeout
+        // extra;
     in
-      {
-        port = listenPort;
-        protocols = [protocol];
-        openFirewall = true;
-        upstreamProtocol = protocol;
-        upstreams = [upstream];
-        nginxHostNames = serverNames;
+      withServiceUpstreams {
+        inherit client serviceName upstreamPortName;
+        defaultUpstreams = [(registry.upstreamForService serviceName upstreamPortName)];
       }
-      // streamTimeout
-      // extra;
+      proxy;
 
     mkTcpServiceProxy = mkStreamServiceProxy "tcp";
 

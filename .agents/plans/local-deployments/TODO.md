@@ -167,9 +167,12 @@ implementation. Continue with the next unblocked change.
         the inspection graph. Require an explicit connect grant, retain the
         caller's endpoint outside v1 and select the service host as a
         prerequisite.
-41. [ ] Let TCP and UDP service proxies use the same named-client admission and
+41. [x] Let TCP and UDP service proxies use the same named-client admission and
         placement as HTTP ingress. Keep backend selection distinct from stream
         protocol, listener port and SNI routing.
+42. [ ] Preview desired Nix systems and packages in mixed flake selections. Make
+        partial planning explicit, keep Terraform visible but unplanned and
+        leave runtime addresses unresolved. No provider or host access.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -213,9 +216,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       whole-site access. A private listener required a connect grant and an
       endpoint. Only the dependency reached v1; SSH settings stayed intact.
 - [x] Offline service-client, extraction and component-boundary evaluation and
-      Nix lint passed. Website and nginx clients used admitted upstreams without
-      changing the published policy or transport. Denied clients and competing
-      nginx upstreams failed. No build or live traffic.
+      Nix lint passed. Website, HTTP and stream clients used admitted upstreams
+      without changing policy or transport. The legacy stream lookup worked
+      without the HTTP lookup. Denied clients and competing upstreams failed. No
+      build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

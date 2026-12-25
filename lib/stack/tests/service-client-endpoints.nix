@@ -64,6 +64,14 @@
     roleHosts = fixtureArgs.roleHosts // {client = "server";};
     roleOctets = fixtureArgs.roleOctets // {client = 60;};
   };
+  streams = ingressComposerFor (builtins.removeAttrs colocated ["upstreamsForService"]);
+  relay = {
+    serviceName = "mail";
+    portName = "submission";
+    listenPort = 587;
+    upstreamPortName = "smtp";
+  };
+  smtp = streams.mkTcpServiceProxy relay;
   webmail = {
     client = "app";
     serviceName = "mail";
@@ -150,6 +158,13 @@ in
   assert (endpoint colocated "app").host == "host.containers.internal";
   assert (endpoint colocated "native").host == "10.10.30.60";
   assert cidrs colocated == ["10.89.3.0/24" "10.10.30.60/32"];
+  assert smtp.upstreams == ["10.10.30.60:10026"];
+  assert streams.mkTcpServiceProxy (relay // {client = "app";}) == smtp // {upstreams = ["host.containers.internal:10026"];};
+  assert fails (streams.mkUdpServiceProxy (relay
+    // {
+      client = "app";
+      extra.upstreams = ["other:10026"];
+    }));
   assert proxy.upstreams == ["10.10.30.60:8443"] && proxy.port == 443;
   assert (route {}).upstreams == ["host.containers.internal:8443"] && (route {}).upstreamTlsName == webmail.hostName;
   assert (route {client = null;}).upstreams == proxy.upstreams;

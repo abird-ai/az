@@ -1154,12 +1154,14 @@ With the package-bound library:
 }
 ```
 
-With `client`, `mkServiceProxy`, `mkServiceRoute` and their HTTPS and
-edge-protected variants check `allowedServices` on `upstreamPortName` (default:
-`portName`). A co-located Podman client uses `host.containers.internal`. Public
-names and TLS identity don't change. Don't combine `client` with `upstreams`,
-even in `extra` or `timeout`. Omit `client` to keep the original service address
-or an explicit upstream list.
+With `client`, HTTP proxies and routes (including HTTPS and edge-protected
+variants), `mkTcpServiceProxy` and `mkUdpServiceProxy` check `allowedServices`
+on `upstreamPortName` (default: `portName`). A co-located Podman client uses
+`host.containers.internal`. Listener ports, SNI and public names don't change.
+
+Don't combine `client` with a stream `upstream` or an `upstreams` list, even in
+`extra` or `timeout`. Omit `client` to keep the original service address or an
+explicit upstream.
 
 A public CNAME must be below its zone. Two zones cannot claim the same alias,
 even if one is a child of the other. These checks are inspection-only; they do

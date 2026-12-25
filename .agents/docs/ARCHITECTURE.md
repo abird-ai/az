@@ -167,8 +167,8 @@ checkout, not AZ.
   [Incus routing inputs](../../lib/stack/fabric/incus.nix) bind concrete
   segments to a local bridge and project both families into existing firewall
   rules. The physical owner still installs routes.
-- The [nginx HTTP composer](../../lib/services/nginx/ingress-composer.nix) and
-  `websites.backendForClient` use the same
+- [nginx HTTP and stream proxies](../../lib/services/nginx/ingress-composer.nix)
+  and `websites.backendForClient` use the same
   [registry lookup](../../lib/services/support/backend-for-client.nix). The
   composer rejects competing upstreams. The website adapter replaces only the
   publisher's local upstreams, retaining origin, policy and transport. A
