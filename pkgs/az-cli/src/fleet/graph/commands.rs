@@ -8,7 +8,7 @@ use serde_json::json;
 use super::execution::{self, Mode, Outcome};
 use super::flake::{Flake, Source};
 use super::manifest::{DeploymentSpec, Implementation};
-use super::{Graph, Impact};
+use super::{Details, Graph, Impact};
 use crate::fleet::deploy::{GenerationChange, SystemGeneration};
 use crate::fleet::plan::{BlockedPlan, Transition};
 use crate::progress::json_output;
@@ -137,7 +137,7 @@ enum Inspection {
         /// Trace downstream consumers of the selected roots instead of prerequisites.
         #[arg(long, conflicts_with = "allow")]
         impact: bool,
-        /// Show declared configurations, package outputs and Terraform workspaces.
+        /// Show Nix and Terraform selectors, declared outputs and readiness requirements.
         #[arg(long, conflicts_with = "impact")]
         details: bool,
         #[command(flatten)]
@@ -239,7 +239,12 @@ impl<'a> Graph<'a> {
                 }
                 Ok(name)
             };
-            let fields = &mut node.details;
+            let mut details = Details {
+                names: BTreeMap::new(),
+                declared_outputs: &target.outputs,
+                readiness_output: None,
+            };
+            let fields = &mut details.names;
             match &target.implementation {
                 Implementation::Nixos { configuration, .. } => {
                     fields.insert("configuration", attribute(configuration)?);
@@ -256,8 +261,10 @@ impl<'a> Graph<'a> {
                     if let Some(provider) = &target.provider {
                         fields.insert("provider", provider);
                     }
+                    details.readiness_output = root.readiness.as_deref();
                 }
             }
+            node.details = Some(details);
         }
         Ok(())
     }
@@ -475,8 +482,16 @@ fn print_graph(graph: Graph<'_>) {
             println!("  unplanned (Terraform)");
         }
         println!("  {}: {}", node.operation, node.authority.label());
-        for (key, value) in node.details {
-            println!("  {key}: {value}");
+        if let Some(details) = node.details {
+            for (key, value) in details.names {
+                println!("  {key}: {value}");
+            }
+            for (name, kind) in details.declared_outputs {
+                println!("  declares: {name} ({kind})");
+            }
+            if let Some(name) = details.readiness_output {
+                println!("  readiness output: {name}");
+            }
         }
         if let Some(outcome) = node.outcome {
             let detail = match outcome {
@@ -576,11 +591,11 @@ mod tests {
                     "dns": {"type": "terraform", "directory": "dns"},
                     "edge": {"type": "terraform", "directory": "edge", "requires": ["dns"],
                              "engine": "terraform", "workspace": "prod", "provider": "edge",
-                             "outputs": {"address": "string"}}
+                             "readiness": "ready", "outputs": {"address": "string", "ready": "bool"}}
                 }},
                 "production": {"targets": {
                     "docs": {"type": "artifact", "builder": "nix", "package": "site", "output": "doc",
-                             "resources": ["manual"], "services": ["reference"]},
+                             "outputs": {"manual": "path"}, "resources": ["manual"], "services": ["reference"]},
                     "www": {"type": "nixos", "configuration": "api", "services": ["website"],
                             "connection": {"host": {"from": "platform/edge", "output": "address"}}},
                     "worker": {"type": "terraform", "directory": "worker",
@@ -628,7 +643,7 @@ mod tests {
         let spec = scoped_spec();
         let roots = ["production/www".into(), "production/docs".into()];
         let mut graph = spec.graph(&roots, None, &[]).unwrap();
-        assert!(json!(graph.targets[0]).get("details").is_none());
+        assert!(json!(graph.targets[2]).get("details").is_none());
         graph.add_details(&spec).unwrap();
         let nodes = json!(graph.targets);
         assert!(graph.inspection_only);
@@ -638,12 +653,16 @@ mod tests {
         );
         assert_eq!(
             nodes[1]["details"],
-            json!({"package": "site", "output": "doc"})
+            json!({"package": "site", "output": "doc", "declared_outputs": {"manual": "path"}})
         );
         assert_eq!(nodes[2]["authority"], "imported");
         assert_eq!(
             nodes[2]["details"],
-            json!({"engine": "terraform", "workspace": "prod", "provider": "edge"})
+            json!({
+                "engine": "terraform", "workspace": "prod", "provider": "edge",
+                "declared_outputs": {"address": "string", "ready": "bool"},
+                "readiness_output": "ready"
+            })
         );
         assert_eq!(nodes[3]["details"], json!({"configuration": "api"}));
         assert!(

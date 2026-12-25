@@ -225,8 +225,10 @@ stops. The platform team can review `platform/dns` in its own scope.
 
 ### From inspection to deployment
 
-Preview two grants with `--details` to check the package output and Terraform
-workspaces. This command only reads the declaration:
+Preview two grants with `--details`. The bundle selects the Nix output `out` and
+exports it as `path` (type `path`). DNS declares `zone_id` (type `string`). You
+can also see each Terraform workspace and any required readiness output. This
+command reads declarations, not values:
 
 ```sh
 az fleet graph --details --service production/website \

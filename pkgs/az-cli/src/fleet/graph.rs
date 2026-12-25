@@ -94,9 +94,8 @@ struct Node<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     rollback_of: Option<String>,
     authority: Authority,
-    // Opt-in declaration names only, never connection or backend settings.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    details: BTreeMap<&'static str, &'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<Details<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     outcome: Option<execution::Outcome>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -110,6 +109,17 @@ struct Node<'a> {
     nixos: Option<flake::SystemPlan<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     artifact: Option<flake::ArtifactPlan<'a>>,
+}
+
+// Declarations only, never backend settings or observed values.
+#[derive(Serialize)]
+struct Details<'a> {
+    #[serde(flatten)]
+    names: BTreeMap<&'static str, &'a str>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    declared_outputs: &'a BTreeMap<String, OutputType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    readiness_output: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -243,7 +253,7 @@ impl DeploymentSpec {
                     target.operation()
                 },
                 rollback_of,
-                details: BTreeMap::new(),
+                details: None,
                 outcome: None,
                 unplanned: false,
                 waiting_for: BTreeSet::new(),

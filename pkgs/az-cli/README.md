@@ -558,10 +558,13 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   selected through their own scope. No view grants write access.
 - Use `graph --details` before choosing grants. Each selected target's JSON
   `details` shows its NixOS configuration, package and output (default `out`),
-  or Terraform engine, workspace and optional provider label. Here the bundle
-  selects `site` / `out` and both Terraform roots use `tofu` / `default`. AZ
-  doesn't resolve derivations or read provider state. Use separately from
-  `--impact`.
+  or Terraform engine, workspace and optional provider label. AZ doesn't resolve
+  derivations or read provider state. Use separately from `--impact`.
+- For producers, `details.declared_outputs` maps exported names to types. Here
+  the bundle selects `site` / `out` but exports `{"path": "path"}`. If a
+  Terraform root requires a boolean output to be true,
+  `details.readiness_output` names it. This is the requirement, not a readiness
+  result.
 - `graph --impact` traces declared consumers across all stacks, starting only
   from the selected roots. Here `platform/dns` affects `production/site`, not
   its bundle. JSON maps each downstream ID in `consumers` to the direct
