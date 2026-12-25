@@ -313,9 +313,12 @@ implementation. Continue with the next unblocked change.
 90. [x] Join native inference URLs to `/v1` consistently. Preserve explicit
         native paths and avoid a double slash in consumer URLs when a base ends
         in `/`.
-91. [ ] Let protected aliases request HTTPS to the admitted upstream listener.
+91. [x] Let protected aliases request HTTPS to the admitted upstream listener.
         Use each alias's domain for the Host header and TLS name. Keep the fixed
         edge policy, HTTP default and listener selection independent.
+92. [ ] Show the source CIDR for one admitted caller of a named listener. Share
+        placement and Podman handling with the listener-wide CIDR lists, without
+        inferring caller identity from a shared address.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -372,7 +375,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       public mount requirement rejected a protected mount. Unrequested mounts
       could not weaken site protection. A gateway requiring a listener rejected
       a route grant without one. Private grants kept bare IPv6 outside v1 and
-      preserved SSH. Invalid addresses, missing grants and protected alias
+      preserved SSH. Protected aliases kept the admitted port and used their own
+      domains for HTTPS. Invalid protocols, addresses, missing grants and policy
       overrides failed. State and address resolved the Worker and R2 resource
       names without changing the graph or reading live state. Direct consumers
       included the external zone binding and all DNS aliases, not an unused

@@ -16,11 +16,19 @@
       then {hostNames = value;}
       else value;
     labels = uniqueStrings "${service} hostnames" (spec.hostNames or []);
+    protocol = spec.upstreamProtocol or null;
     proxy =
-      builtins.removeAttrs spec ["hostNames"]
+      builtins.removeAttrs spec ["hostNames" "upstreamProtocol"]
       // {
         inherit service;
-        upstream.host = "domain";
+        upstream = {
+          inherit protocol;
+          host = "domain";
+          tlsName =
+            if protocol == "https"
+            then "domain"
+            else null;
+        };
         policy = {
           auth = "edge";
           csp = "upstream";
@@ -35,7 +43,8 @@
       };
   in
     assert require (builtins.isAttrs spec) "'${service}' needs a hostname list or an attribute set";
-    assert requireOnly ["hostNames" "client" "edgeAuthClient" "port"] spec service;
+    assert requireOnly ["hostNames" "client" "edgeAuthClient" "port" "upstreamProtocol"] spec service;
+    assert require (!(spec ? upstreamProtocol) || builtins.elem protocol ["http" "https"]) "'${service}' upstreamProtocol must be http or https";
     assert require (labels != []) "'${service}' needs at least one hostname"; map bind labels;
   proxies = assert require (builtins.isAttrs services) "expected a mapping from services to protected hosts";
     mergeUniqueAttrs "hostname labels" (builtins.concatMap proxiesFor (builtins.attrNames services));

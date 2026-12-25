@@ -219,8 +219,9 @@ checkout, not AZ.
   routes also accept an independent `edgeAuthClient` for `oauth2-proxy.http`.
   Callback routes take only that caller, not an application `client`.
   [Protected aliases](../../lib/stack/protected-ingress.nix) share both checks
-  and a fixed edge policy. The consumer passes names, not endpoints, to the
-  composer.
+  and a fixed edge policy. Their `upstreamProtocol` is independent of the
+  listener. HTTPS uses the alias domain for both Host and TLS name. The consumer
+  passes names, not endpoints, to the composer.
 - [nginx HTTP and stream proxies](../../lib/services/nginx/ingress-composer.nix)
   and `websites.backendForClient` use the same
   [registry lookup](../../lib/services/support/backend-for-client.nix). The

@@ -1155,12 +1155,18 @@ ingress.protectedServices.live.search = {
   client = "proxy";
   edgeAuthClient = "edge";
   port = "web";
+  upstreamProtocol = "https";
 };
 ```
 
-Both aliases use the same HTTP listener and edge authentication. Omit `port` for
-`"http"`. The list form `["search" "find"]` uses that default without a named
-client. Neither form accepts policy or upstream overrides.
+Both aliases use the `web` listener and edge authentication. The declaration
+uses each alias's domain for the upstream Host header and, with HTTPS, the TLS
+name. `upstreamProtocol` selects `http` (default) or `https`; it doesn't change
+the port or configure TLS trust. The listener defaults to `"http"`
+independently.
+
+The list form `["search" "find"]` uses both defaults without named clients.
+Neither form accepts policy, address or hostname overrides.
 
 To use an inference service from a particular client, resolve its private
 listeners through the same registry:

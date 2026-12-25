@@ -150,6 +150,7 @@
     hostNames = ["guide" "docs"];
     client = "edge";
     port = "web";
+    upstreamProtocol = "https";
   };
   aliases = protected manualHosts;
   config = fold studio platform;
@@ -688,6 +689,8 @@ in
   assert (protected ["guide"]).guide.port == "http";
   assert aliases.guide.client == "edge" && aliases.docs.port == "web";
   assert aliases.guide.policy.auth == "edge" && aliases.docs.upstream.host == "domain";
+  assert aliases.guide.upstream.protocol == "https" && aliases.docs.upstream.tlsName == "domain";
+  assert !(builtins.tryEval (protected (manualHosts // {upstreamProtocol = "tcp";}))).success;
   assert !(builtins.tryEval (protected (manualHosts // {client = "backup";})).guide).success;
   assert !(builtins.tryEval (protected (manualHosts // {policy.auth = null;}))).success;
   assert routed.deployment == hostChain;
