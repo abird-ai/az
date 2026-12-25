@@ -54,8 +54,26 @@
     targets,
     instances,
   }: let
+    # Only a declared attachment can select a target. Never guess from the
+    # inventory name or pick the first mirror of a fabric.
+    targetFor = name: member: reservation: let
+      collection =
+        if member != null
+        then "members"
+        else "reservations";
+      id =
+        if member != null
+        then member
+        else reservation;
+      matches = lib.attrNames (lib.filterAttrs (_: location:
+        builtins.hasAttr id (location.fabric.${collection} or {}))
+      targets);
+    in
+      assert lib.assertMsg ((member == null) != (reservation == null)) "Incus placement ${name} needs a target or a single fabric member or reservation";
+      assert lib.assertMsg (builtins.length matches == 1) "Incus placement ${name} needs one target for ${collection}.${id}; found ${builtins.toJSON matches}";
+        builtins.head matches;
     place = name: {
-      target,
+      target ? targetFor name member reservation,
       machine,
       key ? name,
       host ? null,
@@ -133,6 +151,9 @@
       };
     placements = lib.mapAttrs place instances;
     rows = builtins.attrValues placements;
+    addresses = lib.concatMap (row:
+      map (address: row // {inherit address;}) (builtins.attrValues (row.endpoint.addresses or {})))
+    rows;
     managers = builtins.groupBy (row: row.manager) rows;
     managerConfigs = lib.mapAttrs (_: managed: let
       projects = builtins.groupBy (row: row.project) managed;
@@ -145,7 +166,7 @@
   in
     assert uniqueAssignments (row: [row.manager row.logicalName]) rows;
     assert uniqueAssignments controllerIdentity rows;
-    assert uniqueAssignments (row: [row.endpoint.fabric row.endpoint.addresses]) (builtins.filter (row: row.endpoint != null) rows);
+    assert uniqueAssignments (row: [row.endpoint.fabric row.address]) addresses;
     assert lib.assertMsg (lib.all (group: lib.all (row: row.controller == (builtins.head group).controller) group) (builtins.attrValues managers)) "An Incus manager cannot manage multiple controllers"; {
       assignments = placements;
       managers = managerConfigs;

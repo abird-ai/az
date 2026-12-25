@@ -69,6 +69,9 @@ implementation. Continue with the next unblocked change.
 9. [x] Account for hard memory ceilings and explicit reserve per physical host
        and nested Incus controller. Keep runtime headroom and actual placement
        approval separate.
+10. [x] Follow the declared member or reservation to its unique Incus target.
+        Keep ambiguous placement explicit and reject shared addresses even when
+        the other address family differs.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -95,6 +98,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
+- [x] Fabric contract, service endpoints, stack assembly, component boundaries
+      and external stack and runtime passed. The same guest declaration followed
+      a role from the base fabric to another manager. A mirrored attachment
+      required an explicit target and a shared IPv4 address failed even with a
+      different IPv6 address.
 - [x] Memory budgets: component boundaries, stack assembly, deployment bindings
       and external stack and repo passed. A full physical host admitted a child
       within its parent's limit and rejected an excessive inner reserve. Offline

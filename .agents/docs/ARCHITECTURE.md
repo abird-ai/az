@@ -88,10 +88,13 @@ checkout, not AZ.
 - [Fleet projection](../../README.md#derive-incus-instances-and-fleet-hosts-together)
   feeds the manager and inventory from one placement. A role has one concrete
   [segment](../../lib/stack/fabric/mk.nix) per network; endpoints and access
-  selectors follow it. Subnet-wide grants and DNS/TLS trust do not expand on
-  their own. [Incus routing inputs](../../lib/stack/fabric/incus.nix) bind
-  concrete segments to a local bridge and project both families into existing
-  firewall rules. The physical owner still installs routes.
+  selectors follow it. A member or reservation can select its sole attached
+  target. Multiple matches require an explicit target. Address ownership is
+  exclusive per fabric, not per address pair. Subnet-wide grants and DNS/TLS
+  trust do not expand on their own.
+  [Incus routing inputs](../../lib/stack/fabric/incus.nix) bind concrete
+  segments to a local bridge and project both families into existing firewall
+  rules. The physical owner still installs routes.
 - [Object storage](../../README.md#bind-a-garage-bucket-to-a-backup-client)
   resolves a permitted service endpoint and bucket grant per client. A
   host-backed bucket adds a prerequisite, not a runtime input. Client settings

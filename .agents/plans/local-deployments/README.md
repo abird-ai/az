@@ -27,6 +27,9 @@ library, package names and consumer checkout contract stable.
 - Reserve the hard guest memory limit even for stopped or manually managed
   guests. Charge a nested controller's envelope to the parent, not its children
   twice. Do not grant CPU overcommit or infer live headroom from this check.
+- Let an explicit fabric membership select its sole attached target. Require a
+  target for ambiguous attachments and raw networks. Preserve existing manager
+  keys and project overrides; do not infer placement from inventory names.
 - Keep historical subnet grants and default DNS/TLS trust on the original
   networks. Roles follow assignment; grant new subnets explicitly. Start new
   router policies in quarantine. Review required host and uplink access with the

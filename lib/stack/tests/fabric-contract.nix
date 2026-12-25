@@ -221,19 +221,43 @@
       };
     };
   incus = import ../../runtime/incus/lib.nix {inherit (pkgs) lib;};
-  fleet = incus.projectFleet {
-    targets.east = {
+  app = {
+    member = "app";
+    machine = {};
+    host = {};
+  };
+  primary = fabric: {
+    inherit fabric;
+    controller = "original";
+    manager = "original-parent";
+  };
+  targets = {
+    base = primary split.contract.fabrics.app;
+    east = {
       controller = "controller";
       manager = "parent";
-      fabric = split.contract.fabrics.${splitApp.fabric};
+      fabric = split.contract.fabrics.east;
     };
-    instances.app = {
-      target = "east";
-      member = "app";
-      machine = {};
-      host = {};
+    cold = primary split.contract.fabrics.app-cold;
+  };
+  fleet = incus.projectFleet {
+    inherit targets;
+    instances = {
+      inherit app;
+      spare = {
+        reservation = "spare";
+        machine = {};
+      };
     };
   };
+  # A second view of the same fabric still owns the same IPv4 address.
+  mirrored =
+    targets
+    // {
+      mirror = primary (pkgs.lib.recursiveUpdate targets.east.fabric {
+        members.app.addresses.ipv6 = "fd42:20:20:3::21";
+      });
+    };
   policy = stackComponent.fabric.incus {inherit (pkgs) lib;};
   attachments = policy.projectManagedFabrics {
     contract = split.contract;
@@ -324,6 +348,24 @@
   rejectsRule = rule: !(builtins.tryEval (builtins.deepSeq (withAccess {bad = rule;}) true)).success;
 in
   assert split.contract.fabrics.app.members == {};
+  assert (incus.projectFleet {
+    targets.base = primary contract.fabrics.app;
+    instances = {inherit app;};
+  }).assignments.app.target
+  == "base";
+  assert fleet.assignments.app.target == "east";
+  assert fleet.assignments.spare.target == "cold";
+  assert !(builtins.tryEval (incus.projectFleet {
+    targets = mirrored;
+    instances = {inherit app;};
+  })).success;
+  assert !(builtins.tryEval (incus.projectFleet {
+    targets = mirrored;
+    instances = {
+      app = app // {target = "east";};
+      other = app // {target = "mirror";};
+    };
+  })).success;
   assert splitApp.address == "10.20.3.20" && fleet.hosts.app.target == splitApp.address;
   assert fleet.managers.parent.prod.instances.app.network.ipv6
   == {

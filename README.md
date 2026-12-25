@@ -842,9 +842,9 @@ secrets, repository identity, retention and restore verification.
 
 ### Derive Incus instances and fleet hosts together
 
-Use `ab.runtime.incus.helpers.projectFleet` with an explicit target and the
-existing Incus machine options. A manager can control a remote daemon. Its
-inventory name, the Incus instance key and the actual instance name may differ.
+Use `ab.runtime.incus.helpers.projectFleet` with named targets and the existing
+Incus machine options. A manager can control a remote daemon. Its inventory
+name, the Incus instance key and the actual instance name may differ.
 
 ```nix
 let
@@ -855,7 +855,6 @@ let
       fabric = contract.fabrics.east; # project = "prod";
     };
     instances.web = {
-      target = "east";
       key = "site";
       member = "frontend";
       machine.name = "site01";
@@ -869,11 +868,16 @@ in {
 ```
 
 Here the manager owns `prod.site`, Incus runs `site01` and the fleet selects
-`web`. Omit `host` for a machine that must stay out of fleet selection. Pass
-`reservation` instead of `member` for a reserved address. Without a fabric, keep
-the machine's existing network. The target inherits the fabric project unless
-you set `project` explicitly. You can set `family`, `parent` and `proxyJump`
-(defaults: IPv4, manager and parent).
+`web`. Only `east` carries the member `frontend`. Move the member to another
+attached segment and the guest follows it. Use `reservation` instead of `member`
+for a reserved address. If more than one target carries the same member or
+reservation, specify `target = "east"` to choose one. Two guests cannot share an
+IPv4 or IPv6 address on the same fabric.
+
+Without a fabric, specify `target` and keep the machine's existing network. Omit
+`host` for a machine that must stay out of fleet selection. The target inherits
+the fabric project unless you set `project` explicitly. You can set `family`,
+`parent` and `proxyJump` (defaults: IPv4, manager and parent).
 
 To check declared memory offline, set `physicalHost` on each target and a hard
 `machine.limits.memory.max` on each instance. For example, if the `inner`
