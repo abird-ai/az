@@ -1064,6 +1064,12 @@ Use `interfaces.<fabric> = "bridge-name"` for other local bridges. The
 projection starts with quarantine policies and emits cross-fabric grants between
 selected attachments for every enabled family.
 
+For a review, pass the same arguments to `incus.planManagedFabrics`.
+`plan.inputs` is the projection above. Each row in `plan.access` links an
+expanded `id` and its `logicalEdge` to concrete `sourceFabric` and
+`destinationFabric` IDs. The `status` is `projected` (see `forwardRules`),
+`same-fabric` (no crossing) or `missing-attachment` (see `missingFabrics`).
+
 Each custom `forwardRules` entry takes `from`, `to` and at least one nonempty
 list of `tcpPorts` or `udpPorts`. Optional `source` and `destination` addresses
 must belong to the same enabled family. Unknown fields invalidate the rule.

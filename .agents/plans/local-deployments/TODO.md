@@ -396,9 +396,12 @@ implementation. Continue with the next unblocked change.
 118. [x] Resolve private inference API aliases from deployment listener bindings
          without a registry lookup. Keep API transport and model metadata local
          to the alias and out of the deployment graph.
-119. [ ] Explain which access rules a selected Incus router projects. Trace
+119. [x] Explain which access rules a selected Incus router projects. Trace
          concrete segments back to logical grants and distinguish same-fabric
          traffic from missing attachments without changing policy inputs.
+120. [ ] Compare projected Incus assignments with evaluated manager declarations
+         by controller, project and instance. Show missing, extra and changed
+         assignments without inspecting live controllers.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -561,7 +564,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       forwarding rules. Disabled-family addresses failed routed and interface
       policy checks. Interface rules still rendered with omitted or enabled
       addresses. A misspelled destination was named and neither family rendered
-      the invalid grant.
+      the invalid grant. Offline fabric, component and extraction evaluations
+      passed. The router plan traced both families to one grant and identified
+      the missing east attachment when narrowed.
 - [x] Memory budgets: component boundaries, stack assembly, deployment bindings
       and external stack and repo passed. The physical budget listed both
       stopped guests by assignment name. Only the nested budget charged the

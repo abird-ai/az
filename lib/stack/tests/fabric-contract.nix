@@ -274,7 +274,7 @@
       };
     })).success;
   policy = stackComponent.fabric.incus {inherit (pkgs) lib;};
-  attachments = policy.projectManagedFabrics {
+  router = {
     contract = split.contract;
     defaultFabric = "app";
     routed = {
@@ -282,6 +282,10 @@
       west = "app";
     };
   };
+  attachments = policy.projectManagedFabrics router;
+  routerPlan = policy.planManagedFabrics router;
+  admin = builtins.head routerPlan.access;
+  detached = policy.planManagedFabrics (router // {routed = {};});
   managed = policy.mkManagedFabricPolicy attachments;
   disabledFamily = policy.mkManagedFabricPolicy (attachments // {enabledFamilies = ["ipv4"];});
   misspelled = policy.mkManagedFabricPolicy (attachments
@@ -409,6 +413,11 @@ in
   assert !(pkgs.lib.hasInfix "tcp dport 8443 accept" misspelled.nftablesTable.incusManagedFabricPolicy.content);
   assert pkgs.lib.any (check: !check.assertion) malformedSubnet.assertions;
   assert builtins.length attachments.forwardRules == 2;
+  assert admin.logicalEdge == "admin" && admin.sourceFabric == "app" && admin.destinationFabric == "east";
+  assert admin.status == "projected" && admin.forwardRules == attachments.forwardRules;
+  assert builtins.any (edge: edge.logicalEdge == "self" && edge.status == "same-fabric") routerPlan.access;
+  assert (builtins.head detached.access).status == "missing-attachment";
+  assert (builtins.head detached.access).missingFabrics == ["east"] && detached.inputs.forwardRules == [];
   assert pkgs.lib.hasInfix "ip saddr 10.20.1.0/24 ip daddr 10.20.3.0/24 tcp dport 8443 accept" rules;
   assert pkgs.lib.hasInfix "ip6 saddr fd42:20:20:1::/64 ip6 daddr fd42:20:20:3::/64 tcp dport 8443 accept" rules;
   assert pkgs.lib.hasInfix "deny west -> east" rules;

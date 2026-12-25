@@ -47,7 +47,7 @@
 
   # Select the fabrics attached to one router. Use concrete IDs, not project
   # names: a project can exist on more than one Incus controller.
-  projectManagedFabrics = {
+  managedFabrics = select: {
     contract,
     defaultFabric,
     interfaces ? {},
@@ -60,15 +60,25 @@
       then "default"
       else id;
     subnets = id: contract.fabrics.${id}.prefixes;
-    attached = id: builtins.elem id selected;
-    forward = edge: let
+    planEdge = edge: let
       inherit (edge) source destination;
-    in
-      lib.optionals (source.fabric != destination.fabric && attached source.fabric && attached destination.fabric)
-      (map (family:
+      sourceFabric = source.fabric;
+      destinationFabric = destination.fabric;
+      sameFabric = sourceFabric == destinationFabric;
+      missingFabrics =
+        if sameFabric
+        then []
+        else builtins.filter (id: !builtins.elem id selected) [sourceFabric destinationFabric];
+      status =
+        if sameFabric
+        then "same-fabric"
+        else if missingFabrics != []
+        then "missing-attachment"
+        else "projected";
+      forward = family:
         {
-          from = key source.fabric;
-          to = key destination.fabric;
+          from = key sourceFabric;
+          to = key destinationFabric;
           source = source.addresses.${family};
           destination = destination.addresses.${family};
         }
@@ -76,12 +86,14 @@
           tcpPorts = null;
           udpPorts = null;
         }
-        edge)
-      contract.enabledFamilies);
-  in
-    assert lib.assertMsg (lib.unique (map key selected) == map key selected) "A managed fabric must have exactly one attachment";
-    assert lib.assertMsg (lib.all (id: builtins.hasAttr id contract.fabrics && builtins.match "[a-zA-Z0-9][a-zA-Z0-9._-]*" id != null) selected) "Invalid managed fabric selection";
-    assert lib.assertMsg (lib.all (id: contract.fabrics.${id}.kind == "routed" && builtins.elem routed.${id} local) (builtins.attrNames routed)) "A routed fabric needs a local parent"; {
+        edge;
+    in {
+      inherit (edge) id logicalEdge;
+      inherit sourceFabric destinationFabric status missingFabrics;
+      forwardRules = lib.optionals (status == "projected") (map forward contract.enabledFamilies);
+    };
+    access = map planEdge contract.access;
+    inputs = {
       inherit (contract) enabledFamilies;
       sourcePreservingPrefixes = contract.internalPrefixes;
       defaultFabric.subnets = subnets defaultFabric;
@@ -102,8 +114,13 @@
           policy = fabricPolicyProfiles.quarantine;
         })
         routed;
-      forwardRules = lib.concatMap forward contract.access;
+      forwardRules = lib.concatMap (entry: entry.forwardRules) access;
     };
+  in
+    assert lib.assertMsg (lib.unique (map key selected) == map key selected) "A managed fabric must have exactly one attachment";
+    assert lib.assertMsg (lib.all (id: builtins.hasAttr id contract.fabrics && builtins.match "[a-zA-Z0-9][a-zA-Z0-9._-]*" id != null) selected) "Invalid managed fabric selection";
+    assert lib.assertMsg (lib.all (id: contract.fabrics.${id}.kind == "routed" && builtins.elem routed.${id} local) (builtins.attrNames routed)) "A routed fabric needs a local parent";
+      select {inherit inputs access;};
 
   mkManagedFabricPolicy = {
     defaultFabric ? {},
@@ -983,5 +1000,7 @@
       };
   };
 in {
-  inherit allowToHostProfiles fabricPolicyProfiles mkManagedFabricPolicy projectManagedFabrics;
+  inherit allowToHostProfiles fabricPolicyProfiles mkManagedFabricPolicy;
+  planManagedFabrics = managedFabrics lib.id;
+  projectManagedFabrics = managedFabrics (plan: plan.inputs);
 }
