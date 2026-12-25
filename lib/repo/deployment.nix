@@ -363,17 +363,27 @@
   byConsumer = _: uses:
     mapAttrs (_: builtins.listToAttrs) (builtins.groupBy (use: use.consumer) uses);
 
-  claimed = builtins.filter (use: use.claim != null) bindingUses;
+  soleOwner = kind: key: uses: let
+    owners = map (use: "${use.consumer}.${use.name}") uses;
+  in
+    assert require (builtins.length uses == 1) "${kind} '${key}' claimed by multiple bindings: ${builtins.concatStringsSep ", " owners}";
+      builtins.head uses;
+  # Compare string content only. Keep the original claim for the lazy index.
+  claimKey = use:
+    assert require (validation.isNonEmptyString use.claim) "${use.consumer}.${use.name}: expected a non-empty claim";
+      builtins.unsafeDiscardStringContext use.claim;
+  claims = builtins.groupBy claimKey (builtins.filter (use: use.claim != null) bindingUses);
+  claimed = attrValues (mapAttrs (soleOwner "claim") claims);
 
   # The zone identifies the writer, not a second public name. Preserve the
   # full claim for inspection and check the alias across zone boundaries.
-  publicAliases = concatMap (claim: let
-    cname = builtins.match "dns:public:[^:]+:([^:]+):CNAME" claim;
+  publicAliases = concatMap (use: let
+    cname = builtins.match "dns:public:[^:]+:([^:]+):CNAME" use.claim;
   in
     if cname == null
     then []
-    else [(validation.toLower (builtins.head cname))])
-  (uniqueStrings "exclusive claims" (map (use: use.claim) claimed));
+    else [(use // {alias = validation.toLower (builtins.head cname);})])
+  claimed;
 
   project = scope: name: target: let
     bindings = deploymentBindings."${scope}/${name}" or {};
@@ -433,8 +443,8 @@ in
   then {deployment = graph;}
   else
     builtins.deepSeq {
-      inherit deploymentBindings resources stateOwners;
-      ownership = uniqueStrings "public CNAME owners" publicAliases;
+      inherit deploymentBindings resources stateOwners claimed;
+      ownership = mapAttrs (soleOwner "public CNAME") (builtins.groupBy (use: use.alias) publicAliases);
       services = uniqueStrings "service owners" (concatMap (entry: map (name: "${entry.scope}/${name}") (entry.target.services or [])) targets);
       states = uniqueStrings "Terraform states" (concatMap (entry:
         if entry.target ? state

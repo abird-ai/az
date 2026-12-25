@@ -825,7 +825,9 @@ For the [gateway example](#route-a-host-backed-website), if the domain is
 `docs.example.test`, `config.deploymentClaimOwners."https:docs.example.test/"`
 returns `{ consumer = "production/edge"; binding = "manual"; }`. Follow that
 pair into `config.deploymentBindings` to find the origin. DNS claims include the
-zone and point to the publishing binding, not the gateway.
+zone and point to the publishing binding, not the gateway. If two bindings claim
+the same name, the error lists both targets and binding names. This includes
+public CNAMEs published from different zones.
 
 ### Bind a Garage bucket to a backup client
 
