@@ -719,7 +719,10 @@ az --json fleet plan --flake . --stack production --nix-only --status-file ../st
 - `nixos.comparison` shows the running (`current`) and persistent (`profile`)
   paths. `change` is `unchanged` only if both match the desired system,
   `change_required` if they agree on another system, `profile_drift` if they
-  disagree, or `unavailable` for missing observations or a missing profile.
+  disagree, or `unavailable` for missing observations or a missing profile. Only
+  `unavailable` includes `comparison.unavailable_reason`: `missing_host` (no row
+  for this ID), `host_unavailable` (the report couldn't observe it) or
+  `missing_profile` (the running generation is known).
 - A missing dispatcher, polling predecessor or unsettled activation blocks
   independently of path equality. Missing observations or blockers on required
   targets return nonzero with the per-target report. The plan determines which

@@ -295,9 +295,12 @@ implementation. Continue with the next unblocked change.
 84. [x] Show affected service and resource selectors in `graph --impact`. Use
         the downstream targets' scopes and honor output filters without
         selecting consumers for deployment.
-85. [ ] Explain unavailable generation comparisons in saved-status plans.
+85. [x] Explain unavailable generation comparisons in saved-status plans.
         Distinguish a missing host row, a reported unavailable host and a
         missing persistent profile without echoing report diagnostics.
+86. [ ] Map a Terraform state label and native address back to the scoped
+        resource for impact inspection. Reuse validated ownership, keep native
+        addresses outside v1 and select only whole targets.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -344,7 +347,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       previews showed readiness declarations and waves on request, kept host
       references unresolved and rejected NixOS exports. A saved host blocker
       crossed a package and an unplanned Terraform root without replacing the
-      consumer's generation facts. No package build, CLI or provider invocation.
+      consumer's generation facts. Saved comparisons distinguished missing rows,
+      unavailable hosts and missing profiles without masking a missing
+      dispatcher. No package build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. Gateways
       saw all published mounts, none for a URL. A public root requirement
       accepted a protected mount but rejected a bare URL or protected root.

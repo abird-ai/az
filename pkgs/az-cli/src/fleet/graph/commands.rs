@@ -610,7 +610,11 @@ fn print_graph(graph: Graph<'_>) {
                     .profile
                     .as_ref()
                     .map_or("unavailable", SystemGeneration::as_str);
-                println!("  saved status: {change}");
+                if let Some(reason) = comparison.unavailable_reason {
+                    println!("  saved status: {change} ({})", reason.label());
+                } else {
+                    println!("  saved status: {change}");
+                }
                 println!("  running: {current}");
                 println!("  persistent: {profile}");
                 let transition = match system.transition {

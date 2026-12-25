@@ -58,9 +58,29 @@ struct AttemptState {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum UnavailableReason {
+    MissingHost,
+    HostUnavailable,
+    MissingProfile,
+}
+
+impl UnavailableReason {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::MissingHost => "host absent from saved report",
+            Self::HostUnavailable => "host reported unavailable",
+            Self::MissingProfile => "persistent profile missing",
+        }
+    }
+}
+
+#[derive(Serialize)]
 pub(super) struct Comparison {
     pub required: bool,
     pub change: GenerationChange,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<UnavailableReason>,
     pub current: Option<SystemGeneration>,
     pub profile: Option<SystemGeneration>,
 }
@@ -125,9 +145,9 @@ impl<'a> Graph<'a> {
                         configuration == system.configuration,
                         "{id}: status configuration does not match plan"
                     );
-                    reading
+                    Some(reading)
                 }
-                None => Reading::Unavailable,
+                None => None,
             };
             let required = spec
                 .inventory
@@ -136,11 +156,19 @@ impl<'a> Graph<'a> {
             let mut comparison = Comparison {
                 required,
                 change: GenerationChange::Unavailable,
+                unavailable_reason: match &reading {
+                    None => Some(UnavailableReason::MissingHost),
+                    Some(Reading::Unavailable) => Some(UnavailableReason::HostUnavailable),
+                    Some(Reading::Observed(facts)) => facts
+                        .profile
+                        .is_none()
+                        .then_some(UnavailableReason::MissingProfile),
+                },
                 current: None,
                 profile: None,
             };
             system.transition = Transition::Unavailable;
-            if let Reading::Observed(facts) = reading {
+            if let Some(Reading::Observed(facts)) = reading {
                 let current = SystemGeneration::parse(&facts.current)
                     .with_context(|| format!("{id}: invalid running generation"))?;
                 let profile = facts
@@ -217,20 +245,46 @@ fn saved_blocker_crosses_packages_and_unplanned_roots_without_replacing_host_fac
     }
 
     // Only web was observed. Its generation still matches, but db is unavailable.
-    let web = serde_json::from_value(json!({"transition":"observed","observed":{
-        "current":generation, "profile":generation, "polling":false,
-        "missing_dispatcher":false, "attempt":null
-    }}))
-    .unwrap();
+    let web = |profile: Option<&str>, missing_dispatcher: bool| {
+        let reading = serde_json::from_value(json!({"transition":"observed","observed":{
+            "current":generation, "profile":profile, "polling":false,
+            "missing_dispatcher":missing_dispatcher, "attempt":null
+        }}))
+        .unwrap();
+        ("web".into(), ("web".into(), reading))
+    };
     graph
-        .compare_rows(&spec, BTreeMap::from([("web".into(), ("web".into(), web))]))
+        .compare_rows(&spec, BTreeMap::from([web(Some(generation), false)]))
         .unwrap();
     let nodes = json!(graph.targets);
+    assert_eq!(
+        nodes[0]["nixos"]["comparison"]["unavailable_reason"],
+        "missing_host"
+    );
     assert_eq!(nodes[1]["waiting_for"], json!(["db"]));
     assert!(nodes[2].get("waiting_for").is_none());
     assert_eq!(nodes[3]["unplanned"], true);
     assert_eq!(nodes[3]["waiting_for"], json!(["bundle"]));
     assert_eq!(nodes[4]["waiting_for"], json!(["infra"]));
     assert_eq!(nodes[4]["nixos"]["comparison"]["change"], "unchanged");
+    assert!(
+        nodes[4]["nixos"]["comparison"]
+            .get("unavailable_reason")
+            .is_none()
+    );
     assert_eq!(nodes[4]["nixos"]["transition"], "not_assessed");
+
+    let db = ("db".into(), ("db".into(), Reading::Unavailable));
+    graph
+        .compare_rows(&spec, BTreeMap::from([db, web(None, true)]))
+        .unwrap();
+    let nodes = json!(graph.targets);
+    assert_eq!(
+        nodes[0]["nixos"]["comparison"]["unavailable_reason"],
+        "host_unavailable"
+    );
+    let web = &nodes[4]["nixos"];
+    assert_eq!(web["comparison"]["unavailable_reason"], "missing_profile");
+    assert_eq!(web["comparison"]["current"], generation);
+    assert_eq!(web["transition"], "missing_dispatcher");
 }
