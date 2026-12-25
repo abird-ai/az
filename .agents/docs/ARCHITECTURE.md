@@ -220,7 +220,9 @@ checkout, not AZ.
   comparisons across attachments. Subnet-wide grants and DNS/TLS trust do not
   expand on their own. [Incus routing inputs](../../lib/stack/fabric/incus.nix)
   bind concrete segments to a local bridge and project both families into
-  existing firewall rules. The physical owner still installs routes.
+  existing firewall rules. Force IPv6 parsing during validation so policy
+  assertions report malformed subnets and overlap checks skip them. The physical
+  owner still installs routes.
 - The [service registry](../../lib/stack/registry.nix) projects each listener's
   explicit callers by address family, deduplicated in policy order.
   `clientSourceCidrForService` uses the same source calculation before

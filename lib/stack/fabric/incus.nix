@@ -198,7 +198,7 @@
       == 4
       && lib.all (decimalWithin 255) octets;
     validIpv6Address = address:
-      (builtins.tryEval (lib.network.ipv6.fromString address)).success;
+      (builtins.tryEval (builtins.deepSeq (lib.network.ipv6.fromString address) true)).success;
     validAddressForFamily = family: address: let
       parts = addressParts address;
       addressValue = builtins.head parts;

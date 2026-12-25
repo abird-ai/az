@@ -367,9 +367,12 @@ implementation. Continue with the next unblocked change.
 108. [x] Reject the same IPv6 address written differently on mirrored Incus
          fabric attachments. Preserve the declared spelling for inventory and
          machine settings and keep ownership local to the fabric.
-109. [ ] Force IPv6 parsing during Incus fabric policy validation. Reject
+109. [x] Force IPv6 parsing during Incus fabric policy validation. Reject
          malformed IPv6 addresses and prefixes through the existing policy
          assertions rather than accepting a lazy parser result.
+110. [ ] Reject explicit forwarding addresses from a disabled family in an Incus
+         fabric policy. Keep addressless rules and enabled-family projections
+         unchanged.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -518,7 +521,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       when the other family differed. Distinct fabrics kept the declared
       spelling. Offline fabric, component, deployment binding and extraction
       evaluations passed. IPv6-only stacks selected IPv6 for both services and
-      inventory and rejected explicit IPv4 choices.
+      inventory and rejected explicit IPv4 choices. Malformed IPv6 failed policy
+      assertions for interface and routed subnets, preserved prefixes and
+      forwarding rules.
 - [x] Memory budgets: component boundaries, stack assembly, deployment bindings
       and external stack and repo passed. The physical budget listed both
       stopped guests by assignment name. Only the nested budget charged the
