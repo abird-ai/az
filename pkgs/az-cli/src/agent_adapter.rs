@@ -2735,6 +2735,7 @@ impl NativeAdapter {
         resource: &str,
         operation_args: &[String],
     ) -> Result<Value> {
+        let action = az_agent::cli::parse_job_action(operation_args)?;
         let mut materialize_args = vec![
             "--json".to_owned(),
             "job".to_owned(),
@@ -2762,6 +2763,17 @@ impl NativeAdapter {
         require_job_identity(spec, job_id, transaction_id)?;
         if spec["resource"] != resource || spec["projection"] != binding {
             bail!("host-agent job {job_id:?} materialized a different resource or projection");
+        }
+        if spec["operation"] != serde_json::to_value(action.operation)? {
+            bail!("host-agent job {job_id:?} materialized a different operation");
+        }
+        if spec["expected_state"] != serde_json::to_value(action.expected_state)? {
+            bail!("host-agent job {job_id:?} materialized a different expected state");
+        }
+        if !action.data_root_plan.is_empty()
+            && spec["data_root_plan"] != serde_json::to_value(action.data_root_plan)?
+        {
+            bail!("host-agent job {job_id:?} materialized a different data-root plan");
         }
         Ok(spec.take())
     }
@@ -6045,7 +6057,9 @@ mod tests {
             "job_id": "job-1",
             "transaction_id": "move-1",
             "resource": "service:zulip",
-            "operation": {"kind": "hold"}
+            "operation": {"kind": "hold"},
+            "expected_state": "any",
+            "future_policy": {"version": 2}
         });
         let ssh = temp.path().join("ssh");
         write_executable(
@@ -6112,16 +6126,21 @@ esac
         transaction.active_job_id = Some("job-1".to_owned());
         transaction.active_step = Some("hold-source".to_owned());
         let mut adapter = NativeAdapter::load(&config_path).unwrap();
-        let error = adapter
-            .submit_profile_job_deferred(
-                "source",
-                "job-1",
-                &transaction.id,
-                "service:other",
-                &["--operation".into(), "hold".into()],
-            )
-            .unwrap_err();
-        assert!(error.to_string().contains("different resource"));
+        let refused = |resource: &str, args: &[String]| {
+            adapter
+                .submit_profile_job_deferred("source", "job-1", &transaction.id, resource, args)
+                .unwrap_err()
+                .to_string()
+        };
+        let hold = ["--operation".into(), "hold".into()];
+        assert!(refused("service:other", &hold).contains("different resource"));
+        assert!(
+            refused("service:zulip", &["--operation".into(), "release".into()])
+                .contains("different operation")
+        );
+        let mut inactive = hold.to_vec();
+        inactive.extend(["--expect".into(), "inactive".into()]);
+        assert!(refused("service:zulip", &inactive).contains("expected state"));
         assert!(!submitted.exists());
 
         let mut response = json!({"ok": true, "result": {"status": "succeeded", "spec": spec}});
@@ -6155,7 +6174,15 @@ esac
 printf '%s\n' "$*" >> '{}'
 case " $* " in
   *" job _materialize "*)
-    printf '{{"ok":true,"result":{{"spec":{{"schema_version":1,"job_id":"%s","transaction_id":"%s","resource":"%s"}}}}}}\n' "$5" "$7" "$9"
+    id=$5 transaction=$7 resource=$9
+    shift 9
+    case "$1" in
+      --operation) operation=$(printf '{{"kind":"%s"}}' "$2") ;;
+      --control-instance) operation=$(printf '{{"kind":"control_instance","request":%s}}' "$2") ;;
+      --migrate-instance) operation=$(printf '{{"kind":"migrate_instance","request":%s}}' "$2") ;;
+      *) exit 2 ;;
+    esac
+    printf '{{"ok":true,"result":{{"spec":{{"schema_version":1,"job_id":"%s","transaction_id":"%s","resource":"%s","operation":%s,"expected_state":"any"}}}}}}\n' "$id" "$transaction" "$resource" "$operation"
     ;;
   *" job submit "*)
     printf '{{"ok":true,"result":{{"job":{{"spec":%s,"status":"succeeded","result":{{"instance_control":{{"existed":true,"was_running":true,"running":false}}}}}}}}}}\n' "$(cat)"

@@ -46,11 +46,14 @@
   [manager](../../pkgs/az-cli/src/agent_adapter.rs) checks the job and child
   transaction IDs on the executor. Broker transfers use the broker host, never
   the display label or a guessed endpoint.
-- [Agent replies](../../pkgs/az-cli/src/agent_adapter.rs) bind materialized
-  policy to the requested job, transaction, resource and projection. Compare the
-  complete JSON specification on submission, retry, polling and activation
-  adoption. A mismatched job cannot supply progress or completion evidence.
-  Recovery can inspect an older policy by retained job and transaction IDs.
+- [Agent replies](../../pkgs/az-cli/src/agent_adapter.rs) must match the job,
+  transaction, resource and projection. Both ends use the
+  [same decoder](../../pkgs/az-agent/src/cli.rs) for the operation, expected
+  state and explicit data-root plan. Only the agent checks the controller
+  environment and resolves host policy. Compare the full JSON specification on
+  submission, retry, polling and activation adoption before accepting progress
+  or completion. Recovery can inspect an older policy by retained job and
+  transaction IDs.
 - [Reviewed retries](../../pkgs/az-cli/src/main.rs) bind the retained projection
   digest and the next pending action. Validate the frozen command and all
   [child journals](../../pkgs/az-cli/src/workflow_runtime.rs) before allocating

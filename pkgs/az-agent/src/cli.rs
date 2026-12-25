@@ -564,6 +564,12 @@ struct JobIntentArgs {
     resource: Option<String>,
 
     #[command(flatten)]
+    action: JobActionArgs,
+}
+
+#[derive(Debug, Parser)]
+struct JobActionArgs {
+    #[command(flatten)]
     job_operation: JobOperationArgs,
 
     /// JSON-encoded target endpoint for controller-brokered direct transfers.
@@ -2600,25 +2606,23 @@ fn run_pending_jobs(
     })
 }
 
-fn materialize_job_spec(args: JobIntentArgs, resource_manifest_path: &Path) -> Result<JobSpec> {
-    let job_id = args
-        .job_id
-        .clone()
-        .context("job intent requires --job-id")?;
-    let transaction = args
-        .transaction
-        .clone()
-        .context("job intent requires --transaction")?;
-    let projection: Option<JobProjectionBinding> = args
-        .projection
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()
-        .context("parse immutable projection binding")?;
-    let resource_id = args
-        .resource
-        .clone()
-        .context("job intent requires --resource")?;
+/// Caller-provided fields, before resolving any host policy.
+pub struct JobAction {
+    pub operation: JobOperation,
+    pub expected_state: ExpectedState,
+    pub data_root_plan: Vec<DataRootPlan>,
+}
+
+/// Decode the same operation arguments accepted by `job _materialize`.
+pub fn parse_job_action(arguments: &[String]) -> Result<JobAction> {
+    let args = JobActionArgs::try_parse_from(
+        std::iter::once("job").chain(arguments.iter().map(String::as_str)),
+    )
+    .map_err(|_| anyhow::anyhow!("invalid agent job operation arguments"))?;
+    decode_job_action(args)
+}
+
+fn decode_job_action(args: JobActionArgs) -> Result<JobAction> {
     let operation = if let Some(operation) = args.job_operation.operation {
         operation.into()
     } else if let Some(name) = args.job_operation.named_operation {
@@ -2680,9 +2684,7 @@ fn materialize_job_spec(args: JobIntentArgs, resource_manifest_path: &Path) -> R
     } else if let Some(name) = args.job_operation.deploy {
         JobOperation::Deploy { name }
     } else if let Some(request) = args.job_operation.nixbot_deploy {
-        crate::deployment::validate_controller_deploy_environment()?;
         let request = serde_json::from_str(&request).context("parse --nixbot-deploy request")?;
-        crate::deployment::validate_nixbot_deploy_request(&request)?;
         JobOperation::NixbotDeploy { request }
     } else {
         bail!("job intent requires exactly one operation selector")
@@ -2710,6 +2712,41 @@ fn materialize_job_spec(args: JobIntentArgs, resource_manifest_path: &Path) -> R
         )
     {
         bail!("--backup-source is valid only with a broker operation");
+    }
+    let data_root_plan = args
+        .data_root_plan
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .context("parse immutable data-root plan")?
+        .unwrap_or_default();
+    Ok(JobAction {
+        operation,
+        expected_state: args.expect,
+        data_root_plan,
+    })
+}
+
+fn materialize_job_spec(args: JobIntentArgs, resource_manifest_path: &Path) -> Result<JobSpec> {
+    let job_id = args.job_id.context("job intent requires --job-id")?;
+    let transaction = args
+        .transaction
+        .context("job intent requires --transaction")?;
+    let projection: Option<JobProjectionBinding> = args
+        .projection
+        .as_deref()
+        .map(serde_json::from_str)
+        .transpose()
+        .context("parse immutable projection binding")?;
+    let resource_id = args.resource.context("job intent requires --resource")?;
+    let JobAction {
+        operation,
+        expected_state,
+        mut data_root_plan,
+    } = decode_job_action(args.action)?;
+    if let JobOperation::NixbotDeploy { request } = &operation {
+        crate::deployment::validate_controller_deploy_environment()?;
+        crate::deployment::validate_nixbot_deploy_request(request)?;
     }
     let inputs = resolve_job_inputs(&operation, &resource_id, &job_id, resource_manifest_path)?;
     let nixbot_deploy = if matches!(operation, JobOperation::NixbotDeploy { .. }) {
@@ -2741,13 +2778,6 @@ fn materialize_job_spec(args: JobIntentArgs, resource_manifest_path: &Path) -> R
     } else {
         None
     };
-    let mut data_root_plan: Vec<DataRootPlan> = args
-        .data_root_plan
-        .as_deref()
-        .map(serde_json::from_str)
-        .transpose()
-        .context("parse immutable data-root plan")?
-        .unwrap_or_default();
     if data_root_plan.is_empty() {
         data_root_plan = inputs.data_root_plan;
     }
@@ -2758,7 +2788,7 @@ fn materialize_job_spec(args: JobIntentArgs, resource_manifest_path: &Path) -> R
         projection,
         resource: resource_id,
         operation,
-        expected_state: args.expect,
+        expected_state,
         services: inputs.services,
         data_paths: inputs.data_paths,
         data_root_plan,
@@ -6094,15 +6124,31 @@ exit 0
         conflicting.extend(["--transfer", "source-to-target", "--file-state", "target"]);
         assert!(Cli::try_parse_from(conflicting).is_err());
 
-        let mut broker = base.to_vec();
-        broker.extend([
+        let broker = [
             "--broker-copy",
-            r#"{"host":"source","ssh_program":"/bin/ssh","agent_program":"/bin/az-agent"}"#,
+            r#"{"host":"source","host_public_keys":["ssh-ed25519 source"],"ssh_program":"/bin/ssh","agent_program":"/bin/az-agent"}"#,
             "--target-endpoint",
-            r#"{"host":"target","ssh_program":"/bin/ssh","agent_program":"/bin/az-agent"}"#,
+            r#"{"host":"target","host_public_keys":["ssh-ed25519 target"],"ssh_program":"/bin/ssh","agent_program":"/bin/az-agent"}"#,
             "--backup-source",
-        ]);
-        Cli::try_parse_from(broker).unwrap();
+            "--data-root-plan",
+            r#"[{"name":"data","source":"/snapshot","target":"/data"}]"#,
+        ];
+        Cli::try_parse_from(base.into_iter().chain(broker)).unwrap();
+        let action = parse_job_action(&broker.map(String::from)).unwrap();
+        assert!(matches!(
+            action.operation,
+            JobOperation::BrokerCopy {
+                backup_source: true,
+                ..
+            }
+        ));
+        assert_eq!(action.data_root_plan[0].source, Path::new("/snapshot"));
+
+        let deploy =
+            parse_job_action(&["--nixbot-deploy".into(), r#"{"host":"target"}"#.into()]).unwrap();
+        assert!(
+            matches!(deploy.operation, JobOperation::NixbotDeploy {request} if request.host == "target")
+        );
 
         let mut restore = base.to_vec();
         restore.extend(["--restore", "--active-service", "user:abird:zulip.service"]);

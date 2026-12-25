@@ -80,9 +80,12 @@ implementation. Continue with the next unblocked change.
 13. [x] Bind materialized jobs to the requested job, transaction and resource.
         Verify submission, retry and status replies against that immutable
         specification before accepting progress or success.
-14. [ ] Reject a different operation or requested service state in the initial
+14. [x] Reject a different operation or requested service state in the initial
         materialization reply, even when all IDs match. Share the agent's
         operation decoder; keep policy and environment checks on the host.
+15. [ ] Preflight the same route resource that dispatch uses. Without an
+        explicit override, use the target for setup and cutover and the source
+        for rollback, even on a third executor or a shared Incus controller.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -109,10 +112,12 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
-- [x] Job replies: ten offline agent and CLI tests, CLI Clippy and workspace
-      rustfmt passed. A wrong resource blocked submission. Polling survived a
-      dropped reply but rejected success for a different operation with the same
-      IDs. No live agents.
+- [x] Job intent and replies: 14 focused offline agent and CLI tests passed.
+      Wrong resource, operation or expected state blocked submission. Unknown
+      policy fields survived submission. Polling recovered from a dropped reply
+      but rejected success for a changed operation with the same IDs. Broker,
+      Nixbot and typed instance fixtures, both crates’ Clippy checks and
+      workspace rustfmt passed. No live agents.
 - [x] Reviewed retry: ten focused tests passed, including refusal of missing
       rollback decision evidence, mismatched commands and child actions. A
       reviewed preparation left cutover pending. The initial runtime check
