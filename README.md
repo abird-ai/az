@@ -871,24 +871,31 @@ its secrets, repository identity, retention and restore verification.
 
 ### Bind a PostgreSQL database to an application host
 
-For two NixOS targets, use the
+Bind the
 [managed allocation](lib/services/postgres/README.md#resolve-a-client-connection)
-to supply the client settings for a `connect` grant:
+to one listener, for example
+`listener = { service = "postgres"; portName = "sql"; };`. For each NixOS target
+that needs the database, declare a `connect` grant:
 
 ```nix
 {
   store.provider = "data";
   store.provides.reporting = {
     kind = "postgres";
-    operations.connect."production/proxy" = {
-      identity = "grafana";
-      policy = "reports";
-      postgres = allocation.clientForService {
+    operations.connect = ab.stack.deployment.postgresGrants {
+      inherit allocation;
+      database = "reporting";
+      grants."production/proxy" = {
         client = "grafana";
-        service = "postgres";
-        portName = "sql";
-        database = "reporting";
         role = "report_reader";
+        identity = "dashboard";
+        policy = "reports";
+      };
+      grants."production/jobs" = {
+        client = "exporter";
+        role = "archiver";
+        identity = "batch";
+        policy = "archive";
       };
     };
   };
@@ -907,10 +914,10 @@ to supply the client settings for a `connect` grant:
 }
 ```
 
-The allocation checks SQL and listener admission for `grafana`. Set
-`listener = { service = "postgres"; portName = "sql"; };` on the allocation to
-fix the destination and omit those two fields from each call. The deployment
-grant names the consuming target, `production/proxy`.
+Each grant checks the client's SQL role and listener access separately. The
+helper keeps `identity` and `policy` and derives `postgres` from
+`allocation.clientForService`. To select a listener explicitly on an unbound
+allocation, call that function directly and supply the grant's `postgres` field.
 
 The optional `requiredPostgres` must match both the granted database and role.
 It can't set the host or port. Omit it to accept the pair in the grant. Inspect

@@ -3,7 +3,7 @@
   cli,
   pkgs,
 }: let
-  inherit (ab.stack.deployment) cloudflareState httpsGateway httpsRoute publicCname websiteOrigin;
+  inherit (ab.stack.deployment) cloudflareState httpsGateway httpsRoute postgresGrants publicCname websiteOrigin;
   project = directory: provider: {
     type = "terraform";
     directory = "tf/${directory}";
@@ -503,6 +503,7 @@
         databases.reporting = {
           owner = "report_owner";
           connections.reader.from.services = ["manual" "edge"];
+          connections.archiver.from.services = ["backup"];
         };
       }
     ];
@@ -538,11 +539,26 @@
           };
         };
     };
-  reportGrant."production/proxy" = {
-    identity = "manual";
-    policy = "reports";
-    postgres = allocation.clientForService (reader "manual");
-  };
+  reportGrants = overrides:
+    postgresGrants {
+      inherit allocation;
+      database = "reporting";
+      grants."production/proxy" = {
+        client = "manual";
+        role = "reader";
+        identity = "portal";
+        policy = "reports";
+      };
+      grants."platform/data" =
+        {
+          client = "backup";
+          role = "archiver";
+          identity = "exporter";
+          policy = "archive";
+        }
+        // overrides;
+    };
+  reportGrant = reportGrants {};
   reports = fold (withReports reportGrant) platform;
   reportsFor = database: role:
     pkgs.lib.recursiveUpdate (withReports reportGrant) {
@@ -754,8 +770,14 @@ in
   assert rejects (withReports {}) platform;
   assert rejects (withReports (pkgs.lib.recursiveUpdate reportGrant {"production/proxy".postgres.url = "unexpected";})) platform;
   assert (postgres.allocate reporting).clientForService (reader "manual" // sql) == reportGrant."production/proxy".postgres;
-  assert !(builtins.tryEval (allocation.clientForService (reader "backup"))).success;
-  assert !(builtins.tryEval (allocation.clientForService (reader "edge"))).success;
+  assert reportGrant."platform/data".postgres.role == "archiver";
+  assert rejects (withReports (reportGrants {role = "reader";})) platform;
+  assert rejects (withReports (reportGrants {
+    client = "edge";
+    role = "reader";
+  }))
+  platform;
+  assert rejects (withReports (reportGrants {portName = "sql";})) platform;
   # Edge is admitted to manual.web, but that is not this allocation's listener.
   assert !(builtins.tryEval (allocation.clientForService (reader "edge"
     // {

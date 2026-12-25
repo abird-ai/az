@@ -130,6 +130,27 @@ in {
   in
     builtins.mapAttrs resolve grants;
 
+  # The allocation owns the listener and checks each service's SQL role.
+  postgresGrants = {
+    allocation,
+    database,
+    grants,
+  }: let
+    inherit (validation.mk "invalid PostgreSQL grant") requireOnly;
+    resolve = target: grant: let
+      postgres = allocation.clientForService {
+        inherit database;
+        inherit (grant) client role;
+      };
+    in
+      assert requireOnly ["client" "role" "identity" "policy"] grant target;
+        builtins.seq postgres {
+          inherit (grant) identity policy;
+          inherit postgres;
+        };
+  in
+    builtins.mapAttrs resolve grants;
+
   # The edge can route this canonical website, not remap its trust boundary.
   websiteOrigin = {
     domain,

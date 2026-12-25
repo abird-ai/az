@@ -328,9 +328,12 @@ implementation. Continue with the next unblocked change.
 95. [x] Let an application require a specific database and role on a PostgreSQL
         binding. Reject a mismatched grant without constraining placement or
         changing the allocation, listener or server policy.
-96. [ ] Derive PostgreSQL connect grants for multiple targets from one database
+96. [x] Derive PostgreSQL connect grants for multiple targets from one database
         and listener-bound allocation. Resolve each service and role separately
         while keeping deployment identity and policy explicit.
+97. [ ] Let a consumer require a grant's declared identity and policy together.
+        Compare the target's own grant for the requested operation,
+        independently of website access policy or provider settings.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -360,11 +363,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 - [x] PostgreSQL compiler and deployment binding assertions passed in offline
       Nix evaluation, with formatting and lint. A co-located client without SQL
       admission and an admitted client without listener access were both
-      refused. A bound allocation rejected an otherwise admitted alternative
-      listener and agreed with the explicit lookup. A matching database and role
-      requirement preserved the graph and SSH settings. Wrong roles, wrong
-      databases, missing grants and extra client fields failed. No build or live
-      database access.
+      refused. One allocation resolved reader and archiver grants and rejected
+      listener overrides. A matching database and role requirement preserved the
+      graph and SSH settings. Wrong roles, wrong databases, missing grants and
+      extra client fields failed. No build or live database access.
 - [x] Offline graph tests, CLI Clippy and workspace rustfmt passed. Synthetic
       Nix evaluation accepted single and multi-output defaults and named `doc`,
       rejecting a foreign derivation and a default path switched to `doc`. Graph

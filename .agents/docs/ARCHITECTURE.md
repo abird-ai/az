@@ -265,7 +265,9 @@ checkout, not AZ.
   server policy. Address-based HBA rules do not identify the application. A
   separate
   [connect grant](../../README.md#bind-a-postgresql-database-to-an-application-host)
-  binds host, port, database and role to a NixOS target. A consumer's
+  binds host, port, database and role to a NixOS target.
+  `ab.stack.deployment.postgresGrants` uses one bound allocation and database
+  but resolves each target's service and role independently. A consumer's
   `requiredPostgres` checks the exact database and role without constraining
   placement. Only the host dependency enters v1, never client settings, server
   policy or credentials.
