@@ -12,6 +12,11 @@ implementation and remaining qualification work. The framework lives in
 [`pkgs/`](../../pkgs/). Consumers still use `ab = inputs.az.lib`. Keep the
 consumer's Bash re-exec path unchanged.
 
+- The managed repository launcher now serves SSH, boot sync and new move jobs. A
+  worker restart or failed deployment command after admission preserves progress
+  and requires target inspection. `job show` and `job list` distinguish the
+  unconfirmed outcome. Standing controller retry policy cannot replace that job.
+  Bash remains installed.
 - Driver errors retain the selected graph and earlier outcomes. Inspect native
   state before retrying an unconfirmed change. Cold plans name unavailable
   direct prerequisites in `waiting_for`. The CLI rechecks indirect producers
@@ -46,19 +51,27 @@ consumer's Bash re-exec path unchanged.
   through verification. Transitional and unknown service states block them. The
   [agent test](../../pkgs/az-agent/src/cli.rs) covers local recovery, not
   transport loss, managed rollout or live provider qualification.
-- **Multi-host.** Compare evaluated Incus manager declarations by controller,
-  project and actual instance name. The
+- **Multi-host.**
+  [One assignment](../../README.md#derive-incus-instances-and-fleet-hosts-together)
+  can now generate manager instances and fleet inventory. Segments share role
+  placement with endpoint and access resolution. New subnets require explicit
+  grants. Incus policy can project both families from the contract. The
   [host identity notes](ARCHITECTURE.md#host-identity) describe the offline
   adapter and the granted NixOS address binding. Live controller inventory,
   fabric equivalence and moves are not qualified.
 - **Resource compatibility.** The
   [state owner map](../../README.md#compare-existing-terraform-owners) retains
-  native addresses outside v1. A synthetic Worker, route and R2 bucket preserved
-  the existing graph and grants. This is declaration equivalence, not a
-  no-change plan against a real backend.
+  native addresses outside v1. The optional Cloudflare adapter derives Worker,
+  route, domain and R2 addresses from module declarations. This is declaration
+  equivalence, not a no-change plan against a real backend.
+  [Garage bindings](../../README.md#bind-a-garage-bucket-to-a-backup-client) use
+  the caller's registry endpoint and bucket grant. Do not move the controller
+  backup or substitute a different credential or repository.
 - **Native Nixbot.** CI and forced-command parsing share one codec. Native
   execution children require the parent's full commit; the parent alone
-  synchronizes, patches and owns cleanup. See the
+  synchronizes, patches and owns cleanup. Automated moves require concrete
+  selectors and a verified switch. A refused historical request remains readable
+  but cannot be dispatched. See the
   [native boundary](ARCHITECTURE.md#native-compatibility-boundary). The
   [ledger](../../pkgs/nixbot/tests/abird/TEST-DISPOSITION.md) covers 338 cases,
   not end-to-end acceptance. Restricted callers, sync, CI, moves, installed

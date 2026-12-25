@@ -9,6 +9,34 @@ for local execution, recovery and inspection-only route composition. Start from
 the relocated component tree and the three independent packages. Keep the public
 library, package names and consumer checkout contract stable.
 
+## Decisions to revisit
+
+- Prefer one native execution path, with Bash as the installed entry point until
+  the owner approves switching callers and later removing Bash.
+- Treat an interrupted switch or failed deployment command after admission as
+  unconfirmed, even if the child returned an exit code. Preserve the attempt;
+  require target inspection before explicit supersession. Revisit automatic
+  adoption only when target receipts can prove the result for that job. Resolve
+  open interruptions before downgrading to workers that ignore the marker.
+- Preserve the standard activation lock across hosts. A custom controller lock
+  adds a recovery guard, not a new remote path. Revisit only if the fleet needs
+  a coordinated lock migration.
+- Start with opt-in projections from existing assignments and native provider
+  declarations. Decide on consumer adoption only after comparing actual host
+  capacity, routes and backend plans. No automatic placement or state migration.
+- Keep historical subnet grants and default DNS/TLS trust on the original
+  networks. Roles follow assignment; grant new subnets explicitly. Start new
+  router policies in quarantine. Review required host and uplink access with the
+  physical owner before use.
+- Keep Garage and the current restore workflow in place. Path-style S3 client
+  settings describe a grant; verify actual backup, retention and restore before
+  considering another backend, not just SDK connectivity.
+- Keep hosted Z qualification separate from AZ implementation. Release,
+  deployment, provider access and changes to consumer pins need their own
+  approval.
+- Defer Kubernetes and Quadlet. Abird platform and Phoenix belong to other
+  owners.
+
 ## Decisions
 
 - Use the [existing graph](../../../pkgs/az-cli/src/fleet/graph.rs) for files

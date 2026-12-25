@@ -796,6 +796,112 @@ application readiness. An existing external resource can use
 Inspect `config.deploymentBindings."production/site".assets` and export
 `config.deployment` intact: the graph is **inspection-only**.
 
+### Bind a Garage bucket to a backup client
+
+A stack's `deployment = {serviceRegistry}: ...` function can request the
+caller's existing service endpoint. For a NixOS storage target and client, add
+these fields to their declarations:
+
+```nix
+{
+  store.provider = "garage";
+  store.provides.archive = {
+    kind = "bucket";
+    s3 = { bucket = "controller-backups"; region = "garage"; };
+    operations.backup."production/proxy" = {
+      identity = "backup-client";
+      policy = "verified-snapshots";
+      endpoint = serviceRegistry.clientEndpointForService {
+        client = "backup";
+        service = "garage";
+        portName = "s3";
+      };
+      scheme = "http"; # Existing private listener, not a public endpoint.
+      prefix = "controller-prod";
+      verbs = ["list" "get" "put" "delete"];
+    };
+  };
+
+  proxy.provider = "hosts";
+  proxy.bindings.archive = {
+    resource = "archive";
+    kind = "bucket";
+    provider = "garage";
+    operation = "backup";
+    verbs = ["list" "get" "put" "delete"];
+  };
+}
+```
+
+The registry checks listener access. The fold separately checks the requested
+verbs against the grant, then exposes the path-style SigV4 client settings at
+`config.deploymentBindings."production/proxy".archive.s3`. Use an explicit empty
+prefix for the bucket root. The exported graph records the host dependency, not
+S3 client settings or credentials. The application still owns its runtime
+secrets, repository identity, retention and restore verification.
+
+### Derive Incus instances and fleet hosts together
+
+Use `ab.runtime.incus.helpers.projectFleet` with an explicit target and the
+existing Incus machine options. A manager can control a remote daemon. Its
+inventory name, the Incus instance key and the actual instance name may differ.
+
+```nix
+let
+  fleet = ab.runtime.incus.helpers.projectFleet {
+    targets.east = {
+      manager = "parent";
+      controller = "compute-a";
+      fabric = contract.fabrics.east; # project = "prod";
+    };
+    instances.web = {
+      target = "east";
+      key = "site";
+      member = "frontend";
+      machine.name = "site01";
+      host.groups = ["prod"];
+    };
+  };
+in {
+  services.incus-manager = fleet.managers.parent;
+  # In the inventory, consume fleet.hosts alongside the parent host.
+}
+```
+
+Here the manager owns `prod.site`, Incus runs `site01` and the fleet selects
+`web`. Omit `host` for a machine that must stay out of fleet selection. Pass
+`reservation` instead of `member` for a reserved address. Without a fabric, keep
+the machine's existing network. The target inherits the fabric project unless
+you set `project` explicitly. You can set `family`, `parent` and `proxyJump`
+(defaults: IPv4, manager and parent).
+
+In a stack network, `segments.east = { subnetId = 3; roles = ["frontend"]; };`
+moves the role to that concrete fabric in the declarations. Role selectors
+follow the member, keeping its address ID. Omit `roles` to reserve a subnet
+without moving any guests. Existing subnet grants and default DNS/TLS trust do
+not extend to the new subnet. Use `segment = "east"` or an explicit list such as
+`segments = ["app" "east"]` on a subnet selector for one endpoint group.
+
+To project a router policy, select the attached fabrics by ID. For example,
+`app` is on the default bridge and `east` is routed through it:
+
+```nix
+let
+  incus = ab.stack.fabric.incus {inherit lib;};
+  inputs = incus.projectManagedFabrics {
+    inherit contract;
+    defaultFabric = "app";
+    routed.east = "app";
+  };
+in incus.mkManagedFabricPolicy inputs
+```
+
+Use `interfaces.<fabric> = "bridge-name"` for other local bridges. The
+projection starts with quarantine policies and emits cross-fabric grants between
+selected attachments for every enabled family. Inspect the policy assertions
+before use. The physical owner still supplies next hops, activates the firewall
+and verifies reachability.
+
 ### Compare existing Terraform owners
 
 On an existing Terraform target with a provider and explicit `state`, map
@@ -807,6 +913,24 @@ stateAddresses.assets = [
   ''module.cloudflare_platform.cloudflare_r2_bucket.bucket["assets"]''
 ];
 ```
+
+For the Cloudflare module layout, derive these lists from the existing
+declarations instead of spelling out each resource address:
+
+```nix
+let
+  state = ab.stack.deployment.cloudflareState {
+    module = "cloudflare_apps";
+    inherit workers;
+  };
+in {
+  stateAddresses.worker = state.workers.site;
+}
+```
+
+Call it separately for the storage root with its own module name and
+`r2_buckets`. Custom domains, routes and bucket attachments keep their distinct
+native keys. Neither binding values nor credentials are projected.
 
 Inspect `config.deploymentStateOwners."platform/assets"` for the target,
 provider, state and addresses. An address can belong to only one resource in
@@ -831,9 +955,10 @@ bindings."connection.host" = {
 
 The Terraform owner must offer a string output, boolean readiness and a
 `resolve` grant for that exact target. The fold keeps the NixOS configuration,
-SSH user and port. It rejects a second address, other bindings and extra runtime
-inputs on that host. Selecting the host only checks the cross-stack producer; it
-cannot apply it. See the [machine fixture](lib/tests/deployment-bindings.nix).
+SSH user and port. It rejects a second address and extra runtime inputs. An
+inspection-only bucket binding does not change the host connection. Selecting
+the host only checks the cross-stack producer; it cannot apply it. See the
+[machine fixture](lib/tests/deployment-bindings.nix).
 
 ### Route a host-backed website
 

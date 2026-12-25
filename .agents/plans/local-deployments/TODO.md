@@ -44,6 +44,32 @@ Base: `cc2f3fe`
 - Reconcile resume observations across preparation, promotion and health. Reject
   contradictory receipts and withhold partial probe output.
 
+## Local implementation
+
+Keep external qualification and installed cutovers separate from the local
+implementation. Continue with the next unblocked change.
+
+1. [x] Share move admission and preserve recovery holds and history.
+2. [x] Converge controller, worker and CLI move admission. Share the managed
+       repo launcher across SSH, sync and moves, including lock handling.
+       Installed native parity and cutover remain separate.
+3. [x] Preserve the attempt and block replay on worker restart. A standing
+       controller retry policy cannot supersede an unknown outcome.
+4. [x] M1–M2: derive Incus manager instances and inventory from one opt-in
+       assignment, preserving explicit identity and placement.
+5. [x] R1–R2: project existing Worker and R2 declarations into the ownership map
+       without changing native addresses or taking over state.
+6. [x] M3: resolve concrete segment, project, endpoints and Incus policy from
+       the same role assignments. No implicit grants to new subnets.
+7. [x] R3: bind a Garage client through its authorized registry endpoint and
+       per-consumer bucket permissions. Keep the application's credentials and
+       restore workflow out of the graph.
+8. [x] Keep post-dispatch failures distinct from preflight refusal. A lost
+       command reply or nonzero child exit does not prove no target changed.
+
+Reuse existing scenarios; run combined affected checks after related changes.
+Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
+
 ## Remaining qualification
 
 - [ ] Two-host rehearsal with real connection loss on approved isolated targets.
@@ -54,12 +80,55 @@ Base: `cc2f3fe`
 - [ ] R0: confirm Worker/R2 owners, routes and state addresses with the consumer
       owner. A no-change plan needs backend access. Do not apply or migrate
       state.
-- [ ] Installed native admission, restricted callers, move adapter and recovery
-      acceptance before any Bash cutover.
+- [ ] M3–M4: compare physical route ownership and check both families on
+      authorized isolated controllers, including denied flows and rollback.
+- [ ] R3: qualify backup, retention and verified restore with the owning
+      application before changing a bucket, adapter or credential.
+- [ ] End-to-end installed native admission, restricted callers, move adapter
+      and recovery acceptance before any Bash cutover. Worker and adapter
+      preflight alone do not qualify the installed callers.
 - [ ] Hosted Z consumer qualification before adoption. The NATS exporter stays
       in Z. No consumer pin or service transfer in this batch.
 
 ## Tests and verification
+
+### Moves and recovery after `a68c8b7`
+
+- [x] Offline CLI and agent tests and Clippy, generation, controller and Nixbot
+      module passed. An interrupted deployment retained its progress across
+      store reopen; neither daemon restart nor job retry reran it. A reopened
+      journal blocked automatic replacement but accepted an explicit new
+      attempt. Module checks retained the standard lock with a custom guard.
+- [x] Component boundaries, fabric contract, stack assembly, deployment bindings
+      and external consumer passed. Covered different guest and instance names,
+      segmented role addresses, access and Terraform ownership. Service-client
+      endpoints passed. Incus policy rendered both families for an explicit
+      subnet grant and denied an unused segment. No live routing or backend
+      plans.
+- [x] The fixture resolved a registry-authorized Garage endpoint and preserved
+      the backup repository path. Missing delete permission failed the fold. The
+      CLI selected the storage host as a prerequisite without adding an
+      application input to NixOS. No storage operations.
+- [x] In a networkless namespace the packaged agent retained exit 255 from the
+      synthetic deployment child. Identical submission did not rerun it; retry
+      was refused. Packaged CLI show and list flagged the unconfirmed outcome.
+      This was a simulated lost reply, not a real remote switch.
+- [x] Integrated publication, package contracts, extraction and external
+      runtime, services and stack checks passed. The publication sandbox
+      correctly refused native admission. Alejandra, deadnix, Statix, workspace
+      rustfmt, Markdown formatting and `git diff --check` passed.
+- [x] All eight offline package checks passed, including CLI and agent tests and
+      Clippy. Packaged worker, adapter and standalone checks passed.
+- [x] Old jobs stayed readable. Reconciliation rejected a wildcard move and ran
+      a valid one once. Automated moves rejected dry runs. Bash and Rust both
+      refused to skip a required host. Restricted CI built the requested commit
+      after the mirror advanced.
+- [x] Failed systemd queries, queued jobs and malformed receipts blocked
+      recovery. After a simulated lost veto-review reply, status allowed fresh
+      admission only. No switch replay.
+- [x] Cold acquisition and a CLI/agent upgrade without a public cache matched
+      the products and full CI request with zero builds. Missing or untrusted
+      CLI outputs stopped dispatch. Local only; no installed caller switch.
 
 ### Managed resume after `63c95ec`
 

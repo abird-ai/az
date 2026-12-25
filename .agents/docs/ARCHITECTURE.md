@@ -17,8 +17,11 @@
 - [Managed resume](../../pkgs/az-cli/src/fleet/native/transition.rs) checks each
   [receipt](../../pkgs/az-cli/src/fleet/plan.rs) against its predecessor. A
   writer may advance without changing the unit, goal, candidate, preimage or
-  promotion mode. After health succeeds, confirm the completed switch again
-  before releasing the matching lease. A separately
+  promotion mode. The [target](../../pkgs/az-cli/src/fleet/deploy.rs) rejects
+  malformed or truncated receipts. Observation, profile recovery and veto review
+  require successful systemd queries and no queued job before treating a writer
+  as idle. After health succeeds, confirm the completed switch again before
+  releasing the matching lease. A separately
   [reviewed pre-switch veto](../../pkgs/az-cli/README.md#recover-a-native-switch)
   permits only fresh admission on the unchanged preimage, never a replay or a
   success verdict.
@@ -34,6 +37,12 @@
   rejects deferred projection changes. A physical bootloader refresh still runs
   admission and requires the target, running system and persistent profile to
   agree.
+- [Durable jobs](../../pkgs/az-agent/src/job.rs) keep the wakeup until the queue
+  drains. Preserve the last progress if the worker exits. A failed switch
+  command after dispatch can mean a lost reply or a partially changed fleet.
+  Block retry and automatic supersession. Even a configured retry projection
+  needs operator review of the target before
+  `transaction resume --supersede-failed-job`.
 - [Local data jobs](../../pkgs/az-agent/src/cli.rs) derive the root plan,
   exclusions and transfers together at materialization and revalidate them from
   the current declaration. Quiesced backup, restore and wipe share the state
@@ -59,6 +68,8 @@ checkout, not AZ.
   reachability. Keep the complete export inspection-only when required.
   [Flake assembly](../../lib/flake/fleet.nix) rejects a downgraded export. State
   addresses stay in `config.deploymentStateOwners`, not CLI inputs.
+  `ab.stack.deployment.cloudflareState` projects Worker and R2 module keys
+  without exporting provider values.
 
 ### Host identity
 
@@ -70,6 +81,17 @@ checkout, not AZ.
   manager's ownership for garbage collection. The controller, project and actual
   instance name must be unique together, including stopped instances. This
   offline comparison neither schedules nor observes placement.
+- [Fleet projection](../../README.md#derive-incus-instances-and-fleet-hosts-together)
+  feeds the manager and inventory from one placement. A role has one concrete
+  [segment](../../lib/stack/fabric/mk.nix) per network; endpoints and access
+  selectors follow it. Subnet-wide grants and DNS/TLS trust do not expand on
+  their own. [Incus routing inputs](../../lib/stack/fabric/incus.nix) bind
+  concrete segments to a local bridge and project both families into existing
+  firewall rules. The physical owner still installs routes.
+- [Object storage](../../README.md#bind-a-garage-bucket-to-a-backup-client)
+  resolves a permitted service endpoint and bucket grant per client. A
+  host-backed bucket adds a prerequisite, not a runtime input. Client settings
+  stay outside v1; the application supplies credentials and restore checks.
 - [Address bindings](../../lib/repo/deployment.nix) project a granted
   `host-address` to the existing v1 `connection.host`. Switching a machine
   provider need not change the consuming NixOS identity. This is the only
@@ -77,12 +99,26 @@ checkout, not AZ.
 
 ### Native compatibility boundary
 
+- The [managed launcher](../../pkgs/nixbot/nixos-module.nix) binds SSH ingress,
+  boot sync and new controller jobs to the same mirror, host-key database and
+  repository identities. It ignores inherited lock overrides. Job recovery
+  checks the standard activation lock even when the controller also specifies a
+  custom lock. Neither changes target lock paths or the installed executable.
 - [Fleet routing](../../pkgs/az-cli/src/fleet/inventory_routing.rs) and Bash
   Nixbot use the inventory default unless a local override or explicit route
   selects another path. Summarize the selected paths using per-host
   `routing.effective`, which includes jump hosts. Never infer the transport from
   the workstation name or forward local route choices to managed execution.
 
+- [Move requests](../../pkgs/az-agent/src/deployment.rs) use one argument
+  builder for the local runner, controller and manual handoff. Host selectors
+  must be concrete, including exclusions. One Nix configuration can map only one
+  positive selector. Old jobs remain readable. Dispatch rejects invalid requests
+  and uncommitted controllers.
+- Automated moves require a verified switch. Reject inherited dry runs, disabled
+  verification, alternate goals and ambient `NIXBOT_NIX_CONFIG` rather than
+  changing intent or recording a false success. Manual handoff leaves the
+  journal pending.
 - [CI planning](../../pkgs/az-cli/src/fleet/repository.rs) and
   [forced commands](../../pkgs/az-cli/src/fleet/forced_command.rs) share an argv
   codec. Staged bytes stay on stdin, separate from host selection.
