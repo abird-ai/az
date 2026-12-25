@@ -835,6 +835,13 @@ zone and point to the publishing binding, not the gateway. If two bindings claim
 the same name, the error lists both targets and binding names. This includes
 public CNAMEs published from different zones.
 
+To trace the whole path, read
+`config.deploymentPublicRoutes."docs.example.test"`. Its `dns` and `gateway`
+entries each name a `consumer` and `binding`. The `origin` names the resource
+(`production/manual`) and its owner (`production/proxy`). A CNAME appears only
+when the target offering that hostname also binds the HTTPS route for that name.
+An alias alone doesn't imply a route or prove live DNS.
+
 ### Bind a Garage bucket to a backup client
 
 A stack's `deployment = {serviceRegistry}: ...` function can request the

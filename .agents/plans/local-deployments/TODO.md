@@ -384,9 +384,12 @@ implementation. Continue with the next unblocked change.
 114. [x] Show which declared grants have no matching direct binding. Group by
          resource and operation, naming only consumers. Do not infer live use,
          change grants or add grant data to the execution graph.
-115. [ ] Trace a public hostname from its DNS binding through the same gateway
+115. [x] Trace a public hostname from its DNS binding through the same gateway
          to the HTTPS origin. Report only connected declarations. Do not infer a
          route from an alias or change claim admission.
+116. [ ] Show which required hosts block each selected root in a saved-status
+         plan. Trace through intermediate packages and Terraform targets, keep
+         direct waiting links and exclude ordering-only paths.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -460,8 +463,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       external zone binding and all DNS aliases. Unbound grants identified the
       unused website route, database client and a second operation on the same
       external zone. Claim lookup identified the edge route and the delegated
-      zone's DNS binding. Graph-only reads named both bindings on exact claim
-      and cross-zone CNAME conflicts.
+      zone's DNS binding. Public routes traced both NixOS and Terraform gateways
+      without assigning routes to unrelated aliases. Graph-only reads named both
+      bindings on exact claim and cross-zone CNAME conflicts.
 - [x] Offline service-client, AI projection, inference and module, extraction
       and component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. Logout kept its public redirect.

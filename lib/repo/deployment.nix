@@ -417,7 +417,11 @@
     assert require (validation.isNonEmptyString use.claim) "${use.consumer}.${use.name}: expected a non-empty claim";
       builtins.unsafeDiscardStringContext use.claim;
   claims = builtins.groupBy claimKey (builtins.filter (use: use.claim != null) bindingUses);
-  claimed = attrValues (mapAttrs (soleBinding "claim") claims);
+  claimed = mapAttrs (soleBinding "claim") claims;
+  claimOwner = use: {
+    inherit (use) consumer;
+    binding = use.name;
+  };
 
   # The zone identifies the writer, not a second public name. Preserve the
   # full claim for inspection and check the alias across zone boundaries.
@@ -427,7 +431,34 @@
     if cname == null
     then []
     else [(use // {alias = validation.toLower (builtins.head cname);})])
-  claimed;
+  (attrValues claimed);
+
+  # A matching name alone does not connect a DNS publisher to a gateway.
+  publicRoute = dns: let
+    gateway = claimed."https:${dns.alias}/" or null;
+    publication = deploymentBindings.${dns.consumer}.${dns.name};
+    route = deploymentBindings.${gateway.consumer}.${gateway.name};
+  in
+    if
+      gateway
+      != null
+      && validation.isDnsName dns.alias
+      && publication.kind == "public-hostname"
+      && publication.operation == "publish"
+      && publication.owner == gateway.consumer
+      && route.kind == "https-origin"
+      && route.operation == "route"
+    then [
+      {
+        name = dns.alias;
+        value = {
+          dns = claimOwner dns;
+          gateway = claimOwner gateway;
+          origin = {inherit (route) owner resource;};
+        };
+      }
+    ]
+    else [];
 
   project = scope: name: target: let
     bindings = deploymentBindings."${scope}/${name}" or {};
@@ -494,12 +525,10 @@ in
       deploymentBindings = deploymentBindings;
       deploymentClaimOwners = builtins.listToAttrs (map (use: {
           name = use.claim;
-          value = {
-            inherit (use) consumer;
-            binding = use.name;
-          };
+          value = claimOwner use;
         })
-        claimed);
+        (attrValues claimed));
+      deploymentPublicRoutes = builtins.listToAttrs (concatMap publicRoute publicAliases);
       inherit deploymentResourceConsumers;
       deploymentUnusedGrants = builtins.listToAttrs (collect unusedGrants resources);
       deploymentStateOwners = stateOwners;

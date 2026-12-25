@@ -708,6 +708,8 @@ in
     binding = "child";
   };
   assert builtins.attrNames delegatedDns.deploymentResourceConsumers."production/gateway"."production/dns" == ["child" "parent" "www"];
+  assert builtins.attrNames delegatedDns.deploymentPublicRoutes == ["www.example.test"];
+  assert delegatedDns.deploymentPublicRoutes."www.example.test".origin.owner == "production/website";
   assert rejects (override (routes config.stacks.production.publicDomains.primary)) platform;
   assert rejects (override {edge.provides.gateway.kind = "private-address";}) platform;
   assert rejects (override {website.provides.origin.kind = "tcp";}) platform;
@@ -757,6 +759,18 @@ in
   == {
     consumer = "production/edge";
     binding = "site";
+  };
+  assert routed.deploymentPublicRoutes."www.example.test"
+  == {
+    dns = {
+      consumer = "production/dns";
+      binding = "www";
+    };
+    gateway = routed.deploymentClaimOwners."https:www.example.test/";
+    origin = {
+      owner = "production/proxy";
+      resource = "production/manual";
+    };
   };
   assert !(urlOnly.deploymentBindings."production/edge".site ? siteRoutes);
   assert routed.deploymentBindings."production/edge".site.siteRoutes == manual.routes;
