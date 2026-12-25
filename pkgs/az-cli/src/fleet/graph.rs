@@ -234,6 +234,8 @@ struct Impact<'a> {
     // Producer -> all affected targets, including other selected producers.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     by_root: DependencyLinks<'a>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    by_output: DependencyLinks<'a>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     affected_project_roots: BTreeSet<&'a str>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -617,23 +619,30 @@ impl DeploymentSpec {
         };
 
         let mut downstream: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        let mut readers: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (id, target) in &self.targets {
             for (dep, output) in target.hard_edges_with_outputs() {
                 if filter.is_none_or(|f| f.follows(dep, output)) {
                     downstream.entry(dep).or_default().push(id);
                 }
+                if from_outputs.len() > 1
+                    && roots.contains(dep.as_str())
+                    && let Some(name) = output
+                    && from_outputs.contains(name)
+                {
+                    readers.entry(name).or_default().push(id);
+                }
             }
         }
 
         // Traverse through other roots, but keep them out of the combined consumer view.
-        let mut by_root = DependencyLinks::new();
         let mut producer_links = DependencyLinks::new();
         let mut consumers = DependencyLinks::new();
-        for &root in &roots {
+        let mut trace = |root: &'a str, first: Option<&Vec<&'a str>>| {
             let mut affected = BTreeSet::new();
-            let mut pending = vec![root];
-            while let Some(producer) = pending.pop() {
-                for &id in downstream.get(producer).into_iter().flatten() {
+            let mut pending = vec![(root, first)];
+            while let Some((producer, next)) = pending.pop() {
+                for &id in next.into_iter().flatten() {
                     let links = if roots.contains(id) {
                         &mut producer_links
                     } else {
@@ -641,12 +650,32 @@ impl DeploymentSpec {
                     };
                     links.entry(id).or_default().insert(producer);
                     if id != root && affected.insert(id) {
-                        pending.push(id);
+                        pending.push((id, downstream.get(id)));
                     }
                 }
             }
-            if roots.len() > 1 {
-                by_root.insert(root, affected);
+            affected
+        };
+        let mut by_root = DependencyLinks::new();
+        let mut by_output = DependencyLinks::new();
+        for &root in &roots {
+            let all = downstream.get(root);
+            if from_outputs.len() > 1 {
+                // Only the first hop differs. Readiness gates all hard dependents.
+                let readiness = self.targets[root].readiness_output();
+                for &name in &from_outputs {
+                    let first = if Some(name) == readiness {
+                        all
+                    } else {
+                        readers.get(name)
+                    };
+                    by_output.insert(name, trace(root, first));
+                }
+            } else {
+                let affected = trace(root, all);
+                if roots.len() > 1 {
+                    by_root.insert(root, affected);
+                }
             }
         }
         let mut inputs = InputLinks::new();
@@ -683,6 +712,7 @@ impl DeploymentSpec {
             inspection_only: true,
             roots,
             by_root,
+            by_output,
             affected_project_roots: affected_roots(&self.roots),
             affected_stack_roots,
             producer_links,

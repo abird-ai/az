@@ -674,6 +674,10 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   `connection.host`), then follows all hard dependencies downstream. Selecting a
   Terraform readiness output includes every hard dependent, but doesn't list
   unrelated reads.
+- With several distinct outputs, `--impact` also lists downstream targets for
+  each export (`by_output` in JSON). A worker that requires the producer but
+  doesn't read its address can appear under `ready` alone. A site that reads the
+  address appears under both. Unused exports get empty lists.
 - Both traces name these gates separately from `inputs`. For example,
   `readiness_outputs: {"platform/edge": "ready"}` means dependents require
   `platform/edge.ready` to be true, not that it was checked. Tracing a different

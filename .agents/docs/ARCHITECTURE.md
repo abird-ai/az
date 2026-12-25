@@ -44,7 +44,9 @@
   values or grants. Repeated `--from-output` names form one set at a single
   producer. Keep only matching reads there. If the set includes readiness,
   follow every hard edge there, even a bare `requires`. Downstream links are
-  unfiltered. Selecting the producer itself does not count as reading an output.
+  unfiltered. For several exports, impact indexes first-hop readers once and
+  follows the same downstream links for each `by_output` entry. Selecting the
+  producer itself does not count as reading an output.
 - Flake plans and the artifact driver share package output selection and store
   path validation. Both implicit `out` and named outputs must carry the selected
   derivation and output in their Nix string context. Build that exact output.

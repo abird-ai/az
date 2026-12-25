@@ -578,9 +578,12 @@ implementation. Continue with the next unblocked change.
 179. [x] Group listener rules by destination fabric and host in `routeCalls`.
          Include same-fabric calls and co-located services. Require complete
          crossing assignments before exposing any host's rules.
-180. [ ] Break down `graph --impact` by output when comparing several changed
+180. [x] Break down `graph --impact` by output when comparing several changed
          exports. Show each export's downstream targets alongside the combined
          trace, distinguishing typed reads from readiness gates.
+181. [ ] Show which selected roots need each export in a multi-output
+         `graph --why` trace. Keep unused exports visible and exclude
+         ordering-only paths and the producer itself.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -615,10 +618,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 - [x] Offline graph tests, CLI Clippy and rustfmt passed. Conflicts named both
       owners without state identities. Details showed scoped imports and tied
       wave setters (`hard` vs `after`), not earlier prerequisites. Cycle reports
-      excluded blocked consumers. Both traces combined address reads and
-      readiness gates without conflating them. Impact counted the downstream
-      producer as an affected project root and reported the worker's stack root
-      for readiness but not address changes. Details attributed shared
+      excluded blocked consumers. In a combined impact trace, both the site and
+      worker depended on readiness but only the site read the address. Impact
+      counted the downstream producer as an affected project root and reported
+      the worker's stack root for readiness alone. Details attributed shared
       prerequisites to both roots and listed imports separately. Neither
       followed ordering links or counted a root as its own prerequisite.
       Nix-only previews kept host references unresolved and rejected NixOS

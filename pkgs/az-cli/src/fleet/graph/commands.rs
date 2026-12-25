@@ -773,21 +773,27 @@ fn show_impact(impact: Impact<'_>) -> Result<()> {
         return report(impact);
     }
     println!("Downstream impact (inspection only; no execution authority)");
+    let print_affected = |affected: &BTreeSet<&str>| {
+        if affected.is_empty() {
+            println!("  No downstream consumers");
+        }
+        for id in affected {
+            println!("  affects: {id}");
+        }
+    };
     for root in impact.roots {
         println!("Producer: {root}");
         if let Some(affected) = impact.by_root.get(root) {
-            if affected.is_empty() {
-                println!("  No downstream consumers");
-            }
-            for id in affected {
-                println!("  affects: {id}");
-            }
+            print_affected(affected);
         }
     }
     for name in impact.from_outputs {
         println!("From output: {name}");
+        if let Some(affected) = impact.by_output.get(name) {
+            print_affected(affected);
+        }
     }
-    if impact.by_root.is_empty() && impact.consumers.is_empty() {
+    if impact.by_root.is_empty() && impact.by_output.is_empty() && impact.consumers.is_empty() {
         println!("No downstream consumers");
     }
     for id in impact.affected_project_roots {
@@ -1493,6 +1499,13 @@ mod tests {
         let both = spec
             .impact(roots.clone(), ["address", "ready"].into())
             .unwrap();
+        assert_eq!(
+            json!(both)["by_output"],
+            json!({
+                "address": ["production/www"],
+                "ready": ["production/worker", "production/www"]
+            })
+        );
         assert_eq!(both.consumers, ready.consumers);
         assert_eq!(both.requires, ready.requires);
         assert_eq!(json!(both.inputs), downstream);
