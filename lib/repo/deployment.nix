@@ -354,7 +354,7 @@
     collect (name: binding: [
       {
         inherit consumer name;
-        inherit (binding) resource;
+        inherit (binding) resource claim;
         value = binding.operation;
       }
     ])
@@ -363,11 +363,7 @@
   byConsumer = _: uses:
     mapAttrs (_: builtins.listToAttrs) (builtins.groupBy (use: use.consumer) uses);
 
-  claims = concatMap (bindings:
-    concatMap (binding:
-      if binding.claim == null
-      then []
-      else [binding.claim]) (attrValues bindings)) (attrValues deploymentBindings);
+  claimed = builtins.filter (use: use.claim != null) bindingUses;
 
   # The zone identifies the writer, not a second public name. Preserve the
   # full claim for inspection and check the alias across zone boundaries.
@@ -377,7 +373,7 @@
     if cname == null
     then []
     else [(validation.toLower (builtins.head cname))])
-  (uniqueStrings "exclusive claims" claims);
+  (uniqueStrings "exclusive claims" (map (use: use.claim) claimed));
 
   project = scope: name: target: let
     bindings = deploymentBindings."${scope}/${name}" or {};
@@ -447,6 +443,14 @@ in
       targets);
     } {
       deploymentBindings = deploymentBindings;
+      deploymentClaimOwners = builtins.listToAttrs (map (use: {
+          name = use.claim;
+          value = {
+            inherit (use) consumer;
+            binding = use.name;
+          };
+        })
+        claimed);
       deploymentResourceConsumers = mapAttrs byConsumer (builtins.groupBy (use: use.resource) bindingUses);
       deploymentStateOwners = stateOwners;
       deploymentStateResources = mapAttrs indexAddresses resourcesByState;

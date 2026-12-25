@@ -676,6 +676,11 @@ in
   assert rejects (delegated "DOCS.team.example.test") platform;
   assert delegatedDns.deploymentBindings."production/dns".child.claim
   == "dns:public:team.example.test:blog.team.example.test:CNAME";
+  assert delegatedDns.deploymentClaimOwners."dns:public:team.example.test:blog.team.example.test:CNAME"
+  == {
+    consumer = "production/dns";
+    binding = "child";
+  };
   assert builtins.attrNames delegatedDns.deploymentResourceConsumers."production/gateway"."production/dns" == ["child" "parent" "www"];
   assert rejects (override (routes config.stacks.production.publicDomains.primary)) platform;
   assert rejects (override {edge.provides.gateway.kind = "private-address";}) platform;
@@ -722,6 +727,11 @@ in
   assert !(builtins.tryEval (protected (manualHosts // {client = "backup";})).guide).success;
   assert !(builtins.tryEval (protected (manualHosts // {policy.auth = null;}))).success;
   assert routed.deployment == hostChain;
+  assert routed.deploymentClaimOwners."https:www.example.test/"
+  == {
+    consumer = "production/edge";
+    binding = "site";
+  };
   assert !(urlOnly.deploymentBindings."production/edge".site ? siteRoutes);
   assert routed.deploymentBindings."production/edge".site.siteRoutes == manual.routes;
   assert routed.deploymentBindings."production/edge".site.sitePolicy == "staff";

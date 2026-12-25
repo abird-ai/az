@@ -821,6 +821,12 @@ returns `{ "production/site".assets = "read"; }`. Each target lists its binding
 names and requested operations. This includes direct bindings to external
 resources, not unused grants, ordinary inputs or transitive users.
 
+For the [gateway example](#route-a-host-backed-website), if the domain is
+`docs.example.test`, `config.deploymentClaimOwners."https:docs.example.test/"`
+returns `{ consumer = "production/edge"; binding = "manual"; }`. Follow that
+pair into `config.deploymentBindings` to find the origin. DNS claims include the
+zone and point to the publishing binding, not the gateway.
+
 ### Bind a Garage bucket to a backup client
 
 A stack's `deployment = {serviceRegistry}: ...` function can request the

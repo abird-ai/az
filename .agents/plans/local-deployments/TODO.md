@@ -337,9 +337,12 @@ implementation. Continue with the next unblocked change.
 98. [x] Support separate grant requirements on HTTPS route and public CNAME
         bindings through the gateway helpers. Keep route, whole-site access and
         DNS publication policies independent.
-99. [ ] Map each exclusive claim to its consuming target and binding name for
+99. [x] Map each exclusive claim to its consuming target and binding name for
         inspection. Reuse resolved bindings and retain cross-zone CNAME
         exclusivity without changing the exported graph.
+100. [ ] Name the competing bindings when exclusive claims collide. Cover exact
+         claims and public aliases across zones without exposing grant details
+         or changing which declarations are admitted.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -406,7 +409,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       grants and policy overrides failed. State and address resolved the Worker
       and R2 resource names without changing the graph or reading live state.
       Direct consumers included the external zone binding and all DNS aliases,
-      not an unused website grant.
+      not an unused website grant. Claim lookup identified the edge route and
+      the delegated zone's DNS binding.
 - [x] Offline service-client, AI projection, inference and module, extraction
       and component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. Logout kept its public redirect.

@@ -158,6 +158,9 @@ checkout, not AZ.
   graph selection, never the address. `deploymentResourceConsumers` groups
   resolved bindings by resource, consumer and binding name. It reports only the
   operation, including for external resources with no graph target.
+  `deploymentClaimOwners` maps each exact claim to the consuming target and
+  binding name. Validate full claims and cross-zone alias ownership before
+  indexing; don't infer claims from grants.
   [HTTPS gateways](../../README.md#route-a-host-backed-website) pair a route
   binding and a hostname offer for one domain. `httpsGateway` forwards
   `requiredGrant` only to `httpsRoute`. The DNS consumer sets its own
