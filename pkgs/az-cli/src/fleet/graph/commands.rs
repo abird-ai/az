@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -195,9 +196,7 @@ impl Execution {
             &self.roots.allow,
         )?;
         if let Err(error) = execution::execute(spec, &mut graph, source.as_ref(), nix, mode) {
-            for node in &mut graph.targets {
-                node.outcome.get_or_insert(Outcome::NotAttempted);
-            }
+            graph.record_stop(spec);
             if json_output() {
                 return Err(error.context(super::PartialExecution(json!(graph))));
             }
@@ -205,6 +204,31 @@ impl Execution {
             return Err(error);
         }
         show_graph(graph)
+    }
+}
+
+impl<'a> Graph<'a> {
+    fn record_stop(&mut self, spec: &'a DeploymentSpec) {
+        // In graph order, propagate known blockers only. Preflight can stop
+        // before even an independent prerequisite has been assessed.
+        let mut blocked = BTreeSet::new();
+        for node in &mut self.targets {
+            match node.outcome.get_or_insert(Outcome::NotAttempted) {
+                Outcome::Current | Outcome::Changed => continue,
+                Outcome::NotAttempted => {
+                    node.waiting_for = spec.targets[node.id]
+                        .hard_edges()
+                        .map(String::as_str)
+                        .filter(|dep| blocked.contains(dep))
+                        .collect();
+                    if node.waiting_for.is_empty() {
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+            blocked.insert(node.id);
+        }
     }
 }
 
@@ -478,9 +502,8 @@ fn report(result: impl serde::Serialize) -> Result<()> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn impact_follows_hard_edges_not_shared_prerequisites_or_ordering() {
-        let spec = DeploymentSpec::from_projection(Path::new("/absent"), json!({
+    fn scoped_spec() -> DeploymentSpec {
+        DeploymentSpec::from_projection(Path::new("/absent"), json!({
             "version": 1, "inspectionOnly": true, "roots": ["platform/dns"],
             "stacks": {
                 "platform": {"targets": {
@@ -495,7 +518,12 @@ mod tests {
                                "requires": ["platform/dns"], "after": ["www"]}
                 }}
             }
-        })).unwrap();
+        })).unwrap()
+    }
+
+    #[test]
+    fn impact_follows_hard_edges_not_shared_prerequisites_or_ordering() {
+        let spec = scoped_spec();
         let graph = spec.graph(&[], None, &[]).unwrap();
         let impact = spec.impact(graph.roots);
         assert!(impact.inspection_only);
@@ -526,6 +554,29 @@ mod tests {
             ])
             .is_err_and(|e| e.kind() == clap::error::ErrorKind::ArgumentConflict)
         );
+    }
+
+    #[test]
+    fn stopped_graph_distinguishes_blocked_consumers_from_unattempted_work() {
+        let spec = scoped_spec();
+        let roots = ["production/www".into(), "production/worker".into()];
+        let mut graph = spec.graph(&roots, None, &[]).unwrap();
+        graph.targets[0].outcome = Some(Outcome::Unconfirmed);
+        graph.record_stop(&spec);
+        let nodes = json!(graph.targets);
+        assert_eq!(nodes[0]["outcome"], "unconfirmed");
+        assert_eq!(nodes[1]["waiting_for"], json!(["platform/dns"]));
+        assert_eq!(nodes[2]["waiting_for"], json!(["platform/edge"]));
+        assert_eq!(nodes[2]["outcome"], "not_attempted");
+
+        // Edge preflight failed before DNS was assessed. Worker only orders after www.
+        let mut graph = spec.graph(&roots, None, &[]).unwrap();
+        graph.targets[1].outcome = Some(Outcome::CheckFailed);
+        graph.record_stop(&spec);
+        let nodes = json!(graph.targets);
+        assert_eq!(nodes[2]["waiting_for"], json!(["platform/edge"]));
+        assert_eq!(nodes[3]["outcome"], "not_attempted");
+        assert!(nodes[3].get("waiting_for").is_none());
     }
 
     #[test]

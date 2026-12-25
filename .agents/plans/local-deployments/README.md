@@ -91,8 +91,9 @@ library, package names and consumer checkout contract stable.
 - Preserve progress when a driver stops. A failure before a mutation and a
   change without verification call for different recovery decisions. Report what
   was observed, not live values, provider output or a reusable approval.
-- Explain which hard prerequisites block a cold plan. An ordering edge isn't a
-  readiness check. Don't plan a consumer against missing or stale inputs.
+- Explain which hard prerequisites block a cold plan or a stopped run. An
+  ordering edge isn't a readiness check. Don't plan a consumer against missing
+  or stale inputs.
 - Keep a public CNAME exclusive across parent and delegated zones. Pair HTTPS
   and DNS claims only for a same-domain gateway; preserve explicit aliases. Host
   gateways use activation dependencies, not synthetic Terraform outputs. Resolve

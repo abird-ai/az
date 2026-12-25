@@ -123,9 +123,12 @@ implementation. Continue with the next unblocked change.
 27. [x] Show which consumers depend on a selected producer in the deployment
         graph. Trace hard dependencies across scopes, not ordering-only links.
         Keep impact inspection separate from execution selection and grants.
-28. [ ] On a local driver error, distinguish unattempted consumers blocked by a
+28. [x] On a local driver error, distinguish unattempted consumers blocked by a
         hard dependency from unrelated work that simply did not run. Keep
         earlier outcomes and the original failure intact.
+29. [ ] Let a gateway require a named whole-site access policy before binding a
+        website origin. A protected mount on a public site must not satisfy that
+        requirement. Keep route grants separate from user access.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -152,10 +155,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
-- [x] Downstream impact: four offline graph and inventory tests, CLI Clippy and
-      workspace rustfmt passed. A typed cross-stack consumer was included;
-      shared prerequisites and ordering alone did not add siblings. No CLI or
-      provider invocation.
+- [x] Offline graph and inventory tests, CLI Clippy and workspace rustfmt
+      passed. The same in-memory graph covered downstream impact and partial
+      reports: an unconfirmed change blocked a typed consumer transitively;
+      preflight failure left the independent branch unattempted without a
+      spurious blocker. No CLI or provider invocation.
 - [x] Offline `extraction` and `deployment-bindings` evaluation and Nix lint
       passed. Website planning distinguished inherited access from a protected
       mount on a public site. Gateway checks covered remapped DNS, private

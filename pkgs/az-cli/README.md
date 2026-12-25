@@ -700,7 +700,10 @@ az fleet deploy --manifest az.toml --target production/site --allow build:produc
   not a fresh observation. `check_failed` stops before the target's change;
   `unconfirmed` means AZ entered the change step but could not verify success.
   Inspect the native state or receipt before retrying. `not_attempted` means
-  execution stopped before assessing that target.
+  execution stopped before assessing that target. If a known blocker prevented
+  it from running, `waiting_for` names the direct prerequisites to follow. A
+  target skipped only because execution stopped has no `waiting_for`; that does
+  not mean it is ready.
 - Set `inspectionOnly = true` at the top level of a long-form declaration for a
   comparison view. It rejects grants, planning, status and execution.
 

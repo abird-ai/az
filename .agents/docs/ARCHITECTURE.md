@@ -12,8 +12,9 @@
   and reports consumer IDs without producing executable nodes or grants.
   [Local execution](../../pkgs/az-cli/src/fleet/graph/execution.rs) rechecks
   hard ancestors in graph order before use and before committing a change. A
-  driver error preserves earlier outcomes, not output values or reusable
-  authority. Keep the
+  driver error preserves earlier outcomes and traces known blockers through hard
+  dependencies in graph order. Never infer a blocker from unassessed work alone
+  or retain output values or reusable authority. Keep the
   [local CLI contract](../../pkgs/az-cli/README.md#run-a-local-deployment)
   distinct from managed command defaults.
 - [Managed resume](../../pkgs/az-cli/src/fleet/native/transition.rs) checks each
