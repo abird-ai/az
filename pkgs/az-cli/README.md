@@ -598,6 +598,11 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   the affected bindings by consumer and input name. The trace follows `requires`
   and typed inputs transitively, never `after`. It accepts no `--allow` and does
   not select those consumers for deployment.
+- Both traces report explicit prerequisites in `requires`, keyed by consumer. If
+  `production/site` also lists `platform/dns` in `requires`, removing the `zone`
+  input alone won't remove that dependency. An unfiltered trace shows both
+  reasons. Tracing just `zone` shows only the input at that link. JSON omits an
+  empty `requires` map.
 - Impact lists each affected target's service and resource names. Here
   `selectors["production/site"]` contains `services: ["production/website"]` and
   `resources: ["production/worker"]`. Only downstream targets with selectors

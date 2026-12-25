@@ -69,6 +69,8 @@ struct SelectionReason<'a> {
     check_only: BTreeSet<&'a str>,
     dependencies: DependencyLinks<'a>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    requires: DependencyLinks<'a>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     readiness_outputs: BTreeMap<&'a str, &'a str>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     inputs: InputLinks<'a>,
@@ -134,6 +136,7 @@ impl<'a> Graph<'a> {
             from_output,
             roots,
             check_only,
+            requires: spec.traced_requires(&dependencies, filter),
             readiness_outputs: spec.traced_readiness(&dependencies, filter),
             dependencies,
             inputs,
@@ -167,6 +170,8 @@ struct Impact<'a> {
     from_output: Option<&'a str>,
     // Consumer -> direct predecessors on a path from a root.
     consumers: DependencyLinks<'a>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    requires: DependencyLinks<'a>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     readiness_outputs: BTreeMap<&'a str, &'a str>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -469,6 +474,24 @@ impl DeploymentSpec {
         })
     }
 
+    fn traced_requires<'a>(
+        &self,
+        links: &DependencyLinks<'a>,
+        filter: Option<OutputFilter<'_>>,
+    ) -> DependencyLinks<'a> {
+        let mut requires = DependencyLinks::new();
+        for (&id, via) in links {
+            let declared = &self.targets[id].requires;
+            for &dep in via {
+                // A matching input may have kept the same link in an output trace.
+                if declared.contains(dep) && filter.is_none_or(|f| f.follows(dep, None)) {
+                    requires.entry(id).or_default().insert(dep);
+                }
+            }
+        }
+        requires
+    }
+
     fn traced_readiness<'a>(
         &'a self,
         links: &DependencyLinks<'a>,
@@ -544,6 +567,7 @@ impl DeploymentSpec {
             inspection_only: true,
             roots,
             from_output,
+            requires: self.traced_requires(&consumers, filter),
             readiness_outputs: self.traced_readiness(&consumers, filter),
             consumers,
             selectors,

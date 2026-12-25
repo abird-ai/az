@@ -8,7 +8,9 @@ use serde_json::json;
 use super::execution::{self, Mode, Outcome};
 use super::flake::{Flake, Source};
 use super::manifest::{DeploymentSpec, Implementation};
-use super::{Details, Graph, Impact, InputLinks, SelectionReason, Selectors, selector_ids};
+use super::{
+    DependencyLinks, Details, Graph, Impact, InputLinks, SelectionReason, Selectors, selector_ids,
+};
 use crate::fleet::deploy::{GenerationChange, SystemGeneration};
 use crate::fleet::plan::{BlockedPlan, Transition};
 use crate::progress::json_output;
@@ -462,8 +464,13 @@ fn print_readiness(outputs: BTreeMap<&str, &str>) {
     }
 }
 
-fn print_inputs(links: &InputLinks<'_>, id: &str) {
-    if let Some(inputs) = links.get(id) {
+fn print_trace_links(id: &str, requires: &DependencyLinks<'_>, inputs: &InputLinks<'_>) {
+    if let Some(deps) = requires.get(id) {
+        for dep in deps {
+            println!("  requires: {dep}");
+        }
+    }
+    if let Some(inputs) = inputs.get(id) {
         for (name, input) in inputs {
             println!(
                 "  {name} <- {}.{} ({})",
@@ -495,7 +502,7 @@ fn show_reason(reason: SelectionReason<'_>) -> Result<()> {
         for dep in via {
             println!("{id} depends on {dep}");
         }
-        print_inputs(&reason.inputs, id);
+        print_trace_links(id, &reason.requires, &reason.inputs);
     }
     Ok(())
 }
@@ -523,7 +530,7 @@ fn show_impact(impact: Impact<'_>) -> Result<()> {
         if let Some(selectors) = impact.selectors.get(id) {
             print_selectors(selectors);
         }
-        print_inputs(&impact.inputs, id);
+        print_trace_links(id, &impact.requires, &impact.inputs);
     }
     Ok(())
 }
@@ -875,6 +882,10 @@ mod tests {
         );
         assert_eq!(reason.readiness_outputs["platform/edge"], "ready");
         assert_eq!(
+            json!(reason)["requires"],
+            json!({"platform/edge": ["platform/dns"], "production/worker": ["platform/dns"]})
+        );
+        assert_eq!(
             json!(reason.dependencies),
             json!({
                 "platform/edge": ["platform/dns"],
@@ -925,8 +936,18 @@ mod tests {
     #[test]
     fn impact_follows_hard_edges_not_shared_prerequisites_or_ordering() {
         let mut spec = scoped_spec();
+        // Removing the address binding would still leave this dependency.
+        spec.targets
+            .get_mut("production/www")
+            .unwrap()
+            .requires
+            .insert("platform/edge".into());
         let graph = spec.graph(&[], None, &[]).unwrap();
         let impact = spec.impact(graph.roots, None).unwrap();
+        assert_eq!(
+            json!(impact)["requires"]["production/www"],
+            json!(["platform/edge"])
+        );
         assert!(impact.inspection_only);
         assert_eq!(
             json!(impact)["selectors"],
@@ -965,6 +986,7 @@ mod tests {
         let address = spec.impact(roots.clone(), Some("address")).unwrap();
         assert_eq!(json!(address)["from_output"], "address");
         assert!(json!(address).get("readiness_outputs").is_none());
+        assert!(json!(address).get("requires").is_none());
         assert_eq!(
             address.selectors.keys().copied().collect::<Vec<_>>(),
             ["production/www"]
@@ -976,6 +998,7 @@ mod tests {
         );
         let ready = spec.impact(roots.clone(), Some("ready")).unwrap();
         assert!(ready.consumers.contains_key("production/worker"));
+        assert!(ready.requires["production/www"].contains("platform/edge"));
         assert_eq!(
             json!(ready)["readiness_outputs"],
             json!({"platform/edge": "ready"})

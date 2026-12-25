@@ -375,9 +375,12 @@ implementation. Continue with the next unblocked change.
          unchanged.
 111. [x] Reject unknown fields in Incus forwarding rules so a misspelled address
          selector cannot silently widen a grant. Identify the offending fields.
-112. [ ] Distinguish explicit `requires` links from typed inputs in
+112. [x] Distinguish explicit `requires` links from typed inputs in
          `graph --why` and `--impact`. Show both reasons when they share a link
          and respect output filters and readiness gates.
+113. [ ] Let website backends use a resolved private listener binding without
+         repeating registry selection. Retain the publisher's HTTP and access
+         settings. A public route grant is not a private connection grant.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -417,17 +420,18 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       named `doc`, rejecting a foreign derivation and a default path switched to
       `doc`. Graph details showed scoped bindings and waves, including imports
       and selected `after` edges. A mixed cycle excluded a blocked consumer.
-      Both traces distinguished typed inputs from readiness gates. Impact showed
-      affected selectors. Explanations traced `connection.host` and check-only
-      imports, excluding independent roots from the latter. An unused export
-      showed no imports or responsible roots. Nix-only previews showed readiness
-      declarations and waves on request, kept host references unresolved and
-      rejected NixOS exports. Only directly blocking hosts appeared in the
-      summary. Dependencies carried the blocker through a package and unplanned
-      Terraform root. Profile drift alone cleared the list and showed which
-      generation matched. Missing rows, unavailable hosts and missing profiles
-      stayed distinct without masking a missing dispatcher. No package build,
-      CLI or provider invocation.
+      Both traces separated explicit prerequisites, typed inputs and readiness
+      gates. An address trace omitted a parallel `requires` link that readiness
+      retained. Impact showed affected selectors. Explanations traced
+      `connection.host` and check-only imports, excluding independent roots from
+      the latter. An unused export showed no imports or responsible roots.
+      Nix-only previews showed readiness declarations and waves on request, kept
+      host references unresolved and rejected NixOS exports. Only directly
+      blocking hosts appeared in the summary. Dependencies carried the blocker
+      through a package and unplanned Terraform root. Profile drift alone
+      cleared the list and showed which generation matched. Missing rows,
+      unavailable hosts and missing profiles stayed distinct without masking a
+      missing dispatcher. No package build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
       matching bucket grant requirement preserved the graph; either a different
       identity or policy failed. Routing and DNS rejected mismatched grants

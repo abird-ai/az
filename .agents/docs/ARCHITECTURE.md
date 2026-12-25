@@ -24,11 +24,12 @@
   along a path. An unused output has no path and lists no imports.
   `graph --impact` finds downstream consumers across the full declaration and
   shows their scoped selectors using the same projection as `--details`. Both
-  traces report typed inputs and a separate `readiness_outputs` map only for
-  producers on traced links, never values or grants. `--from-output` filters
-  reads and gates at one producer, not downstream links. A readiness output
-  gates every hard dependent, even one without a matching input. Selecting the
-  producer itself does not count as consuming an output.
+  traces distinguish explicit `requires`, typed `inputs` and `readiness_outputs`
+  on traced links, never values or grants. A link can have multiple reasons.
+  `--from-output` filters only at the named producer. An ordinary output keeps
+  just matching reads there. A readiness output gates every hard dependent, even
+  one that only lists the producer in `requires`. Selecting the producer itself
+  does not count as consuming an output.
 - Flake plans and the artifact driver share package output selection and store
   path validation. Both implicit `out` and named outputs must carry the selected
   derivation and output in their Nix string context. Build that exact output.
