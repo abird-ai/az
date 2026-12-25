@@ -58,8 +58,42 @@
         then {}
         else {inherit requiredRoutes;}
       );
+
+  # The registry caller is independent of the deployment target and identity.
+  listenerGrants = {
+    serviceRegistry,
+    service,
+    portName,
+    grants,
+    requireFabricAccess ? null,
+  }: let
+    inherit (validation.mk "invalid listener grant") require;
+    resolve = target: grant: let
+      listener = {
+        inherit service portName;
+        inherit (grant) client;
+      };
+      checkedEndpoint = {
+        contract,
+        protocol,
+      }: let
+        trace = access.forService (listener // {inherit serviceRegistry contract protocol;});
+      in
+        assert require (!trace.missingGrant)
+        "${target}: no fabric grant from ${grant.client} (${trace.source.fabric}) to ${service}.${portName} (${trace.destination.fabric}) on ${protocol}/${toString trace.port}";
+          trace.endpoint;
+      endpoint =
+        if requireFabricAccess == null
+        then serviceRegistry.clientEndpointForService listener
+        else checkedEndpoint requireFabricAccess;
+    in
+      assert require (builtins.isAttrs grant && validation.isNonEmptyString (grant.client or null)) "${target} needs a client service";
+      assert require (!(grant ? endpoint)) "${target} cannot override the listener endpoint";
+        builtins.seq endpoint (builtins.removeAttrs grant ["client"] // {inherit endpoint;});
+  in
+    builtins.mapAttrs resolve grants;
 in {
-  inherit httpsRoute;
+  inherit httpsRoute listenerGrants;
 
   incusMemoryPlan = import ./incus-memory.nix {inherit validation;};
 
@@ -116,39 +150,30 @@ in {
       r2_buckets = builtins.mapAttrs bucket r2_buckets;
     };
 
-  # The registry caller is independent of the deployment target and identity.
-  listenerGrants = {
+  listenerAccess = {
     serviceRegistry,
     service,
     portName,
     grants,
-    requireFabricAccess ? null,
+    protocol,
+    contract ? null,
   }: let
-    inherit (validation.mk "invalid listener grant") require;
-    resolve = target: grant: let
-      listener = {
-        inherit service portName;
-        inherit (grant) client;
-      };
-      checkedEndpoint = {
-        contract,
-        protocol,
-      }: let
-        trace = access.forService (listener // {inherit serviceRegistry contract protocol;});
-      in
-        assert require (!trace.missingGrant)
-        "${target}: no fabric grant from ${grant.client} (${trace.source.fabric}) to ${service}.${portName} (${trace.destination.fabric}) on ${protocol}/${toString trace.port}";
-          trace.endpoint;
-      endpoint =
-        if requireFabricAccess == null
-        then serviceRegistry.clientEndpointForService listener
-        else checkedEndpoint requireFabricAccess;
-    in
-      assert require (builtins.isAttrs grant && validation.isNonEmptyString (grant.client or null)) "${target} needs a client service";
-      assert require (!(grant ? endpoint)) "${target} cannot override the listener endpoint";
-        builtins.seq endpoint (builtins.removeAttrs grant ["client"] // {inherit endpoint;});
+    inherit (validation.mk "invalid listener access") require;
+    resolved = listenerGrants {
+      inherit serviceRegistry service portName grants;
+      requireFabricAccess =
+        if contract == null
+        then null
+        else {inherit contract protocol;};
+    };
+    # Even a calls-only lookup must check each grant before merging clients.
+    clientFor = target: builtins.seq resolved.${target} grants.${target}.client;
+    clients = builtins.attrNames (builtins.groupBy clientFor (builtins.attrNames grants));
   in
-    builtins.mapAttrs resolve grants;
+    assert require (builtins.elem protocol ["tcp" "udp"]) "protocol must be tcp or udp"; {
+      grants = resolved;
+      clientCalls = map (client: {inherit client service portName protocol;}) clients;
+    };
 
   # The allocation owns the listener and checks each service's SQL role.
   postgresGrants = {

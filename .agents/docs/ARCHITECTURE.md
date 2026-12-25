@@ -277,8 +277,10 @@ checkout, not AZ.
   the endpoint admitted by `clientEndpointForService`. Only the rendered
   host-port pair brackets IPv6. `ab.stack.deployment.listenerGrants` calls that
   lookup per deployment target, replacing each explicit `client` with its
-  `endpoint`. The fold still validates identity, policy and operation-specific
-  fields.
+  `endpoint`. `listenerAccess` reuses these grants and checks every endpoint
+  before projecting one network call per distinct client, even if only
+  `clientCalls` is read. The fold still validates identity, policy and
+  operation-specific fields.
 - [Ingress declarations](../../lib/stack/ingress-declarations.nix) resolve a
   named client's service listener during normalization. Protected proxies and
   routes also accept an independent `edgeAuthClient` for `oauth2-proxy.http`.

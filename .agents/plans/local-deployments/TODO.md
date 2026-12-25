@@ -480,9 +480,12 @@ implementation. Continue with the next unblocked change.
 146. [x] Derive listener-side firewall sources from named calls. Group the
          admitted callers' source CIDRs by private listener, protocol and
          address family without including unrelated services.
-147. [ ] Compose deployment listener grants and named network calls from the
+147. [x] Compose deployment listener grants and named network calls from the
          same explicit callers. Keep admission and optional fabric checks shared
          without passing deployment identities into routing.
+148. [ ] Plan named calls across several Incus routers on one fabric contract.
+         Project narrow forwarding rules only for unambiguous crossings. Report
+         missing or competing attachments without choosing a live route.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -656,15 +659,15 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       the missing east attachment when narrowed. Guest coverage distinguished
       the role's reservation from both guests covered by the subnet grant.
       Service traces matched role and subnet grants and rejected a denied
-      caller. Listener and grant checks agreed. Attaching the cold fabric
-      projected the TCP grant; UDP still lacked a grant and the local caller
-      needed none. Listener-only rules narrowed a subnet grant to the SSH
-      address pair in both families and rejected incomplete crossings. Ingress
-      kept mail and OAuth2 callers separate. Named calls excluded other clients,
-      collapsed duplicate rules and rejected denied access. The preview showed
-      local and incomplete paths together; strict projection still failed.
-      Offline fabric, service, binding, component and extraction evaluations and
-      Nix lint passed.
+      caller. Two target grants produced one named call. Reading only calls
+      still rejected an ungranted UDP crossing. Attaching the cold fabric
+      projected TCP; the local caller needed no grant. Listener-only rules
+      narrowed a subnet grant to the SSH address pair in both families and
+      rejected incomplete crossings. Ingress kept mail and OAuth2 callers
+      separate. Named calls excluded other clients, collapsed duplicate rules
+      and rejected denied access. The preview showed local and incomplete paths
+      together; strict projection still failed. Offline fabric, service,
+      binding, component and extraction evaluations and Nix lint passed.
 - [x] Offline component and extraction evaluations passed. The Incus comparison
       distinguished a missing guest, a state change and extra declarations on
       another controller.

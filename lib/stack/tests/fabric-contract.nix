@@ -346,7 +346,15 @@
   withCold = pkgs.lib.recursiveUpdate router {routed.app-cold = "app";};
   webCall = client: builtins.removeAttrs (webListener "tcp") ["serviceRegistry"] // {inherit client;};
   standbyCall = webCall "standby";
-  webCalls = [standbyCall (webCall "web") standbyCall (standbyCall // {protocol = "udp";})];
+  standbyAccess = protocol: contract:
+    stackComponent.deployment.listenerAccess (webListener protocol
+      // {
+        inherit contract;
+        grants."app/probe" = caller // {client = "standby";};
+        grants."app/jobs" = caller // {client = "standby";};
+      });
+  standbyTcp = standbyAccess "tcp" split.contract;
+  webCalls = [standbyCall (webCall "web") standbyCall] ++ (standbyAccess "udp" null).clientCalls;
   callPlan = selected:
     policy.planCallAccess {
       inherit serviceRegistry;
@@ -511,6 +519,9 @@ in
   assert builtins.length (webRules withCold "tcp") == 2;
   assert callRules [(webCall "web")] == [];
   assert callRules [standbyCall standbyCall] == webRules withCold "tcp";
+  assert standbyTcp.grants."app/probe" == checkedGrant "standby" "web" "https" "tcp";
+  assert standbyTcp.clientCalls == [standbyCall];
+  assert !(builtins.tryEval (standbyAccess "udp" split.contract).clientCalls).success;
   assert map (row: row.status) (callPlan router) == ["missing-attachment" "same-fabric" "missing-grant"];
   assert builtins.head (callPlan withCold) == standbyCall // {port = 443;} // (planWeb withCold "tcp").standby;
   assert !(builtins.tryEval (callRules webCalls)).success;

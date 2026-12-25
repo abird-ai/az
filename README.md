@@ -1320,6 +1320,33 @@ fabrics. Use `"udp"` for a UDP listener. Callers on the same fabric still need
 registry admission. This checks declarations, not live routing; omit the option
 for registry admission alone.
 
+To also plan network access, pass the same grant map as `grants` to
+`listenerAccess` instead. Set `protocol` to `"tcp"` or `"udp"` and optionally
+pass `contract` to check fabric grants:
+
+```nix
+let
+  search = ab.stack.deployment.listenerAccess {
+    inherit serviceRegistry grants contract;
+    service = "search";
+    portName = "http";
+    protocol = "tcp";
+  };
+in {
+  connect = search.grants;
+  sources = serviceRegistry.clientSourcesForCalls search.clientCalls;
+  coverage = incus.planCallAccess {
+    inherit serviceRegistry router;
+    calls = search.clientCalls;
+  };
+}
+```
+
+Use `search.grants` for `operations.connect`. The calls cover **offered**
+grants, not necessarily bound targets or live traffic. Each distinct client
+appears once, without target IDs, identities or policies. Reading only the calls
+still checks every client's admission.
+
 Inspect `config.deploymentBindings."production/proxy".search.endpoint` for
 `host` and `port`. An IPv6 host is a bare address, for example
 `{ host = "fd42::20"; port = 8443; }`, not a URL or subnet. The inspection-only
