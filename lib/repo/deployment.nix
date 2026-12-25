@@ -95,6 +95,8 @@
     && require (validS3Prefix (grant.prefix or null)) "${context}: expected an explicit bucket prefix"
     && validVerbs context ["list" "get" "put" "delete"] (grant.verbs or []);
 
+  validMountPolicy = route: route ? policy && (route.policy == null || plain route.policy);
+
   # Only explicit offers export capabilities. A v1 selection label is not one.
   offer = id: owner: declaration: let
     managed = owner != null;
@@ -111,8 +113,7 @@
       && builtins.isAttrs route
       && requireOnly ["match" "policy"] route "${id}: ${path}"
       && elem (route.match or null) ["exact" "prefix"]
-      && route ? policy
-      && (route.policy == null || plain route.policy)
+      && validMountPolicy route
       && require (sitePolicy == null || route.policy == sitePolicy) "${id}: mount ${path} conflicts with the whole-site access policy";
     provider =
       if managed
@@ -242,7 +243,7 @@
     meetsRoute = path: let
       required = binding.requiredRoutes.${path};
     in
-      require (builtins.isAttrs required && plain (required.policy or null) && source.siteRoutes.${path} or null == required)
+      require (builtins.isAttrs required && validMountPolicy required && source.siteRoutes.${path} or null == required)
       "${context}: ${qualified} does not meet the required mount and access policy at ${path}";
   in
     assert require (builtins.isAttrs binding) "${context}: expected a binding";

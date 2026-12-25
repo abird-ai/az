@@ -229,8 +229,10 @@ implementation. Continue with the next unblocked change.
         ordering-only edges between selected targets.
 61. [x] Show dependency waves in `graph --details` text and JSON using the
         existing selection order. Keep execution and default output unchanged.
-62. [ ] Let a gateway require an explicitly public website mount. Match a null
+62. [x] Let a gateway require an explicitly public website mount. Match a null
         effective policy, not an omitted policy or missing route.
+63. [ ] Let a NixOS gateway require a private origin listener on its own route
+        grant. Keep the listener optional for existing routes and outside v1.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -275,10 +277,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       typed host reference intact. No package build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. Gateways
       saw all published mounts, none for a URL. Mount requirements matched exact
-      keys, modes and inherited policies. Unrequested mounts could not weaken
-      site protection; public sites could protect individual mounts. Private
-      grants kept bare IPv6 outside v1 and preserved SSH. Invalid addresses,
-      missing grants and protected alias overrides failed.
+      keys, modes and effective policies. A public mount requirement rejected a
+      protected mount. Unrequested mounts could not weaken site protection.
+      Private grants kept bare IPv6 outside v1 and preserved SSH. Invalid
+      addresses, missing grants and protected alias overrides failed.
 - [x] Offline service-client, AI projection, extraction and component-boundary
       evaluation and Nix lint passed. Website, HTTP and stream clients used
       admitted upstreams. Logout kept its public redirect. AI clients used the

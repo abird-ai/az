@@ -1186,7 +1186,9 @@ To check a specific mount with or without a whole-site requirement, set
 `requiredRoutes."/search" = { match = "exact"; policy = "staff"; };` on the same
 gateway or route. The published mount must have that exact key, match mode
 (`exact` or `prefix`) and effective policy, including inheritance. A parent
-prefix doesn't count. A URL string still works as `websiteOrigin.origin` when
+prefix doesn't count. To require a public health check, use
+`requiredRoutes."/health" = { match = "exact"; policy = null; };`. Omitting
+`policy` is invalid. A URL string still works as `websiteOrigin.origin` when
 neither check is requested.
 
 Inspect `config.deploymentBindings."production/edge".manual` for the whole-site
