@@ -56,6 +56,10 @@ library, package names and consumer checkout contract stable.
 
 ## Decisions
 
+- Treat prior cutover as writer history during rollback, not as an instruction
+  to replay preparation. Recheck the jobs even when rollback is pending. Keep
+  the durable child attempt and its error; a preparation receipt alone does not
+  prove that the target started.
 - Keep the agent protocol. On a failed job lookup, confirm absence by ID in the
   complete job list, not by matching error text. Check every target before
   changing direction. Never adopt a subset or let a failed job excuse an

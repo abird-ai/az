@@ -1107,10 +1107,11 @@ fn read_transaction_record(path: &Path, expected_id: &str) -> Result<Transaction
     Ok(record)
 }
 
-fn refresh_child_journals(store: &WorkflowStore, record: &mut TransactionRecord) -> Result<()> {
+/// Recover child progress saved before the parent could checkpoint the same step.
+pub fn refresh_child_journals(store: &WorkflowStore, record: &mut TransactionRecord) -> Result<()> {
     let child_store = store.child_store(record.id())?;
     for (item_id, child) in &mut record.items {
-        let Some(persisted) = child_store.load_optional(&child.id)? else {
+        let Some(mut persisted) = child_store.load_optional(&child.id)? else {
             continue;
         };
         if persisted.id != child.id
@@ -1124,6 +1125,12 @@ fn refresh_child_journals(store: &WorkflowStore, record: &mut TransactionRecord)
                 "persisted child journal for item {item_id:?} does not match immutable transaction intent"
             );
         }
+        // The parent can already have bound the next projection. Keep its new
+        // bindings without rebasing a durable retry onto the original job.
+        for (step, identity) in std::mem::take(&mut child.projected_job_ids) {
+            persisted.projected_job_ids.entry(step).or_insert(identity);
+        }
+        persisted.target_ever_started |= child.target_ever_started;
         *child = persisted;
     }
     Ok(())

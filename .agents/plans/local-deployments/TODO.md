@@ -95,9 +95,13 @@ implementation. Continue with the next unblocked change.
 18. [x] Distinguish absent repository activation from unreadable or in-flight
         evidence when reconciling a prior cutover before rollback. Do not let
         one missing job hide another target that may have started.
-19. [ ] Preserve rollback progress when rechecking a deployment-first cutover.
+19. [x] Preserve rollback progress when rechecking a deployment-first cutover.
         Prior target evidence must not reset a pending rollback job, rewind a
         completed rollback or erase the retained failure on resume.
+20. [ ] Check the published rollback against observed writer history before
+        source adoption or execution. A late target start must not bypass the
+        rollback receipt or reuse the pre-cutover hold epoch. Preserve rollback
+        before any writer change.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -124,6 +128,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
+- [x] Rollback resume: 54 focused offline tests, CLI Clippy and workspace
+      rustfmt passed. A synthetic late target success preserved a child-only
+      hold failure and the projected source job. A second check retained the
+      newer retry without another adoption event. Reconciling after rollback
+      left both the terminal phase and saved record unchanged.
 - [x] Prior cutover: 45 focused offline tests, CLI Clippy and workspace rustfmt
       passed. With two synthetic targets, one absent job could not hide a
       running or successful peer. Transport loss, an inconsistent job list, a

@@ -384,6 +384,11 @@ An unreadable, partial or in-flight cutover blocks rollback. Restore agent
 access or reconcile the cutover before retrying. In the same direction, missing
 or unfinished jobs still follow the normal receipt checks.
 
+On rollback resume, the manager rechecks prior target jobs without restarting
+rollback. A newly confirmed target start counts toward reverse transfer. An
+existing rollback attempt and its failure remain in the journal until the normal
+retry or completion path advances them.
+
 The inactive endpoint remains held after run or rollback. Projected
 `transaction close` persists canonical placement and a deployed closeout
 reconciler, so an older controller cannot release the final safety hold. The

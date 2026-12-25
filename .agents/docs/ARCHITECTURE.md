@@ -67,6 +67,9 @@
   ambiguous: a complete, validated job list can prove absence, never success.
   Partial or in-flight activation can resume in the same direction but cannot
   establish rollback authority. Transport and decoding errors block adoption.
+  Refresh child journals before checking prior cutover. A new observation can
+  add writer history during rollback, not reset a step or retry. Child attempts
+  survive parent refresh; keep new projection bindings and writer history.
 - [Activation receipts](../../pkgs/az-cli/src/projection.rs) use retained jobs.
   For a service stop assertion, require a successful status job with
   `expected_state: inactive` before hashing its evidence. Incus uses the typed

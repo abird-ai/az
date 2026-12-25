@@ -69,7 +69,7 @@ use az_cli::workflow_runtime::{
     begin_workflow_action, execute_workflow_action, execute_workflow_action_until,
     has_confirmed_job_failure, has_pending_close_workflow_action,
     plan_terminal_failed_run_for_prepare, plan_workflow_action, preflight_new_workflow,
-    preflight_workflow_action, supersede_failed_workflow_jobs,
+    preflight_workflow_action, refresh_child_journals, supersede_failed_workflow_jobs,
     supersede_terminal_failed_run_for_prepare, supersede_terminal_failed_workflow_jobs,
     validate_failed_workflow_jobs,
 };
@@ -7908,6 +7908,16 @@ fn adopt_repository_activation(
 ) -> Result<bool> {
     use az_cli::workflow_runtime::WorkflowPhase;
 
+    let prior_cutover = matches!(purpose, ActivationAdoption::BeforeRollback);
+    if prior_cutover {
+        if matches!(
+            record.phase,
+            WorkflowPhase::RolledBack | WorkflowPhase::Closed
+        ) {
+            return Ok(false);
+        }
+        refresh_child_journals(store, record)?;
+    }
     let desired_phase = match purpose {
         ActivationAdoption::Reconcile(phase) => phase,
         ActivationAdoption::BeforeRollback | ActivationAdoption::InterruptRun => MovePhase::Cutover,
@@ -7952,6 +7962,24 @@ fn adopt_repository_activation(
         .activation_requirement
         .as_ref()
         .context("repository activation adoption requires an activation requirement")?;
+    // A preparation receipt alone cannot identify an adopted cutover. Check
+    // the jobs first, then avoid replaying an observation already journaled.
+    if prior_cutover
+        && record
+            .activation_authorizations
+            .contains_key(&requirement.requirement_sha256)
+        && record.items.values().all(|child| {
+            child.target_ever_started && child.overridden_steps.contains("cutover:activate-target")
+        })
+    {
+        return Ok(false);
+    }
+    let rollback_started = prior_cutover
+        && (record.pending_action == Some(Action::Rollback)
+            || record.items.values().any(|child| {
+                child.pending_action == Some(Action::Rollback)
+                    || child.phase == ItemPhase::RolledBack
+            }));
     let evidence_sha256 = canonical_sha256(&evidence)?;
     // Prepared and target-active projections intentionally share one
     // activation requirement. Preserve an existing preparation receipt (or
@@ -7990,24 +8018,29 @@ fn adopt_repository_activation(
         child
             .overridden_steps
             .extend(completed.iter().map(|step| (*step).to_owned()));
-        child.pending_action = None;
-        child.active_step = None;
-        child.active_job_id = None;
-        child.last_error = None;
-        if action == Action::Cutover {
-            child.phase = ItemPhase::Prepared;
-            child.target_ever_started = true;
-        } else if matches!(child.phase, ItemPhase::Planned | ItemPhase::Setup) {
-            child.phase = ItemPhase::Seeded;
+        child.target_ever_started |= action == Action::Cutover;
+        // Late cutover evidence adds writer history, not a new action epoch.
+        if !rollback_started {
+            child.pending_action = None;
+            child.active_step = None;
+            child.active_job_id = None;
+            child.last_error = None;
+            if action == Action::Cutover {
+                child.phase = ItemPhase::Prepared;
+            } else if matches!(child.phase, ItemPhase::Planned | ItemPhase::Setup) {
+                child.phase = ItemPhase::Seeded;
+            }
         }
         child_store.save(child)?;
     }
-    if action == Action::Cutover {
-        record.phase = WorkflowPhase::Prepared;
-    } else if matches!(record.phase, WorkflowPhase::Planned | WorkflowPhase::Setup) {
-        record.phase = WorkflowPhase::Seeded;
+    if !rollback_started {
+        if action == Action::Cutover {
+            record.phase = WorkflowPhase::Prepared;
+        } else if matches!(record.phase, WorkflowPhase::Planned | WorkflowPhase::Setup) {
+            record.phase = WorkflowPhase::Seeded;
+        }
+        record.pending_action = None;
     }
-    record.pending_action = None;
     record.record_authorization_event(
         action,
         format!(
@@ -12011,6 +12044,33 @@ esac
         (directory, config)
     }
 
+    fn cutover_activation_jobs(dir: &Path, cutover: &PhaseProjection) -> Vec<(PathBuf, Value)> {
+        cutover
+            .resources
+            .iter()
+            .filter(|resource| resource.role == "target")
+            .map(|resource| {
+                let ep = &resource.endpoint;
+                let job_id = ep.activation_job_id.as_ref().unwrap();
+                let job = json!({
+                    "spec": {
+                        "schema_version": 1, "job_id": job_id,
+                        "transaction_id": ep.transaction_id, "resource": ep.resource,
+                        "projection": cutover.job_binding(ep.hold_epoch.clone()),
+                        "operation": {"kind": "activate"}, "expected_state": "any"
+                    },
+                    "status": "succeeded", "attempts": 1,
+                    "accepted_at": {"seconds": 1, "nanoseconds": 0},
+                    "result": {"release": {
+                        "resource": ep.resource, "transaction_id": ep.transaction_id,
+                        "changed": true, "held": false, "services_started": true
+                    }, "services": [], "checks": []}
+                });
+                (dir.join(format!("agent.{job_id}")), job)
+            })
+            .collect()
+    }
+
     #[test]
     fn prior_cutover_requires_reliable_absence_or_every_target_success() {
         let (dir, config) = local_adoption_test_config(None);
@@ -12036,30 +12096,7 @@ esac
         record.set_projection(rollback).unwrap();
         let store = WorkflowStore::open(dir.path().join("state")).unwrap();
         let mut adapter = NativeAdapter::from_config(config);
-        let jobs = cutover
-            .resources
-            .iter()
-            .filter(|resource| resource.role == "target")
-            .map(|resource| {
-                let ep = &resource.endpoint;
-                let job_id = ep.activation_job_id.as_ref().unwrap();
-                let job = json!({
-                    "spec": {
-                        "schema_version": 1, "job_id": job_id,
-                        "transaction_id": ep.transaction_id, "resource": ep.resource,
-                        "projection": cutover.job_binding(ep.hold_epoch.clone()),
-                        "operation": {"kind": "activate"}, "expected_state": "any"
-                    },
-                    "status": "succeeded", "attempts": 1,
-                    "accepted_at": {"seconds": 1, "nanoseconds": 0},
-                    "result": {"release": {
-                        "resource": ep.resource, "transaction_id": ep.transaction_id,
-                        "changed": true, "held": false, "services_started": true
-                    }, "services": [], "checks": []}
-                });
-                (dir.path().join(format!("agent.{job_id}")), job)
-            })
-            .collect::<Vec<_>>();
+        let jobs = cutover_activation_jobs(dir.path(), &cutover);
         let write_list = |count: usize, jobs: Value| {
             let reply =
                 json!({"ok":true,"operation":"job_list","result":{"count":count,"jobs":jobs}});
@@ -12118,6 +12155,104 @@ esac
         adopt_prior_cutover_activation(&store, &mut record, &mut adapter).unwrap();
         assert_eq!(record.activation_authorizations.len(), 1);
         assert!(record.items.values().all(|child| child.target_ever_started));
+    }
+
+    #[test]
+    fn prior_cutover_recheck_preserves_rollback_attempt_and_completion() -> Result<()> {
+        let (dir, config) = local_adoption_test_config(None);
+        let store = WorkflowStore::open(dir.path().join("state"))?;
+        let mut record =
+            TransactionRecord::new(projection_test_spec(), dir.path().join("config.json"))?;
+        let cutover = cutover_projection();
+        record.set_projection(cutover.clone())?;
+        record.phase = WorkflowPhase::Prepared;
+        record.items.get_mut("zulip").unwrap().phase = ItemPhase::Prepared;
+        begin_workflow_action(&store, &mut record, Action::Rollback)?;
+        let mut observation = MoveProjectionObservation::default();
+        let source_id = "move-lineage--zulip-rollback-activate-source-attempt-2";
+        observation.insert(
+            "zulip",
+            MoveItemObservation {
+                source_held: true,
+                target_ever_started: true,
+                source_activation_job_id: Some(source_id.into()),
+                ..Default::default()
+            },
+        );
+        record.set_projection(MoveProjector::derive_with_observation(
+            &record.spec,
+            &config,
+            MovePhase::RolledBack,
+            Some(&cutover),
+            None,
+            &observation,
+        )?)?;
+        store.save(&record)?;
+
+        // A child can fail after its last parent checkpoint, before the manager
+        // has observed the deployment-first target start.
+        let mut child = store
+            .child_store(record.id())?
+            .load(&record.items["zulip"].id)?;
+        child.pending_action = Some(Action::Rollback);
+        child.active_step = Some("hold-target".into());
+        child.active_job_id = Some(deterministic_job_id(
+            &child,
+            Action::Rollback,
+            "hold-target",
+        ));
+        child.last_error = Some("hold failed".into());
+        store.child_store(record.id())?.save(&child)?;
+        for (path, job) in cutover_activation_jobs(dir.path(), &cutover) {
+            let reply = json!({"ok":true, "operation":"job_status", "result":job});
+            fs::write(path, format!("{reply}\n"))?;
+        }
+        let mut adapter = NativeAdapter::from_config(config);
+        adopt_prior_cutover_activation(&store, &mut record, &mut adapter)?;
+        assert_eq!(record.pending_action, Some(Action::Rollback));
+        let mut adopted = store.child_store(record.id())?.load(&child.id)?;
+        assert!(adopted.target_ever_started);
+        assert_eq!(adopted.active_job_id, child.active_job_id);
+        assert_eq!(adopted.last_error, child.last_error);
+        assert_eq!(
+            deterministic_job_id(&adopted, Action::Rollback, "activate-source"),
+            source_id
+        );
+
+        // A reviewed successor may also be newer than the parent.
+        az_cli::supersede_active_job(
+            &store.child_store(record.id())?,
+            &mut adopted,
+            |_, _| Ok(()),
+        )?;
+        let mut expected = record.clone();
+        expected.items.insert("zulip".into(), adopted.clone());
+        adopt_prior_cutover_activation(&store, &mut record, &mut adapter)?;
+        assert_eq!(record, expected);
+        assert_eq!(store.child_store(record.id())?.load(&child.id)?, adopted);
+
+        record.phase = WorkflowPhase::RolledBack;
+        record.pending_action = None;
+        let done = record.items.get_mut("zulip").unwrap();
+        done.phase = ItemPhase::RolledBack;
+        done.pending_action = None;
+        done.active_step = None;
+        done.active_job_id = None;
+        store
+            .child_store(record.id())?
+            .save(&record.items["zulip"])?;
+        store.save(&record)?;
+        let completed = record.clone();
+        reconcile_projected_runtime(
+            &store,
+            &mut record,
+            MovePhase::RolledBack,
+            vec![],
+            &mut adapter,
+        )?;
+        assert_eq!(record, completed);
+        assert_eq!(store.load(record.id())?, completed);
+        Ok(())
     }
 
     #[test]
