@@ -196,7 +196,10 @@
   };
   redirectVhosts = nginx.redirectVhostsFromDeclarations base declared.http.redirects;
   staticSites = nginx.staticSitesFromDeclarations ipv6 declared.http.staticSites;
-  staticCalls = ab.stack.ingress.clientCalls (ab.stack.ingress.normalize {http.staticSites = declared.http.staticSites;});
+  mounted = declare {http.staticSites.help = builtins.removeAttrs declared.http.staticSites.help ["hostNames"];};
+  mountedSites = nginx.staticSitesFromDeclarations ipv6 mounted.http.staticSites;
+  mountedConfig = nginx.renderServers {staticSites = mountedSites;};
+  staticCalls = ab.stack.ingress.clientCalls mounted;
   split = ab.stack.ingress.splitByServerNames base.domains.mail {
     http = {
       inherit staticSites;
@@ -419,7 +422,10 @@ in
   ];
   assert fails (declare {http.staticSites.help = declared.http.staticSites.help // {edgeAuthClient = "denied";};});
   assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" httpConfig && pkgs.lib.hasInfix "proxy_set_header Host help.example.test;" httpConfig;
-  assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" (nginx.renderServers {staticSites = helpSplit.rest.staticSites;});
+  assert mountedConfig == nginx.renderServers {staticSites = helpSplit.rest.staticSites;};
+  assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" mountedConfig;
+  assert nginx.staticSiteComposeOverride mountedSites == nginx.staticSiteComposeOverride staticSites;
+  assert fails (declare {http.staticSites.help = {inherit (declared.http.staticSites.help) file;};});
   assert pkgs.lib.hasInfix "proxy_set_header X-Forwarded-Host mail.example.test;" mailConfig;
   assert builtins.all (pkgs.lib.hasInfix "proxy_pass http://[fd42::62]:4180;") [httpConfig mailConfig];
   assert fails (nginx.redirectVhostsFromDeclarations base (pkgs.lib.recursiveUpdate declared.http.redirects {legacy.to.path = "/$host";}));

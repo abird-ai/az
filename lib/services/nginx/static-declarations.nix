@@ -7,8 +7,12 @@
 }: serviceRegistry: declarations: let
   inherit (pkgs) lib;
   composer = ingressComposerFor serviceRegistry;
-  hosts = names:
-    assert lib.assertMsg (names != [] && lib.all isDnsName names) "nginx static site requires DNS hostnames";
+  hosts = domain: literals: let
+    group = lib.optionals (domain != null) serviceRegistry.domains.${domain};
+    names = group ++ literals;
+  in
+    assert lib.assertMsg (domain == null || group != []) "nginx static site domain group is empty";
+    assert lib.assertMsg (lib.all isDnsName names) "nginx static site requires DNS hostnames";
       lib.unique (map lib.toLower names);
   route = {
     domain,
@@ -21,7 +25,7 @@
       map (serverName: {
         inherit serverName;
         path = prefix;
-      }) (hosts serviceRegistry.domains.${domain});
+      }) (hosts domain []);
   # Only the site directory is mounted. Store symlinks would escape that mount.
   install = {
     path,
@@ -31,23 +35,25 @@
   in ''install -Dm444 -T ${source} "$out"/${lib.escapeShellArg path}'';
   site = name: declaration: let
     files = declaration.files or [declaration.file];
-    serverNames = hosts (
-      lib.optionals (declaration ? domain) serviceRegistry.domains.${declaration.domain}
-      ++ (declaration.hostNames or [])
-    );
+    serverNames = hosts (declaration.domain or null) (declaration.hostNames or []);
+    routes = lib.concatMap route (declaration.routes or []);
+    primaryHost =
+      if serverNames == []
+      then (builtins.head routes).serverName
+      else builtins.head serverNames;
   in
     assert lib.assertMsg (paths.isName name) "invalid nginx static site name: ${name}";
     assert lib.assertMsg (lib.all (file: paths.isRepositoryPath file.path) files) "nginx static site ${name} requires relative file paths";
+    assert lib.assertMsg (serverNames != [] || routes != []) "nginx static site ${name} needs a root or route";
       mkStaticSite {
-        inherit serverNames;
+        inherit serverNames routes;
         authRequest =
           if declaration ? edgeAuthClient
           then
             (composer.withEdgeAuthClient declaration.edgeAuthClient).mkEdgeAuth null
-            // {publicOrigin = "https://${builtins.head serverNames}";}
+            // {publicOrigin = "https://${primaryHost}";}
           else null;
         rootPath = pkgs.runCommand "nginx-static-${name}" {} (lib.concatMapStringsSep "\n" install files);
-        routes = lib.concatMap route (declaration.routes or []);
       };
 in
   lib.mapAttrs site declarations

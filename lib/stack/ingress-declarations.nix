@@ -279,11 +279,11 @@
       routes = declaration.routes or [];
     in
       assert require (domain == null || validDomain domain) "static site ${name} references an unknown domain group";
-      assert require (domain != null || hostNames != []) "static site ${name} must declare a domain or hostNames";
       assert require (hasFile != hasFiles) "static site ${name} must declare exactly one of file or files";
       assert require (!hasFiles || builtins.isList declaration.files) "static site ${name} files must be a list";
       assert require (!hasFiles || filePaths != []) "static site ${name} files must not be empty";
       assert require (builtins.isList routes) "static site ${name} routes must be a list";
+      assert require (domain != null || hostNames != [] || routes != []) "static site ${name} must declare a domain, hostNames or routes";
         (
           if hasFile
           then {file = normalizeStaticFile name declaration.file;}

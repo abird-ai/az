@@ -510,9 +510,12 @@ implementation. Continue with the next unblocked change.
 156. [x] Export the selected graph as Graphviz DOT for dependency review.
          Distinguish roots, imports, hard dependencies and ordering-only links
          without exporting connection values or invoking a renderer.
-157. [ ] Serve declared static files under existing domain paths without a
+157. [x] Serve declared static files under existing domain paths without a
          separate root hostname. Keep optional sign-in and the read-only mount
          on those paths without publishing a standalone site.
+158. [ ] Preserve distinct static mounts when path or hostname punctuation would
+         give them the same nginx route key or rate-limit zone. Keep identity
+         stable across hostname splits.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -625,8 +628,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       URL and rejected a variable path. Both splitters kept the help root off
       the mail host and its `/help/` alias off the help host, sharing one
       read-only mount. Both required sign-in through the admitted IPv6 listener
-      with their own callback host. The site alone projected only the OAuth2
-      call and rejected a denied caller. No build or live traffic.
+      with their own callback host. Declaring only the mount produced the same
+      protected route and volume, projected only the OAuth2 call and required a
+      serving path. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

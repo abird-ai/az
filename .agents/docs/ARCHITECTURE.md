@@ -320,15 +320,17 @@ checkout, not AZ.
   upstream port independently of the public listener. Only the dependency enters
   v1, never the endpoint or a public claim.
 - [Static declarations](../../lib/services/nginx/static-declarations.nix)
-  resolve root hosts and extra route groups into `mkStaticSite`. Copy public
-  text files into one store directory per site. Only that directory is mounted
-  read-only at `/srv/<name>`; links to other store paths would break. Stack
-  profiles and nginx [split sites](../../lib/core/split-static-sites.nix) by
-  root group and individual route hostname. A route-only partition has no root
-  hosts but retains the mount and access policy. A site's `edgeAuthClient` adds
-  only an OAuth2 call. nginx compares callbacks on the serving hostname so a
-  mounted site can share the proxy's callback without relaxing upstream, port or
-  policy checks.
+  resolve root hosts, path mounts or both into `mkStaticSite`. For a site with
+  only mounts, leave `serverNames` empty and use the first route host as the
+  OAuth2 fallback. Copy public text files into one store directory per site.
+  Only that directory is mounted read-only at `/srv/<name>`; links to other
+  store paths would break. Stack profiles and nginx
+  [split sites](../../lib/core/split-static-sites.nix) by root group and
+  individual route hostname. A route-only partition has no root hosts but
+  retains the mount and access policy. A site's `edgeAuthClient` adds only an
+  OAuth2 call. nginx compares callbacks on the serving hostname so a mounted
+  site can share the proxy's callback without relaxing upstream, port or policy
+  checks.
 - `nginx.redirectVhostsFromDeclarations` uses the source domain group and
   `urlPublicFor` for the target. Only a literal path enters the nginx return
   directive; the renderer appends the query. No private service call.

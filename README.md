@@ -1472,7 +1472,8 @@ ingress.declarations.http.staticSites.help = {
 
 Use `domain` to serve the site on a registry domain group, `hostNames` for
 literal names, or both. The route also serves these files under `/help/` on
-every hostname in the `mail` group.
+every hostname in the `mail` group. To serve **only** those paths, omit both
+root fields and keep `routes`. The files won't take over `/` on the mail host.
 
 The site adds no access policy by default. To require sign-in on the root and
 every mount, set `edgeAuthClient = "edge";` on `help`. The registry must admit
