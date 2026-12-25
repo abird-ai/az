@@ -539,9 +539,12 @@ implementation. Continue with the next unblocked change.
 166. [x] Compose one nginx ingress model from normalized stack declarations.
          Reuse the HTTP, static, redirect and stream adapters. Keep the model
          usable for hostname splits and reject unsupported entries.
-167. [ ] Stream requests and responses independently on declared HTTP proxies
+167. [x] Stream requests and responses independently on declared HTTP proxies
          and routes. Resolve named upload and OAuth2 body limits so the auth
          subrequest doesn't inadvertently block allowed uploads.
+168. [ ] Apply named read/send timeouts and response header buffer sizes to
+         declared proxies and routes. Keep streaming and authentication
+         independent of upstream timing.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -653,20 +656,17 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       mapped on 587 with SNI, keeping upstream 10026. UDP defaulted to 10026.
       Dedicated TCP skipped preread; shared SNI used one fallback and rejected
       two. Protected aliases rendered their own Host and verified TLS name; the
-      HTTP alias used a separate OAuth2 caller. The mail proxy and inbox route
-      retained IPv6 OAuth2 and private cache headers with both logs off. The
-      public route kept the app listener without OAuth2. Same-host and public
-      mail redirects kept the query and rejected network paths and variables,
-      respectively. Both splitters kept the help root off the mail host and its
-      `/help/` alias off the help host, sharing one read-only mount. Both
-      required sign-in through the admitted IPv6 listener with their own
-      callback host. Mount-only sign-in kept the root and a sibling public and
-      projected one OAuth2 call. Denied callers, shared site/route policies and
-      duplicate authenticated mounts failed. SPA fallbacks used `/start.html`
-      and `/help/start.html`, with 404 configured for asset misses. The package
-      retained its read-only volume and Nix context. Mixed sources, host paths
-      and variable indexes failed. Both `/help.v1/` and `/help_v1/` survived the
-      split. No build or live traffic.
+      HTTP alias used a separate OAuth2 caller. The mail proxy streamed requests
+      and the inbox route streamed responses in rendered config. Upload limits
+      of 2m and 16m shared a 16m IPv6 OAuth2 check. Both kept private cache
+      headers with logs off. Same-host and public mail redirects preserved
+      queries. The public route kept only the app listener.
+- [x] The same evaluation split static roots and mounts with distinct callback
+      hosts, preserving `/help.v1/` and `/help_v1/`, read-only volume and store
+      context. Mount-only sign-in left siblings public. Denied callers, mixed
+      policies and duplicate authenticated mounts failed. SPA fallback used
+      `/start.html` and `/help/start.html`, with 404 for missing assets. No
+      build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

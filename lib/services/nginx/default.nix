@@ -205,6 +205,8 @@
         description = "Optional nginx proxy_send_timeout override for long-running upstream requests.";
       };
 
+      inherit (routeOptions) proxyRequestBuffering;
+
       clientMaxBodySize = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;
@@ -1763,6 +1765,7 @@
         proxyBuffering = proxy.proxyBuffering or null;
         proxyReadTimeout = proxy.proxyReadTimeout or null;
         proxySendTimeout = proxy.proxySendTimeout or null;
+        proxyRequestBuffering = proxy.proxyRequestBuffering or null;
         clientMaxBodySize = proxy.clientMaxBodySize or null;
         proxyCookiePath = proxy.proxyCookiePath or null;
         proxyRedirects = proxy.proxyRedirects or [];

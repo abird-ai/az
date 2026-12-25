@@ -17,6 +17,10 @@
         weight = 0;
       };
     };
+    limits.httpReqBodyLimits = {
+      message = "2m";
+      upload = "16m";
+    };
     dnsRouteDomains = [];
     domains = ab.stack.registry.mkDomains {
       mail = ["mail.example.test"];
@@ -149,6 +153,8 @@
   };
   inboxRoute = pkgs.lib.recursiveUpdate protectedMail {
     path = "/inbox";
+    requestBody.maxSize = "upload";
+    response.buffering = "stream";
     policy.authCache = "no-cache";
     policy.referrer = "upstream";
   };
@@ -318,7 +324,11 @@
       http.proxies.mail =
         protectedMail
         // {
-          inherit (routes.inbox) policy;
+          policy = routes.inbox.policy // {authBodyLimit = "upload";};
+          requestBody = {
+            maxSize = "message";
+            buffering = "stream";
+          };
           accessLog = false;
           errorLog = false;
           rootRedirect = {
@@ -542,6 +552,10 @@ in
   assert pkgs.lib.hasInfix "location ^~ /inbox/" inboxConfig && pkgs.lib.hasInfix "server 10.10.30.60:8443;" inboxConfig;
   assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" inboxConfig && pkgs.lib.hasInfix "proxy_pass http://[fd42::62]:4180;" inboxConfig;
   assert pkgs.lib.hasInfix "no-cache, private" inboxConfig && inboxProxy.responseHeaders == declaredInbox.responseHeaders;
+  assert inboxProxy.authRequest.clientMaxBodySize == "16m" && declaredInbox.authRequest == inboxProxy.authRequest;
+  assert pkgs.lib.hasInfix "client_max_body_size 2m;" inboxConfig && pkgs.lib.hasInfix "client_max_body_size 16m;" inboxConfig;
+  assert pkgs.lib.hasInfix "proxy_request_buffering off;" inboxConfig && pkgs.lib.hasInfix "proxy_buffering off;" inboxConfig;
+  assert !(inboxProxy ? proxyBuffering) && !(declaredInbox ? proxyRequestBuffering);
   assert pkgs.lib.hasInfix "return 308 /inbox/$is_args$args;" inboxConfig;
   assert pkgs.lib.hasInfix "access_log off;" inboxConfig && pkgs.lib.hasInfix "error_log /dev/null;" inboxConfig;
   assert fails (declaredMail "//outside.example.test");

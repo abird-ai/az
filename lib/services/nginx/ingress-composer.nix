@@ -230,8 +230,16 @@ rec {
       assert edgeAuthClient == null || edgeAuthClient == client || throw "Conflicting edge authentication clients";
         withEdgeAuthClient client;
 
-    declaredHttpPolicy = caller: {
+    bodyLimit = profile: let
+      size = registry.limits.httpReqBodyLimits.${profile} or null;
+    in
+      assert builtins.isString size
+      && builtins.match "[0-9]+[kKmMgG]?" size != null
+      || throw "Expected a literal nginx body size for ${profile}"; size;
+
+    declaredHttpPolicy = caller: uploadLimit: {
       auth,
+      authBodyLimit ? null,
       authCache ? null,
       csp,
       rateLimit,
@@ -243,11 +251,16 @@ rec {
         else (declaredEdgeClient caller).mkEdgeAuth;
     in
       assert builtins.elem auth [null "edge"] || throw "Unsupported declared HTTP authentication";
-      assert auth == "edge" || (caller == null && authCache == null) || throw "An OAuth2 caller or cache policy requires edge authentication";
+      assert auth == "edge" || (caller == null && authCache == null && authBodyLimit == null) || throw "OAuth2 settings require edge authentication";
         withEdgeAuthCachePolicy {
           authRequest =
             if auth == "edge"
-            then makeAuth null
+            then
+              makeAuth (
+                if authBodyLimit == null
+                then uploadLimit
+                else bodyLimit authBodyLimit
+              )
             else null;
           edgeAuthCachePolicy =
             if authCache == null
@@ -263,26 +276,41 @@ rec {
       != null
       && lib.all (part: !(builtins.elem part ["" "." ".."])) (lib.splitString "/" (lib.removePrefix "/" prefix));
 
-    # Closed arguments: never discard a declared match, upstream or policy override.
-    mkDeclaredServiceProxy = {
-      accessLog ? true,
+    # After removing proxy/route fields, reject any unsupported overrides here.
+    declaredServiceArgs = {
       client ? null,
       domain,
       edgeAuthClient ? null,
-      errorLog ? true,
       policy,
       port,
-      rootRedirect,
+      requestBody ? {},
+      response ? {},
       service,
     }: let
-      args =
-        {
-          inherit client;
-          serviceName = service;
-          hostGroup = domain;
-          portName = port;
-        }
-        // declaredHttpPolicy edgeAuthClient policy;
+      clientMaxBodySize =
+        if (requestBody.maxSize or null) == null
+        then null
+        else bodyLimit requestBody.maxSize;
+      streaming =
+        optional ((requestBody.buffering or null) == "stream") {proxyRequestBuffering = false;}
+        // optional ((response.buffering or null) == "stream") {proxyBuffering = false;};
+    in
+      withExtra (declaredHttpPolicy edgeAuthClient clientMaxBodySize policy) streaming
+      // {
+        inherit client clientMaxBodySize;
+        serviceName = service;
+        hostGroup = domain;
+        portName = port;
+      };
+
+    mkDeclaredServiceProxy = proxy @ {
+      accessLog ? true,
+      domain,
+      errorLog ? true,
+      rootRedirect,
+      ...
+    }: let
+      args = declaredServiceArgs (without proxy ["accessLog" "errorLog" "rootRedirect"]);
     in
       assert registry.domains.${domain} != [] || throw "A declared service proxy needs at least one hostname";
       assert rootRedirect
@@ -294,31 +322,22 @@ rec {
       || throw "Expected a literal non-root redirect on the same host";
         mkServiceProxy (withExtra args {inherit accessLog errorLog rootRedirect;});
 
-    mkDeclaredServiceRoute = {
-      client ? null,
+    mkDeclaredServiceRoute = route @ {
       domain,
-      edgeAuthClient ? null,
       logout,
       path,
       policy,
-      port,
-      service,
       target,
+      ...
     }: let
+      args = declaredServiceArgs (without route ["logout" "path" "target"]);
       prefix = lib.removeSuffix "/" path;
     in
       assert target == "service" && logout == null || throw "Expected a service route without a logout chain";
       assert builtins.length registry.domains.${domain} == 1 || throw "A declared service route needs one hostname";
       assert literalPrefix prefix || throw "Expected a literal non-root service route path";
       assert policy.auth != "edge" || (prefix != "/oauth2" && !lib.hasPrefix "/oauth2/" prefix) || throw "The renderer owns the OAuth2 callback path";
-        mkServiceRoute ({
-            inherit client;
-            serviceName = service;
-            hostGroup = domain;
-            portName = port;
-            path = prefix;
-          }
-          // declaredHttpPolicy edgeAuthClient policy);
+        mkServiceRoute (args // {path = prefix;});
 
     # Only the fixed protectedServices profile, not arbitrary HTTP declarations.
     mkProtectedAliasProxy = {

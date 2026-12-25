@@ -1607,7 +1607,18 @@ policy, including rate limits. Set `policy.csp` or `policy.referrer` to
 `"upstream"` to let the application supply that header. With edge auth,
 `policy.authCache = "no-cache";` requests revalidation. nginx already serves
 `/oauth2/`; don't add a callback route. Use the lower-level composer for custom
-matches, upstream overrides, logout chains, body limits or timeouts.
+matches, upstream overrides, logout chains or timeouts.
+
+To stream uploads on a proxy or route, set `requestBody.buffering = "stream";`.
+Set `response.buffering = "stream";` independently for streamed responses. Omit
+either to keep nginx's default in that direction.
+
+Set `requestBody.maxSize = "upload";` to use a named limit, for example
+`limits.httpReqBodyLimits.upload = "16m";` in the registry. nginx checks the
+upload size on the OAuth2 subrequest even though it sends no body. That check
+defaults to the same limit. If paths sharing a callback allow different upload
+sizes, set `policy.authBodyLimit` to the same profile on each, large enough for
+the largest upload. Each path still enforces its own limit.
 
 For edge-authenticated aliases on one placement, use relative labels:
 

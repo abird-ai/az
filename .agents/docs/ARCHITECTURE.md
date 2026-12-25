@@ -302,10 +302,12 @@ checkout, not AZ.
   keeps streams separate from HTTP and rejects colliding upstream keys. Explicit
   callback routes require separate composition. `mkDeclaredServiceProxy` covers
   the domain group; `mkDeclaredServiceRoute` covers one literal prefix on one
-  host. Both apply their own auth, rate and header policies. The proxy adds
-  logging switches and an optional same-host redirect for `/` without replacing
-  auth cache headers. nginx owns OAuth2 callbacks. Unsupported overrides fail
-  rather than dropping policy.
+  host. Both use the same mapping for auth, rates, headers and independent
+  request/response buffering. Resolve named body sizes before rendering. OAuth2
+  inherits the request limit unless explicitly configured; all users of a
+  callback must agree on its limit. The proxy adds logging switches and an
+  optional same-host redirect for `/` without replacing auth cache headers.
+  Unsupported overrides fail rather than dropping policy.
   [`ingress.clientCalls`](../../lib/stack/ingress-model.nix) projects explicit
   application, stream and auth calls from normalized declarations. Incus
   `planCallAccess` and `forwardRulesForCalls` resolve the same distinct calls
