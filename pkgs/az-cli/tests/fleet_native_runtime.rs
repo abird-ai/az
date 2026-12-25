@@ -2580,6 +2580,8 @@ fn deployment_plan_blocks_a_polling_predecessor_without_build_or_acquisition() {
             action,
             r#"#!/bin/sh
 set -eu
+# Finish reading the SSH script before replying so dispatch cannot race exit.
+cat >/dev/null
 printf 'AZ-OBSERVE %s\n' "$CLOSURE" "$CLOSURE" legacy - true false
 "#,
         );
@@ -2666,7 +2668,7 @@ fn inspection_reports_the_failure_without_echoing_remote_data() {
         let fixture = remote_distribution_command(
             temp.path(),
             action,
-            &format!("#!/bin/sh\necho private-probe-output >&2\n{command}\n"),
+            &format!("#!/bin/sh\ncat >/dev/null\necho private-probe-output >&2\n{command}\n"),
         );
         let result = json_fleet(&fixture)
             .args(fixture.get_args())

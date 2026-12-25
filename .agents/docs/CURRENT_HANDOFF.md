@@ -16,7 +16,9 @@ consumer's Bash re-exec path unchanged.
   worker restart or failed deployment command after admission preserves progress
   and requires target inspection. `job show` and `job list` distinguish the
   unconfirmed outcome. Standing controller retry policy cannot replace that job.
-  Bash remains installed.
+  Reviewed retries are limited to the pending action on the same projection.
+  Resume separately to advance from rollback to closeout. Bash remains
+  installed.
 - Driver errors retain the selected graph and earlier outcomes. Inspect native
   state before retrying an unconfirmed change. Cold plans name unavailable
   direct prerequisites in `waiting_for`. The CLI rechecks indirect producers

@@ -46,6 +46,12 @@
   [manager](../../pkgs/az-cli/src/agent_adapter.rs) checks the job and child
   transaction IDs on the executor. Broker transfers use the broker host, never
   the display label or a guessed endpoint.
+- [Reviewed retries](../../pkgs/az-cli/src/main.rs) bind the retained projection
+  digest and the next pending action. Validate the frozen command and all
+  [child journals](../../pkgs/az-cli/src/workflow_runtime.rs) before allocating
+  successors. A rollback may interrupt another action, but cannot retry that
+  action. Retrying rollback during close leaves publication and finalization to
+  ordinary resume.
 - [Local data jobs](../../pkgs/az-agent/src/cli.rs) derive the root plan,
   exclusions and transfers together at materialization and revalidate them from
   the current declaration. Quiesced backup, restore and wipe share the state

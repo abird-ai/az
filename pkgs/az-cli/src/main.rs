@@ -739,7 +739,7 @@ struct TransactionCloseReconcileArgs {
 #[derive(Debug, Args)]
 struct TransactionResumeArgs {
     id: String,
-    /// Retry a failed step with a new ID. Inspect the target first if deployment was interrupted.
+    /// Retry a failed job under the current projection. Inspect interrupted deployments first.
     #[arg(long)]
     supersede_failed_job: bool,
     #[command(flatten)]
@@ -4091,6 +4091,22 @@ fn transaction_resume_strategy(record: &TransactionRecord) -> Result<Transaction
     bail!("transaction is not bound to a desired projection and cannot be resumed")
 }
 
+fn reviewed_retry_projection(
+    record: &TransactionRecord,
+    strategy: &TransactionResumeStrategy,
+) -> Result<String> {
+    if matches!(strategy, TransactionResumeStrategy::DeployedCloseout { .. }) {
+        bail!("--supersede-failed-job cannot finalize a deployed closeout");
+    }
+    let projection = record
+        .projection
+        .as_ref()
+        .context("--supersede-failed-job requires a published projection")?;
+    let actions = reconciliation_actions(record, projection.move_phase()?)?;
+    projected_retry_action(record, &actions)?;
+    Ok(projection.projection_sha256.clone())
+}
+
 fn resume_transaction(
     store: WorkflowStore,
     args: TransactionResumeArgs,
@@ -4099,16 +4115,13 @@ fn resume_transaction(
 ) -> Result<()> {
     let record = store.load(&args.id)?;
     let strategy = transaction_resume_strategy(&record)?;
+    let reviewed_projection = args
+        .supersede_failed_job
+        .then(|| reviewed_retry_projection(&record, &strategy))
+        .transpose()?;
     if !args.guard.dry_run
-        && matches!(
-            strategy,
-            TransactionResumeStrategy::ActiveCommand {
-                command: LifecycleCommand::Prepare
-                    | LifecycleCommand::Run
-                    | LifecycleCommand::Close,
-                ..
-            }
-        )
+        && let TransactionResumeStrategy::ActiveCommand { command, .. } = strategy
+        && (command != LifecycleCommand::Move || args.supersede_failed_job)
     {
         // A retained publication uses its durable mode. A local-only recovery
         // remains on its checkout; remote publication must agree with inventory.
@@ -4121,6 +4134,9 @@ fn resume_transaction(
             .map(persisted_publication_mode)
             .transpose()?
             .unwrap_or(projection.mode);
+        if args.supersede_failed_job {
+            projection.mode = mode;
+        }
         projection.branch = Some(local_publication_branch(
             mode == ProjectionPublicationMode::Local,
             projection.branch.as_deref(),
@@ -4129,6 +4145,13 @@ fn resume_transaction(
             &projection.git_program,
         )?);
     }
+    // A reviewed retry reconciles published runtime intent only. In particular
+    // it cannot publish a rollback or continue closeout after retrying one.
+    let strategy = if reviewed_projection.is_some() {
+        TransactionResumeStrategy::ProjectedReconciliation
+    } else {
+        strategy
+    };
     match strategy {
         TransactionResumeStrategy::DeployedCloseout { projection_sha256 } => {
             if args.guard.dry_run {
@@ -4150,7 +4173,7 @@ fn resume_transaction(
         TransactionResumeStrategy::ActiveCommand {
             command: LifecycleCommand::Prepare,
             ..
-        } if !args.supersede_failed_job => projected_transaction_phase(
+        } => projected_transaction_phase(
             &store,
             ProjectedTransactionPhaseArgs {
                 id: args.id,
@@ -4165,7 +4188,7 @@ fn resume_transaction(
         TransactionResumeStrategy::ActiveCommand {
             command: LifecycleCommand::Run,
             ..
-        } if !args.supersede_failed_job => projected_transaction_phase(
+        } => projected_transaction_phase(
             &store,
             ProjectedTransactionPhaseArgs {
                 id: args.id,
@@ -4212,15 +4235,14 @@ fn resume_transaction(
                 &projection,
             )
         }
-        // Supersede against published intent, not a re-rendered prepare/run.
         TransactionResumeStrategy::ActiveCommand {
-            command: LifecycleCommand::Move | LifecycleCommand::Prepare | LifecycleCommand::Run,
+            command: LifecycleCommand::Move,
             ..
         }
         | TransactionResumeStrategy::ProjectedReconciliation => {
             let request = ProjectedReconcileRequest {
                 id: args.id,
-                expected_projection_sha256: None,
+                expected_projection_sha256: reviewed_projection,
                 supersession: args
                     .supersede_failed_job
                     .then_some(JobSupersession::OperatorReviewed),
@@ -4264,11 +4286,7 @@ fn close_transaction(
         .as_ref()
         .context("transaction has no repository-backed projection to close")?
         .clone();
-    let repository_kind = if is_nix_native_service_move(&current)? {
-        CloseoutRepositoryKind::NixNative
-    } else {
-        CloseoutRepositoryKind::RuntimeOnly
-    };
+    let repository_kind = CloseoutRepositoryKind::for_projection(&current)?;
     let running_close = record.command_executions.iter().rposition(|execution| {
         execution.command == LifecycleCommand::Close
             && execution.status == az_cli::workflow_runtime::CommandStatus::Running
@@ -6165,11 +6183,7 @@ fn reconcile_deployed_closeout_record(
         .projection
         .clone()
         .context("deployed closeout journal has no terminal projection")?;
-    let repository_kind = if is_nix_native_service_move(&projection)? {
-        CloseoutRepositoryKind::NixNative
-    } else {
-        CloseoutRepositoryKind::RuntimeOnly
-    };
+    let repository_kind = CloseoutRepositoryKind::for_projection(&projection)?;
     let closeout_plan = CloseoutPlan::new(publication_mode, repository_kind);
     let command_execution = record.begin_publication_command(
         LifecycleCommand::Close,
@@ -6316,6 +6330,16 @@ enum CloseoutRepositoryKind {
 struct CloseoutPlan {
     mode: ProjectionPublicationMode,
     repository_kind: CloseoutRepositoryKind,
+}
+
+impl CloseoutRepositoryKind {
+    fn for_projection(projection: &PhaseProjection) -> Result<Self> {
+        Ok(if is_nix_native_service_move(projection)? {
+            Self::NixNative
+        } else {
+            Self::RuntimeOnly
+        })
+    }
 }
 
 impl CloseoutPlan {
@@ -6998,6 +7022,7 @@ fn projected_command_steps(
     mode: ProjectionPublicationMode,
 ) -> Vec<&'static str> {
     let (mut steps, runtime): (Vec<&'static str>, [&'static str; 3]) = match command {
+        LifecycleCommand::Move => return move_command_steps(mode),
         LifecycleCommand::Prepare => (
             vec![
                 "state.check-transition",
@@ -7026,7 +7051,7 @@ fn projected_command_steps(
                 "state.verify-target-active",
             ],
         ),
-        _ => unreachable!("only prepare and run have projected command plans"),
+        LifecycleCommand::Close => unreachable!("close uses its own publication plan"),
     };
     steps.extend(projection_publication_steps(mode));
     steps.extend(runtime);
@@ -7391,6 +7416,86 @@ fn validate_canonical_closeout_supersedes_projection(
     Ok(())
 }
 
+fn projected_command(phase: MovePhase) -> Option<(LifecycleCommand, LifecycleState)> {
+    match phase {
+        MovePhase::Seeded => Some((LifecycleCommand::Move, LifecycleState::Moved)),
+        MovePhase::Prepared => Some((LifecycleCommand::Prepare, LifecycleState::Prepared)),
+        MovePhase::Cutover => Some((LifecycleCommand::Run, LifecycleState::TargetActive)),
+        MovePhase::RolledBack => None,
+    }
+}
+
+// A rollback may normally interrupt a different action. That is not permission
+// to issue a successor for the interrupted action under the rollback projection.
+fn projected_retry_action(record: &TransactionRecord, actions: &[Action]) -> Result<Action> {
+    let pending = record
+        .pending_action
+        .context("transaction has no pending action to supersede")?;
+    if actions.first() != Some(&pending) {
+        bail!(
+            "pending {} is not the next projected action",
+            pending.as_str()
+        );
+    }
+    let Some(index) = record
+        .command_executions
+        .iter()
+        .rposition(|execution| execution.status == CommandStatus::Running)
+    else {
+        return Ok(pending);
+    };
+    let running = &record.command_executions[index];
+    let projection = record
+        .projection
+        .as_ref()
+        .context("retry requires a published projection")?;
+    let mode = persisted_publication_mode(running)?;
+    let (command, state, decision, steps) = match projected_command(projection.move_phase()?) {
+        Some((command, state)) => (command, state, None, projected_command_steps(command, mode)),
+        None => {
+            if record.close_decision != Some(CloseDecision::Rollback)
+                || persisted_forced_close_authorization(record, index, CloseDecision::Rollback)?
+                    != Some(false)
+                || !running.steps.iter().any(|step| {
+                    step.id == "authority.ensure-terminal" && step.status == StepStatus::Running
+                })
+            {
+                bail!(
+                    "retry requires a pending rollback, not closeout publication or finalization"
+                );
+            }
+            (
+                LifecycleCommand::Close,
+                LifecycleState::ClosedOnSource,
+                Some(CloseDecision::Rollback),
+                CloseoutPlan::new(mode, CloseoutRepositoryKind::for_projection(projection)?)
+                    .steps(),
+            )
+        }
+    };
+    running.require_plan(
+        command,
+        state,
+        decision,
+        Some(command_publication_mode(mode)),
+        steps,
+    )?;
+    Ok(pending)
+}
+
+// Reviewing a failed setup or prepare does not authorize the following
+// seed or cutover. Leave the frozen command open for an ordinary resume.
+fn reviewed_action_scope(
+    actions: &[Action],
+    policy: Option<JobSupersession>,
+) -> (&[Action], &[Action]) {
+    if policy == Some(JobSupersession::OperatorReviewed) && actions.len() > 1 {
+        actions.split_at(1)
+    } else {
+        (actions, &[])
+    }
+}
+
 fn reconcile_projected_transaction(
     store: &WorkflowStore,
     args: ProjectedReconcileRequest,
@@ -7416,9 +7521,7 @@ fn reconcile_projected_transaction(
             .context("transaction has no repository-backed desired projection")?;
         let actions = reconciliation_actions(&record, desired_phase)?;
         let supersede_candidates = if let Some(policy) = args.supersession {
-            let action = record
-                .pending_action
-                .context("transaction has no pending action to supersede")?;
+            let action = projected_retry_action(&record, &actions)?;
             let mut adapter = load_execution_adapter(&record.config, &execution)?;
             adapter.bind_projection(
                 record
@@ -7431,10 +7534,12 @@ fn reconcile_projected_transaction(
         } else {
             Vec::new()
         };
+        let (actions, remaining) = reviewed_action_scope(&actions, args.supersession);
         return emit_result(&json!({
             "dry_run": true,
             "desired_phase": desired_phase,
             "actions": actions,
+            "remaining_actions": remaining,
             "projection": record.projection,
             "supersede_failed_job": args.supersession.is_some(),
             "supersede_candidates": supersede_candidates,
@@ -7496,6 +7601,9 @@ fn reconcile_projected_transaction(
     };
     let published = match published {
         Some(published) => published,
+        None if args.supersession == Some(JobSupersession::OperatorReviewed) => {
+            bail!("reviewed retry requires the retained projection to still be published");
+        }
         None => {
             let closeout = publisher
                 .load_closeout(record.id())?
@@ -7535,12 +7643,7 @@ fn reconcile_projected_transaction(
         .context("transaction has no repository-backed desired projection")?
         .move_phase()?;
     let actions = reconciliation_actions(&record, desired_phase)?;
-    let projected_command = match desired_phase {
-        MovePhase::Seeded => Some((LifecycleCommand::Move, LifecycleState::Moved)),
-        MovePhase::Prepared => Some((LifecycleCommand::Prepare, LifecycleState::Prepared)),
-        MovePhase::Cutover => Some((LifecycleCommand::Run, LifecycleState::TargetActive)),
-        MovePhase::RolledBack => None,
-    };
+    let projected_command = projected_command(desired_phase);
     if projected_reconciliation_is_converged(
         &record,
         &actions,
@@ -7562,20 +7665,9 @@ fn reconcile_projected_transaction(
             .clone()
             .context("transaction has no phase projection")?,
     )?;
-    if let Some(policy) = args.supersession {
-        let action = record
-            .pending_action
-            .context("transaction has no pending action to supersede")?;
+    if args.supersession.is_some() {
+        let action = projected_retry_action(&record, &actions)?;
         preflight_workflow_action(&mut record, action, &mut adapter)?;
-        let superseded = supersede_failed_workflow_jobs(store, &mut record, &mut adapter, policy)?;
-        for (old_job_id, new_job_id) in superseded {
-            human_status(format!(
-                "Transaction {} · retrying failed job {} as {}",
-                record.id(),
-                old_job_id,
-                new_job_id
-            ));
-        }
     }
     let command_execution = if let Some((command, state)) = projected_command {
         let (execution, durable_mode) = begin_or_resume_publication_command(
@@ -7584,13 +7676,7 @@ fn reconcile_projected_transaction(
             state,
             None,
             publication_mode,
-            |mode| match command {
-                LifecycleCommand::Move => move_command_steps(mode),
-                LifecycleCommand::Prepare | LifecycleCommand::Run => {
-                    projected_command_steps(command, mode)
-                }
-                LifecycleCommand::Close => unreachable!(),
-            },
+            |mode| projected_command_steps(command, mode),
         )?;
         publication_mode = durable_mode;
         match command {
@@ -7624,7 +7710,6 @@ fn reconcile_projected_transaction(
             }
             LifecycleCommand::Close => unreachable!(),
         }
-        store.save(&record)?;
         Some((execution, command))
     } else {
         None
@@ -7637,7 +7722,31 @@ fn reconcile_projected_transaction(
             LifecycleCommand::Close => unreachable!(),
         };
         record.start_command_step(execution, runtime_step)?;
+    }
+    // Validate and adopt the frozen command in memory before allocating any
+    // successor. Supersession saves the parent after the child journals.
+    if let Some(policy) = args.supersession {
+        let superseded = supersede_failed_workflow_jobs(store, &mut record, &mut adapter, policy)?;
+        for (old_job_id, new_job_id) in superseded {
+            human_status(format!(
+                "Transaction {} · retrying failed job {} as {}",
+                record.id(),
+                old_job_id,
+                new_job_id
+            ));
+        }
+    } else if command_execution.is_some() {
         store.save(&record)?;
+    }
+    let (scope, remaining) = reviewed_action_scope(&actions, args.supersession);
+    if !remaining.is_empty() {
+        execute_projected_actions(store, &mut record, scope, &mut adapter)?;
+        return emit_result(&json!({
+            "desired_phase": desired_phase,
+            "runtime": "retried",
+            "remaining_actions": remaining,
+            "transaction": record,
+        }));
     }
     reconcile_projected_runtime(store, &mut record, desired_phase, actions, &mut adapter)?;
     if let Some((execution, command)) = command_execution {
@@ -7698,7 +7807,20 @@ fn reconcile_projected_runtime(
     if adopt_repository_activation(store, record, desired_phase, &projection, adapter)? {
         actions = reconciliation_actions(record, desired_phase)?;
     }
-    for action in actions {
+    execute_projected_actions(store, record, &actions, adapter)?;
+    if matches!(desired_phase, MovePhase::Prepared | MovePhase::Cutover) {
+        ensure_activation_receipt(store, record, adapter)?;
+    }
+    Ok(())
+}
+
+fn execute_projected_actions(
+    store: &WorkflowStore,
+    record: &mut TransactionRecord,
+    actions: &[Action],
+    adapter: &mut NativeAdapter,
+) -> Result<()> {
+    for &action in actions {
         if action == Action::Cutover {
             ensure_activation_receipt(store, record, adapter)?;
         }
@@ -7735,9 +7857,6 @@ fn reconcile_projected_runtime(
         if action == Action::Prepare {
             ensure_activation_receipt(store, record, adapter)?;
         }
-    }
-    if matches!(desired_phase, MovePhase::Prepared | MovePhase::Cutover) {
-        ensure_activation_receipt(store, record, adapter)?;
     }
     Ok(())
 }
@@ -12430,10 +12549,13 @@ esac
         .unwrap();
         let mut record = TransactionRecord::new(spec, "/tmp/config.json".into()).unwrap();
         record.phase = az_cli::workflow_runtime::WorkflowPhase::Seeded;
+        let actions = reconciliation_actions(&record, MovePhase::Cutover).unwrap();
+        assert_eq!(actions, vec![Action::Prepare, Action::Cutover]);
         assert_eq!(
-            reconciliation_actions(&record, MovePhase::Cutover).unwrap(),
-            vec![Action::Prepare, Action::Cutover]
+            reviewed_action_scope(&actions, Some(JobSupersession::OperatorReviewed)),
+            ([Action::Prepare].as_slice(), [Action::Cutover].as_slice())
         );
+        assert_eq!(reviewed_action_scope(&actions, None).0, actions);
 
         record.phase = az_cli::workflow_runtime::WorkflowPhase::Cutover;
         record.pending_action = None;
@@ -12459,6 +12581,16 @@ esac
         let spec = projection_test_spec();
         let mut record = TransactionRecord::new(spec.clone(), "/tmp/config.json".into()).unwrap();
         assert!(transaction_resume_strategy(&record).is_err());
+        assert!(
+            reviewed_retry_projection(
+                &record,
+                &TransactionResumeStrategy::ActiveCommand {
+                    command: LifecycleCommand::Move,
+                    close_decision: None,
+                }
+            )
+            .is_err()
+        );
 
         record.pending_action = Some(Action::Prepare);
         assert!(
@@ -12771,8 +12903,10 @@ esac
                 .complete_command_step(execution, step, evidence)
                 .unwrap();
         }
+        let strategy = transaction_resume_strategy(&record).unwrap();
+        assert!(reviewed_retry_projection(&record, &strategy).is_err());
         assert_eq!(
-            transaction_resume_strategy(&record).unwrap(),
+            strategy,
             TransactionResumeStrategy::DeployedCloseout {
                 projection_sha256: projection.projection_sha256,
             }
@@ -13106,6 +13240,79 @@ esac
                 .unwrap()
                 .status,
             StepStatus::Pending
+        );
+    }
+
+    #[test]
+    fn reviewed_retry_only_reconciles_the_retained_rollback() {
+        let spec = projection_test_spec();
+        let mut record = TransactionRecord::new(spec.clone(), "/tmp/config.json".into()).unwrap();
+        let config = projection_test_config();
+        let seeded = MoveProjector::derive(&spec, &config, MovePhase::Seeded, None, None).unwrap();
+        let rollback =
+            MoveProjector::derive(&spec, &config, MovePhase::RolledBack, Some(&seeded), None)
+                .unwrap();
+        let kind = CloseoutRepositoryKind::for_projection(&rollback).unwrap();
+        let digest = rollback.projection_sha256.clone();
+        record.projection = Some(rollback);
+        record.phase = az_cli::workflow_runtime::WorkflowPhase::Seeded;
+        record.close_decision = Some(CloseDecision::Rollback);
+        let execution = record
+            .begin_publication_command(
+                LifecycleCommand::Close,
+                LifecycleState::ClosedOnSource,
+                record.close_decision,
+                CommandPublicationMode::Local,
+                close_command_steps(ProjectionPublicationMode::Local, kind),
+            )
+            .unwrap();
+        for step in ["close.persist-decision", "repository.prepare-publication"] {
+            record.start_command_step(execution, step).unwrap();
+            let evidence = (step == "close.persist-decision").then(|| {
+                json!({
+                    "decision": CloseDecision::Rollback,
+                    "forced": false,
+                    "forced_live_verification": null,
+                })
+            });
+            record
+                .complete_command_step(execution, step, evidence)
+                .unwrap();
+        }
+        record
+            .start_command_step(execution, "authority.ensure-terminal")
+            .unwrap();
+        let retry = |record: &TransactionRecord| {
+            reviewed_retry_projection(record, &transaction_resume_strategy(record)?)
+        };
+        record.pending_action = Some(Action::Prepare);
+        assert!(
+            retry(&record)
+                .unwrap_err()
+                .to_string()
+                .contains("not the next projected action")
+        );
+        record.pending_action = Some(Action::Rollback);
+        assert_eq!(retry(&record).unwrap(), digest);
+        let decision = record.command_executions[execution].steps[0]
+            .evidence
+            .take();
+        assert!(retry(&record).is_err());
+        record.command_executions[execution].steps[0].evidence = decision;
+        record.command_executions[execution].command = LifecycleCommand::Run;
+        assert!(
+            retry(&record)
+                .unwrap_err()
+                .to_string()
+                .contains("different frozen intent")
+        );
+        record.command_executions[execution].command = LifecycleCommand::Close;
+        record.command_executions[execution].steps.pop();
+        assert!(
+            retry(&record)
+                .unwrap_err()
+                .to_string()
+                .contains("incompatible frozen step plan")
         );
     }
 

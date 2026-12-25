@@ -21,9 +21,10 @@ library, package names and consumer checkout contract stable.
 - Match a failure to the job and child transaction on the actual executor.
   Operator review can resolve uncertainty, not an identity mismatch. Never infer
   failure of a compound instance step from just one sub-job.
-- Scope reviewed retries to the published action. Retry a failed rollback under
-  its existing intent, not as permission to publish or finish closeout. Keep
-  unprojected and already deployed closeouts on their normal recovery path.
+- Limit a reviewed retry to one pending action on the same published projection.
+  Require ordinary resume for any following action or closeout, even when the
+  retry succeeds. Reject the flag on unprojected moves and already deployed
+  closeouts.
 - Preserve the standard activation lock across hosts. A custom controller lock
   adds a recovery guard, not a new remote path. Revisit only if the fleet needs
   a coordinated lock migration.

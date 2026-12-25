@@ -1467,8 +1467,15 @@ If a deployment command fails after dispatch or the worker restarts during the
 switch, `job show` reports an unconfirmed outcome. Inspect the target and
 confirm a new attempt is safe before using
 `transaction resume --supersede-failed-job`. A standing controller retry setting
-cannot make that decision. The flag authorizes another attempt, not adoption of
-the interrupted result.
+cannot make that decision.
+
+The flag retries only the pending action under the exact projection retained by
+the journal. It cannot adopt an interrupted result, publish new intent or finish
+closeout. If a rollback failed during close, retry it only after the rollback
+projection is published. Inspect the result, then use plain
+`transaction resume ID` to continue closeout. Likewise, retrying preparation
+does not start a waiting cutover. Check `remaining_actions` in JSON for later
+runtime work. An unprojected move or already deployed closeout rejects the flag.
 
 The one-argument service form is repository-aware. `--scope` selects one exact
 canonical or placement scope, while `--stack` limits lookup to all scopes of one

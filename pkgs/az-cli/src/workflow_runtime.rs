@@ -160,6 +160,45 @@ pub struct CommandExecution {
     pub updated_at_unix_ms: u128,
 }
 
+impl CommandExecution {
+    pub fn require_plan<'a>(
+        &self,
+        command: LifecycleCommand,
+        desired_state: LifecycleState,
+        close_decision: Option<CloseDecision>,
+        publication_mode: Option<CommandPublicationMode>,
+        step_ids: impl IntoIterator<Item = &'a str>,
+    ) -> Result<()> {
+        if self.command != command
+            || self.desired_state != desired_state
+            || self.close_decision != close_decision
+        {
+            bail!(
+                "transaction has running {:?} command {} with different frozen intent; resume it before starting {command:?}",
+                self.command,
+                self.id
+            );
+        }
+        if let (Some(existing), Some(requested)) = (self.publication_mode, publication_mode)
+            && existing != requested
+        {
+            bail!(
+                "transaction has running {:?} command {} with {existing:?} publication authority; refusing {requested:?}",
+                self.command,
+                self.id
+            );
+        }
+        if self.steps.iter().map(|step| step.id.as_str()).ne(step_ids) {
+            bail!(
+                "transaction has running {:?} command {} with an incompatible frozen step plan",
+                self.command,
+                self.id
+            );
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkflowPhase {
@@ -360,40 +399,13 @@ impl TransactionRecord {
             .iter()
             .rposition(|execution| execution.status == CommandStatus::Running)
         {
-            let execution = &self.command_executions[index];
-            if execution.command != command
-                || execution.desired_state != desired_state
-                || execution.close_decision != close_decision
-            {
-                bail!(
-                    "transaction has running {:?} command {} with different frozen intent; resume it before starting {command:?}",
-                    execution.command,
-                    execution.id
-                );
-            }
-            if let (Some(existing), Some(requested)) =
-                (execution.publication_mode, publication_mode)
-                && existing != requested
-            {
-                bail!(
-                    "transaction has running {:?} command {} with {existing:?} publication authority; refusing {requested:?}",
-                    execution.command,
-                    execution.id
-                );
-            }
-            let frozen_steps = execution
-                .steps
-                .iter()
-                .map(|step| step.id.as_str())
-                .collect::<Vec<_>>();
-            let requested_steps = step_ids.iter().map(String::as_str).collect::<Vec<_>>();
-            if frozen_steps != requested_steps {
-                bail!(
-                    "transaction has running {:?} command {} with an incompatible frozen step plan",
-                    execution.command,
-                    execution.id
-                );
-            }
+            self.command_executions[index].require_plan(
+                command,
+                desired_state,
+                close_decision,
+                publication_mode,
+                step_ids.iter().map(String::as_str),
+            )?;
             return Ok(index);
         }
         let now = now_unix_ms()?;
@@ -1503,6 +1515,33 @@ pub fn has_pending_close_workflow_action(
     }
 }
 
+// Check the entire batch before any child can advance to a new generation.
+fn pending_job_action(store: &WorkflowStore, record: &mut TransactionRecord) -> Result<Action> {
+    refresh_child_journals(store, record)?;
+    let action = record
+        .pending_action
+        .context("transaction has no pending action with a job to supersede")?;
+    for (item, child) in &record.items {
+        if child
+            .pending_action
+            .is_some_and(|pending| pending != action)
+        {
+            bail!("transaction item {item:?} has a different pending action than its parent");
+        }
+        match (&child.active_step, &child.active_job_id) {
+            (None, None) => {}
+            (Some(step), Some(id))
+                if child.pending_action == Some(action)
+                    && *id == crate::deterministic_job_id(child, action, step) => {}
+            _ => bail!(
+                "transaction item {item:?} has an inconsistent active job for {}",
+                action.as_str()
+            ),
+        }
+    }
+    Ok(action)
+}
+
 /// A fresh explicit lifecycle-command invocation treats retained terminal
 /// failures as predecessor attempts, while pending/running jobs remain adopted.
 pub fn supersede_terminal_failed_workflow_jobs(
@@ -1510,10 +1549,7 @@ pub fn supersede_terminal_failed_workflow_jobs(
     record: &mut TransactionRecord,
     adapter: &mut NativeAdapter,
 ) -> Result<Vec<(String, String)>> {
-    refresh_child_journals(store, record)?;
-    let action = record
-        .pending_action
-        .context("transaction has no pending action with a job to inspect")?;
+    let action = pending_job_action(store, record)?;
     let child_store = store.child_store(record.id())?;
     let mut failed_items = Vec::new();
     for item_id in ordered_items(record, action)? {
@@ -1573,10 +1609,7 @@ pub fn validate_failed_workflow_jobs(
     adapter: &mut NativeAdapter,
     policy: JobSupersession,
 ) -> Result<Vec<String>> {
-    refresh_child_journals(store, record)?;
-    let action = record
-        .pending_action
-        .context("transaction has no pending action with a job to supersede")?;
+    let action = pending_job_action(store, record)?;
     let mut candidates = Vec::new();
 
     for item_id in ordered_items(record, action)? {
@@ -2635,6 +2668,16 @@ printf '%s\n' '{"ok":true,"result":{"status":"failed","outcome_unconfirmed":true
             "operation_routes": {"deploy-rollback": {"executor": "manager"}},
             "hosts": {"manager": {"local": true, "address": "localhost", "agent_program": agent, "agent_prefix": []}}
         })).unwrap());
+        record.pending_action = Some(Action::Prepare);
+        let mismatch = supersede_failed_workflow_jobs(
+            &store,
+            &mut record,
+            &mut adapter,
+            JobSupersession::OperatorReviewed,
+        )
+        .unwrap_err();
+        assert!(mismatch.to_string().contains("different pending action"));
+        record.pending_action = Some(Action::Rollback);
         let error = supersede_failed_workflow_jobs(
             &store,
             &mut record,

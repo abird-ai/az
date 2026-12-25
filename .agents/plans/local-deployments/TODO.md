@@ -74,9 +74,12 @@ implementation. Continue with the next unblocked change.
         the other address family differs.
 11. [x] Resolve the executor of a failed step independently of its progress
         label. Check the job and child transaction before replacing an attempt.
-12. [ ] Bind reviewed retry to the pending projected action before changing job
+12. [x] Bind reviewed retry to the pending projected action before changing job
         generations. Cover rollback during close. Reject an inapplicable retry
         instead of continuing unrelated publication or finalization.
+13. [ ] Bind materialized jobs to the requested job, transaction and resource.
+        Verify submission, retry and status replies against that immutable
+        specification before accepting progress or success.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -103,6 +106,12 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
+- [x] Reviewed retry: ten focused tests passed, including refusal of missing
+      rollback decision evidence, mismatched commands and child actions. A
+      reviewed preparation left cutover pending. The initial runtime check
+      exposed a mock SSH exit racing the request. After the stubs read the
+      request before replying, CLI tests, Clippy, controller and publication
+      passed together offline.
 - [x] CLI tests, Clippy, controller, publication and rustfmt passed. Reverse
       transfer recovery reached the configured broker. Stale job and child IDs
       were rejected. A matching unconfirmed job still required operator review.
