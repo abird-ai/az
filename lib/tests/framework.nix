@@ -94,7 +94,7 @@ in
     lib-swap-auto-remote-vm = import ../system/tests/swap-auto-remote-vm.nix {pkgs = pkgs;};
     lib-swap-auto-vm = import ../system/tests/swap-auto-vm.nix {inherit pkgs;};
     lib-flake-fabric-contract = import ../stack/tests/fabric-contract.nix {inherit pkgs;};
-    lib-flake-service-client-endpoints = import ../stack/tests/service-client-endpoints.nix {inherit pkgs;};
+    lib-flake-service-client-endpoints = import ../stack/tests/service-client-endpoints.nix {inherit ab pkgs;};
     lib-flake-repository-fold = import ../repo/tests/repository-fold.nix {inherit pkgs;};
   }
   // import ../core/packaging/rust/tests {pkgs = pkgs;}

@@ -157,9 +157,12 @@ implementation. Continue with the next unblocked change.
 37. [x] Let a gateway require a named policy on a specific website mount. Match
         the published path and route mode without treating that mount as
         protection for the whole site or changing ingress behavior.
-38. [ ] Let nginx HTTP proxies and routes resolve the upstream visible to a
+38. [x] Let nginx HTTP proxies and routes resolve the upstream visible to a
         named client through the service registry. Respect listener admission
         and placement. Keep existing defaults for callers that don't opt in.
+39. [ ] Mount an owner-published HTTP backend from another placement using the
+        website client's admitted registry endpoint. Preserve the application's
+        origin, policy and transport options without copying a local address.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -200,7 +203,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 - [x] Offline `extraction` and `deployment-bindings` evaluation and Nix lint
       passed. A gateway accepted an inherited mount policy and rejected missing,
       public and differently matched mounts. A protected mount did not satisfy
-      whole-site access. The v1 graph stayed unchanged. No build or live access.
+      whole-site access. The v1 graph stayed unchanged.
+- [x] Offline service-client evaluation and Nix lint passed. The nginx composer
+      selected remote and co-located upstreams without changing the listener or
+      TLS name. Denied clients and upstream overrides failed. No build or live
+      traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

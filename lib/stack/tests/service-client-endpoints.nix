@@ -1,5 +1,8 @@
-{pkgs}: let
-  registryLib = (import ../. {core = import ../../core;}).registry;
+{
+  ab,
+  pkgs,
+}: let
+  inherit ((ab.forPkgs {inherit pkgs;}).services.nginx) ingressComposerFor;
   fixtureArgs = {
     endpointGroups = {
       live = {
@@ -26,9 +29,16 @@
     serviceSpecs = {
       mail = {
         role = "proxy";
-        ports.smtp = {
-          port = 10026;
-          allowedServices = ["app" "native" "app"];
+        ports = {
+          smtp = {
+            port = 10026;
+            allowedServices = ["app" "native" "app"];
+          };
+          https.port = 443;
+          web = {
+            port = 8443;
+            allowedServices = ["app"];
+          };
         };
       };
       app = {
@@ -39,7 +49,7 @@
       denied = {role = "client";};
     };
   };
-  fixture = overrides: registryLib.mkServiceRegistry (fixtureArgs // overrides);
+  fixture = overrides: ab.stack.registry.mkServiceRegistry (fixtureArgs // overrides);
   base = fixture {};
   endpoint = registry: client:
     registry.clientEndpointForService {
@@ -53,6 +63,21 @@
     roleHosts = fixtureArgs.roleHosts // {client = "server";};
     roleOctets = fixtureArgs.roleOctets // {client = 60;};
   };
+  webmail = {
+    client = "app";
+    serviceName = "mail";
+    hostGroup = "mail";
+    hostName = "mail.example.test";
+    upstreamPortName = "web";
+  };
+  proxy = (ingressComposerFor base).mkHttpsServiceProxy (webmail // {serverNames = [webmail.hostName];});
+  route = overrides:
+    (ingressComposerFor colocated).mkHttpsServiceRoute (webmail
+      // {
+        serverName = webmail.hostName;
+        path = "/inbox";
+      }
+      // overrides);
   differentAddress = fixture {roleHosts = fixtureArgs.roleHosts // {client = "server";};};
   differentProject = fixture {
     roleHosts = fixtureArgs.roleHosts // {client = "server";};
@@ -108,6 +133,11 @@ in
   assert (endpoint colocated "app").host == "host.containers.internal";
   assert (endpoint colocated "native").host == "10.10.30.60";
   assert cidrs colocated == ["10.89.3.0/24" "10.10.30.60/32"];
+  assert proxy.upstreams == ["10.10.30.60:8443"] && proxy.port == 443;
+  assert (route {}).upstreams == ["host.containers.internal:8443"] && (route {}).upstreamTlsName == webmail.hostName;
+  assert (route {client = null;}).upstreams == proxy.upstreams;
+  assert fails (route {client = "denied";});
+  assert fails (route {extra.upstreams = ["other:8443"];});
   assert (endpoint differentAddress "app").host == "10.10.30.60";
   assert cidrs differentAddress == ["10.10.30.62/32"];
   assert (endpoint differentProject "app").host == "10.10.30.60";

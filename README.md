@@ -1108,6 +1108,25 @@ The registry checks listener access. The route still needs its own grant.
 Inspect `config.deploymentBindings."production/edge".manual.endpoint` for the
 private host and port. Keep the public hostname for HTTPS.
 
+To use that listener in nginx, name the calling service on the proxy or route.
+With the package-bound library:
+
+```nix
+(ab.services.nginx.ingressComposerFor serviceRegistry).mkHttpsServiceProxy {
+  client = "edge";
+  serviceName = "manual";
+  hostGroup = "docs";
+  hostName = publicDomains.docs.name;
+}
+```
+
+With `client`, `mkServiceProxy`, `mkServiceRoute` and their HTTPS and
+edge-protected variants check `allowedServices` on `upstreamPortName` (default:
+`portName`). A co-located Podman client uses `host.containers.internal`. Public
+names and TLS identity don't change. Don't combine `client` with `upstreams`,
+even in `extra` or `timeout`. Omit `client` to keep the original service address
+or an explicit upstream list.
+
 A public CNAME must be below its zone. Two zones cannot claim the same alias,
 even if one is a child of the other. These checks are inspection-only; they do
 not verify live delegation or record ownership.

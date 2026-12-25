@@ -64,13 +64,36 @@
         inherit clientMaxBodySize;
       };
 
-    mkServiceProxy = {
+    # Resolve after all overrides so none can replace an admitted endpoint.
+    withServiceUpstreams = {
+      client,
+      serviceName,
+      upstreamPortName,
+    }: config: let
+      endpoint = registry.clientEndpointForService {
+        inherit client;
+        service = serviceName;
+        portName = upstreamPortName;
+      };
+      host =
+        if lib.hasInfix ":" endpoint.host
+        then "[${endpoint.host}]"
+        else endpoint.host;
+    in
+      if client == null
+      then {upstreams = registry.upstreamsForService serviceName upstreamPortName;} // config
+      else if config ? upstreams
+      then throw "Cannot override upstreams with a named client for ${serviceName}.${upstreamPortName}"
+      else builtins.seq endpoint (config // {upstreams = ["${host}:${toString endpoint.port}"];});
+
+    mkServiceProxy = args @ {
       serviceName,
       hostGroup,
       portName ? "http",
       upstreamPortName ? portName,
       serverNames ? registry.domains.${hostGroup},
-      upstreams ? registry.upstreamsForService serviceName upstreamPortName,
+      client ? null,
+      upstreams ? null,
       authRequest ? null,
       useUpstreamCsp ? false,
       useUpstreamReferrer ? false,
@@ -85,28 +108,28 @@
           service = null;
           port = registry.portFor serviceName portName;
           serverNames = serverNames;
-          upstreams = upstreams;
           rateLimit = rateLimit;
         }
+        // optional (args ? upstreams) {inherit upstreams;}
         // optional (authRequest != null) {authRequest = authRequest;}
         // optional useUpstreamCsp {useUpstreamCsp = true;}
         // optional useUpstreamReferrer {useUpstreamReferrer = true;}
         // optional useUpstreamPermissionsPolicy {useUpstreamPermissionsPolicy = true;}
         // optional (clientMaxBodySize != null) {clientMaxBodySize = clientMaxBodySize;}
-        // extra;
+        // extra
+        // optional (timeout != null) timeout;
     in
-      if timeout == null
-      then proxy
-      else proxy // timeout;
+      withServiceUpstreams {inherit client serviceName upstreamPortName;} proxy;
 
-    mkServiceRoute = {
+    mkServiceRoute = args @ {
       serviceName,
       hostGroup,
       path,
       portName ? "http",
       upstreamPortName ? portName,
       serverName ? registry.domainFor hostGroup,
-      upstreams ? registry.upstreamsForService serviceName upstreamPortName,
+      client ? null,
+      upstreams ? null,
       authRequest ? null,
       useUpstreamCsp ? true,
       useUpstreamReferrer ? false,
@@ -123,19 +146,18 @@
           serverName = serverName;
           path = path;
           port = registry.portFor serviceName portName;
-          upstreams = upstreams;
           rateLimit = rateLimit;
         }
+        // optional (args ? upstreams) {inherit upstreams;}
         // optional (authRequest != null) {authRequest = authRequest;}
         // optional useUpstreamCsp {useUpstreamCsp = true;}
         // optional useUpstreamReferrer {useUpstreamReferrer = true;}
         // optional useUpstreamPermissionsPolicy {useUpstreamPermissionsPolicy = true;}
         // optional (clientMaxBodySize != null) {clientMaxBodySize = clientMaxBodySize;}
-        // extra;
+        // extra
+        // optional (timeout != null) timeout;
     in
-      if timeout == null
-      then route
-      else route // timeout;
+      withServiceUpstreams {inherit client serviceName upstreamPortName;} route;
 
     mkCspServiceProxy = args:
       mkServiceProxy ({useUpstreamCsp = true;} // args);
