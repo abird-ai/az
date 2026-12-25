@@ -581,8 +581,13 @@ in rec {
       portFor = service: portName: (serviceRegistry.portSpecFor service portName).port;
       upstreamForService = service: portName: upstream (serviceRegistry.ipForService service) (serviceRegistry.portFor service portName);
       upstreamsForService = service: portName: [(serviceRegistry.upstreamForService service portName)];
+      upstreamForClient = args: let
+        endpoint = serviceRegistry.clientEndpointForService args;
+      in
+        upstream endpoint.host endpoint.port;
       # Private URLs follow the service placement and named host port.
       urlPrivateFor = scheme: service: portName: "${scheme}://${serviceRegistry.upstreamForService service portName}";
+      urlPrivateForClient = scheme: args: "${scheme}://${serviceRegistry.upstreamForClient args}";
       # Public URLs target the service's external domain and the default HTTPS port.
       urlPublicFor = service: "https://${serviceRegistry.domainFor (serviceRegistry.serviceFor service).domain}";
       dns = {

@@ -64,12 +64,12 @@
   };
   fixture = overrides: ab.stack.registry.mkServiceRegistry (fixtureArgs // overrides);
   base = fixture {};
-  endpoint = registry: client:
-    registry.clientEndpointForService {
-      inherit client;
-      service = "mail";
-      portName = "smtp";
-    };
+  smtpClient = client: {
+    inherit client;
+    service = "mail";
+    portName = "smtp";
+  };
+  endpoint = registry: client: registry.clientEndpointForService (smtpClient client);
   cidrs = registry: registry.allowedClientIpv4CidrsFor "mail" "smtp";
   fails = value: !(builtins.tryEval (builtins.deepSeq value true)).success;
   colocated = fixture {
@@ -209,7 +209,7 @@ in
     port = 10026;
   };
   assert cidrs base == ["10.10.30.62/32"];
-  assert (endpoint colocated "app").host == "host.containers.internal";
+  assert colocated.upstreamForClient (smtpClient "app") == "host.containers.internal:10026";
   assert (endpoint colocated "native").host == "10.10.30.60";
   assert cidrs colocated == ["10.89.3.0/24" "10.10.30.60/32"];
   assert (api base "app").ollama
@@ -221,6 +221,13 @@ in
   assert (api ipv6 "native").ollama.openAiBaseUrl == "http://[fd42::62]:11434/v1";
   assert (ai.mkApi ipv6).gpu == (api ipv6 "native").gpu;
   assert ipv6.upstreamsFor "client" 11436 == ["[fd42::62]:11436"];
+  assert ipv6.urlPrivateForClient "http" {
+    client = "native";
+    service = "inference";
+    portName = "gpu";
+  }
+  == "http://[fd42::62]:11436";
+  assert fails (colocated.urlPrivateForClient "smtp" (smtpClient "denied"));
   assert fails (api base "denied").ollama;
   assert fails (api base "app").gpu;
   assert (api base "native").gpu == (ai.mkApi base).gpu;

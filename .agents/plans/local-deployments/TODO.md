@@ -242,9 +242,12 @@ implementation. Continue with the next unblocked change.
 66. [x] Reject unsupported NixOS exports in flake plans, including mixed
         previews. Share the driver's host I/O rules without narrowing graph
         inspection or resolving runtime addresses.
-67. [ ] Expose client-aware upstreams and private URLs from the service
+67. [x] Expose client-aware upstreams and private URLs from the service
         registry. Use the admitted listener and caller placement, including
         co-located containers and IPv6, without changing clientless lookups.
+68. [ ] Support HTTPS on individual AI API listeners. Carry the selected scheme
+        through private and OpenAI-compatible URLs while preserving the HTTP
+        default and per-listener admission.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -299,14 +302,14 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       missing grants and protected alias overrides failed.
 - [x] Offline service-client, AI projection, extraction and component-boundary
       evaluation and Nix lint passed. Website, HTTP and stream clients used
-      admitted upstreams. Logout kept its public redirect. AI clients used the
-      Podman host or bracketed IPv6. Registry role upstreams and clientless
-      private URLs also bracketed IPv6. Access to the default listener did not
-      authorize the GPU port. Consumer views kept the service URL and model IDs.
-      Mixed host and Podman sources split by family; IPv4-only lookup rejected
-      the mix. Ingress declarations retained the admitted client and rejected
-      denied listeners, role overrides and edge-auth targets with a client. No
-      build or live traffic.
+      admitted upstreams. Logout kept its public redirect. Registry and AI
+      clients used the Podman host or bracketed IPv6. A denied caller could not
+      obtain a private URL. Access to the default listener did not authorize the
+      GPU port. Consumer views kept the service URL and model IDs. Mixed host
+      and Podman sources split by family; IPv4-only lookup rejected the mix.
+      Ingress declarations retained the admitted client and rejected denied
+      listeners, role overrides and edge-auth targets with a client. No build or
+      live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

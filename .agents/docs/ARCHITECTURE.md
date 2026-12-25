@@ -192,7 +192,9 @@ checkout, not AZ.
   placement check selects the Podman host for a co-located client and its subnet
   for the listener. Shared placement alone grants no access. Role upstreams
   follow the active group; service upstreams and private URLs follow the service
-  placement. Only the rendered host-port pair brackets IPv6.
+  placement. `upstreamForClient` and `urlPrivateForClient` render the endpoint
+  admitted by `clientEndpointForService`. Only the rendered host-port pair
+  brackets IPv6.
 - [Ingress declarations](../../lib/stack/ingress-declarations.nix) resolve a
   named client's service listener during normalization. They retain the client
   name, not the endpoint.

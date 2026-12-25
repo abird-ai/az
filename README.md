@@ -1083,6 +1083,13 @@ Inspect `config.deploymentBindings."production/proxy".search.endpoint` for
 graph adds `production/api` to the proxy's prerequisites, not its runtime inputs
 or SSH connection. This neither opens a port nor grants a public route.
 
+Pass the same `{ client, service, portName }` arguments to
+`serviceRegistry.upstreamForClient args` for `host:port` or
+`serviceRegistry.urlPrivateForClient "http" args` for a URL. Both check the
+named listener, use `host.containers.internal` for a co-located Podman caller
+and bracket IPv6 addresses. The clientless `urlPrivateFor` doesn't check caller
+access.
+
 For the listener's source addresses, use
 `serviceRegistry.allowedClientCidrsFor "search" "http"`. Its `ipv4` and `ipv6`
 lists contain only admitted callers' host addresses (`/32` or `/128`) or their
