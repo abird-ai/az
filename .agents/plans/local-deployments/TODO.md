@@ -513,9 +513,12 @@ implementation. Continue with the next unblocked change.
 157. [x] Serve declared static files under existing domain paths without a
          separate root hostname. Keep optional sign-in and the read-only mount
          on those paths without publishing a standalone site.
-158. [ ] Preserve distinct static mounts when path or hostname punctuation would
+158. [x] Preserve distinct static mounts when path or hostname punctuation would
          give them the same nginx route key or rate-limit zone. Keep identity
          stable across hostname splits.
+159. [ ] Serve an existing static package output as a declared site instead of
+         copying inline text files. Reuse root and route hosting, sign-in and
+         the read-only volume without repackaging the bundle.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -629,8 +632,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       the mail host and its `/help/` alias off the help host, sharing one
       read-only mount. Both required sign-in through the admitted IPv6 listener
       with their own callback host. Declaring only the mount produced the same
-      protected route and volume, projected only the OAuth2 call and required a
-      serving path. No build or live traffic.
+      protected routes and volume, projected only the OAuth2 call and required a
+      serving path. Both `/help.v1/` and `/help_v1/` survived the split. No
+      build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

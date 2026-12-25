@@ -157,12 +157,10 @@
           path = "index.html";
           content = "Mail help";
         };
-        routes = [
-          {
-            domain = "mail";
-            path = "/help";
-          }
-        ];
+        routes = map (path: {
+          domain = "mail";
+          inherit path;
+        }) ["/help" "/help.v1" "/help_v1"];
       };
       redirects.legacy = {
         domain = "legacy";
@@ -406,7 +404,8 @@ in
   assert pkgs.lib.hasInfix "server_name old.example.test;" httpConfig;
   assert pkgs.lib.hasInfix "return 308 https://mail.example.test/inbox/$is_args$args;" httpConfig;
   assert pkgs.lib.hasInfix "server_name help.example.test;" httpConfig && pkgs.lib.hasInfix "root /srv/help;" httpConfig;
-  assert pkgs.lib.hasInfix "server_name mail.example.test;" mailConfig && pkgs.lib.hasInfix "location ^~ /help/" mailConfig;
+  assert pkgs.lib.hasInfix "server_name mail.example.test;" mailConfig;
+  assert builtins.all (mount: pkgs.lib.hasInfix "location ^~ ${mount.path}/" mailConfig) declared.http.staticSites.help.routes;
   assert pkgs.lib.hasInfix "alias /srv/help/;" mailConfig && !(pkgs.lib.hasInfix "root /srv/help;" mailConfig);
   assert !(pkgs.lib.hasInfix "alias /srv/help/;" httpConfig);
   assert helpSplit.rest.staticSites == split.matched.http.staticSites && helpSplit.matched.staticSites == split.rest.http.staticSites;

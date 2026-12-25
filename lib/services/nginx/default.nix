@@ -1976,7 +1976,9 @@
     then site.mountPath
     else "/srv/${name}";
 
-  staticRouteName = siteName: route: "${siteName}-${sanitizeName route.serverName}-${sanitizeName route.path}";
+  # Preserve punctuation and keep proxy_<key>_rate_limit_trusted_proxy short.
+  staticRouteName = siteName: serverName: path:
+    "s" + builtins.substring 0 14 (builtins.hashString "sha256" (builtins.toJSON [siteName serverName path]));
 
   staticRoutesFromSites = staticSites:
     lib.concatMapAttrs
@@ -1985,11 +1987,10 @@
       (map
         (route: let
           normalizedPath = normalizeRoutePath route.path;
-          routeName = staticRouteName siteName route;
         in
           assert lib.hasPrefix "/" normalizedPath;
           assert normalizedPath != "/"; {
-            name = routeName;
+            name = staticRouteName siteName route.serverName normalizedPath;
             value = {
               service = null;
               mode = "static";

@@ -327,10 +327,11 @@ checkout, not AZ.
   store paths would break. Stack profiles and nginx
   [split sites](../../lib/core/split-static-sites.nix) by root group and
   individual route hostname. A route-only partition has no root hosts but
-  retains the mount and access policy. A site's `edgeAuthClient` adds only an
-  OAuth2 call. nginx compares callbacks on the serving hostname so a mounted
-  site can share the proxy's callback without relaxing upstream, port or policy
-  checks.
+  retains the mount and access policy. nginx derives mount and rate-limit keys
+  from the site, serving host and normalized path without folding punctuation. A
+  site's `edgeAuthClient` adds only an OAuth2 call. nginx compares callbacks on
+  the serving hostname so a mounted site can share the proxy's callback without
+  relaxing upstream, port or policy checks.
 - `nginx.redirectVhostsFromDeclarations` uses the source domain group and
   `urlPublicFor` for the target. Only a literal path enters the nginx return
   directive; the renderer appends the query. No private service call.
