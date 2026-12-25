@@ -84,11 +84,15 @@
     && validEndpoint context (removeAttrs settings ["database" "role"]);
   validVerbs = context: allowed: verbs:
     require (uniqueStrings context verbs != [] && builtins.all (verb: elem verb allowed) verbs) "${context}: missing or unsupported S3 permissions";
-  validS3Grant = context: grant: let
-    prefix = grant.prefix or null;
-  in
+  validS3Prefix = prefix:
+    builtins.isString prefix
+    && !builtins.hasContext prefix
+    && (prefix == "" || builtins.match "[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*" prefix != null);
+  withinPrefix = granted: requested:
+    granted == "" || requested == granted || builtins.substring 0 (builtins.stringLength granted + 1) requested == "${granted}/";
+  validS3Grant = context: grant:
     require (elem (grant.scheme or null) ["https" "http"]) "${context}: expected an explicit S3 transport"
-    && require (builtins.isString prefix && !builtins.hasContext prefix && (prefix == "" || builtins.match "[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*" prefix != null)) "${context}: expected an explicit bucket prefix"
+    && require (validS3Prefix (grant.prefix or null)) "${context}: expected an explicit bucket prefix"
     && validVerbs context ["list" "get" "put" "delete"] (grant.verbs or []);
 
   # Only explicit offers export capabilities. A v1 selection label is not one.
@@ -241,7 +245,7 @@
       "${context}: ${qualified} does not meet the required mount and access policy at ${path}";
   in
     assert require (builtins.isAttrs binding) "${context}: expected a binding";
-    assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs" "requiredPolicy" "requiredRoutes"] binding context;
+    assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs" "prefix" "requiredPolicy" "requiredRoutes"] binding context;
     assert require (label input && label kind && label operation) "${context}: invalid binding";
     assert require (builtins.isString qualified && source != null) "${context}: unknown resource or missing capability";
     assert require (source.kind == kind && source.provider == (binding.provider or target.provider)) "${context}: incompatible kind or provider instance for ${qualified}";
@@ -257,6 +261,7 @@
     assert require (!host || (target.inputs or {}) == {}) "${context}: NixOS only accepts connection.host at runtime";
     assert require (objectStore == (binding ? verbs)) "${context}: specify verbs only for S3 bindings";
     assert !objectStore || validVerbs context grant.verbs binding.verbs;
+    assert !(binding ? prefix) || require (objectStore && validS3Prefix binding.prefix && withinPrefix grant.prefix binding.prefix) "${context}: expected an S3 prefix within the grant";
     assert if input == "connection.host"
     then
       require (host && kind == "host-address" && operation == "resolve" && source.output != null) "${context}: expected a managed connection.host address"
@@ -288,7 +293,8 @@
             source.s3
             // {
               inherit (binding) verbs;
-              inherit (grant) endpoint scheme prefix;
+              inherit (grant) endpoint scheme;
+              prefix = binding.prefix or grant.prefix;
               addressingStyle = "path";
               auth = "sigv4";
             };

@@ -846,12 +846,18 @@ these fields to their declarations:
 }
 ```
 
-The registry checks listener access. The fold separately checks the requested
-verbs against the grant, then exposes the path-style SigV4 client settings at
-`config.deploymentBindings."production/proxy".archive.s3`. Use an explicit empty
-prefix for the bucket root. The exported graph records the host dependency, not
-S3 client settings or credentials. The application still owns its runtime
-secrets, repository identity, retention and restore verification.
+The registry checks listener access. The fold checks the requested verbs and
+prefix against the grant, then exposes the path-style SigV4 client settings at
+`config.deploymentBindings."production/proxy".archive.s3`.
+
+Omit `proxy.bindings.archive.prefix` to use the granted prefix, or set it to the
+same path or a child such as `"controller-prod/reports"`. Use the full
+bucket-relative path: `"controller-prod-old"` is a sibling, not a child. An
+empty grant prefix denotes the bucket root.
+
+This changes client settings, not live permissions. The exported graph records
+the host dependency, not S3 settings or credentials. The application still owns
+its secrets, repository identity, retention and restore verification.
 
 ### Bind a PostgreSQL database to an application host
 

@@ -212,9 +212,12 @@ implementation. Continue with the next unblocked change.
 55. [x] Let the PostgreSQL allocation owner bind one registry listener for
         application clients. Reject conflicting listener selections without
         changing SQL admission, credentials or unbound allocations.
-56. [ ] Let an S3 binding request a narrower key prefix within its grant. Match
+56. [x] Let an S3 binding request a narrower key prefix within its grant. Match
         complete path segments and keep the granted prefix when omitted. No
         provider changes, credentials or migration.
+57. [ ] Show the published mount paths, match modes and effective policies on
+        resolved website route bindings. Keep them separate from the whole-site
+        policy and routing grant, with no backend details or changes to v1.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -350,9 +353,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       subnet grant and denied an unused segment. No live routing or backend
       plans.
 - [x] The fixture resolved a registry-authorized Garage endpoint and preserved
-      the backup repository path. Missing delete permission failed the fold. The
-      CLI selected the storage host as a prerequisite without adding an
-      application input to NixOS. No storage operations.
+      the backup repository path. Offline evaluation accepted a child prefix
+      without changing v1 and rejected sibling, traversal, broader and non-S3
+      requests. Missing delete permission failed the fold. The CLI selected the
+      storage host as a prerequisite without adding an application input to
+      NixOS. No storage operations.
 - [x] In a networkless namespace the packaged agent retained exit 255 from the
       synthetic deployment child. Identical submission did not rerun it; retry
       was refused. Packaged CLI show and list flagged the unconfirmed outcome.

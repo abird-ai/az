@@ -464,6 +464,8 @@
     };
   archived = fold (backup ["list" "get" "put" "delete"]) platform;
   archive = archived.deploymentBindings."production/proxy".archive.s3;
+  backupAt = prefix: pkgs.lib.recursiveUpdate archived.stacks.production.deployment {targets.proxy.bindings.archive = {inherit prefix;};};
+  scopedBackup = fold (backupAt "controller-prod/reports") platform;
   # Manual and backup share an address; edge has SQL but not listener admission.
   reporting = {
     registry = config.stacks.production.serviceRegistry;
@@ -681,6 +683,10 @@ in
   == "s3:http://10.10.1.40:3900/controller-backups/controller-prod";
   assert archived.deployment.stacks.production.targets.proxy.connection == proxy.connection;
   assert rejects (backup ["list" "get" "put"]) platform;
+  assert scopedBackup.deployment == archived.deployment;
+  assert scopedBackup.deploymentBindings."production/proxy".archive.s3 == archive // {prefix = "controller-prod/reports";};
+  assert builtins.all (prefix: rejects (backupAt prefix) platform) ["" "controller-prod-old" "controller-prod/../other"];
+  assert denied {prefix = "reports";};
   assert reports.deployment.inspectionOnly && app.requires == ["production/store"];
   assert app.connection == proxy.connection && !(app ? inputs);
   assert reports.deploymentBindings."production/proxy".reports.postgres
