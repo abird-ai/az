@@ -63,6 +63,8 @@ struct SelectionReason<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     from_output: Option<&'a str>,
     roots: BTreeSet<&'a str>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    check_only: BTreeSet<&'a str>,
     dependencies: DependencyLinks<'a>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     readiness_outputs: BTreeMap<&'a str, &'a str>,
@@ -80,25 +82,28 @@ impl<'a> Graph<'a> {
         let mut nodes = self.targets.iter();
         let target = nodes
             .find(|node| node.id == id)
-            .with_context(|| format!("{id}: target is not in the selected graph"))?
-            .id;
+            .with_context(|| format!("{id}: target is not in the selected graph"))?;
         let filter = from_output
-            .map(|name| spec.output_filter(target, name))
+            .map(|name| spec.output_filter(target.id, name))
             .transpose()?;
 
         // Dependencies precede consumers. Keep only direct links reaching the
         // requested ID, including all branches of a shared dependency.
         let mut dependencies = BTreeMap::new();
+        let mut check_only = BTreeSet::new();
         let mut inputs = InputLinks::new();
         for node in nodes {
             let via: BTreeSet<_> = spec.targets[node.id]
                 .hard_edges_with_outputs()
                 .filter(|(dep, output)| filter.is_none_or(|f| f.follows(dep, *output)))
                 .map(|(dep, _)| dep.as_str())
-                .filter(|&dep| dep == target || dependencies.contains_key(dep))
+                .filter(|&dep| dep == target.id || dependencies.contains_key(dep))
                 .collect();
             if via.is_empty() {
                 continue;
+            }
+            if node.authority == Authority::Imported {
+                check_only.insert(node.id);
             }
             for (&name, &input) in &node.inputs {
                 if via.contains(input.from)
@@ -109,19 +114,24 @@ impl<'a> Graph<'a> {
             }
             dependencies.insert(node.id, via);
         }
+        // An unused output has no path, even if its producer is imported.
+        if !dependencies.is_empty() && target.authority == Authority::Imported {
+            check_only.insert(target.id);
+        }
         let roots = self
             .roots
             .iter()
             .copied()
             .filter(|&root| {
-                (root == target && from_output.is_none()) || dependencies.contains_key(root)
+                (root == target.id && from_output.is_none()) || dependencies.contains_key(root)
             })
             .collect();
         Ok(SelectionReason {
             inspection_only: true,
-            target,
+            target: target.id,
             from_output,
             roots,
+            check_only,
             readiness_outputs: spec.traced_readiness(&dependencies, filter),
             dependencies,
             inputs,

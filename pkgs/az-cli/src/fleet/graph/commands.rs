@@ -487,6 +487,9 @@ fn show_reason(reason: SelectionReason<'_>) -> Result<()> {
     for root in reason.roots {
         println!("Root: {root}");
     }
+    for id in reason.check_only {
+        println!("Check-only import: {id}");
+    }
     print_readiness(reason.readiness_outputs);
     for (id, via) in reason.dependencies {
         for dep in via {
@@ -862,6 +865,10 @@ mod tests {
         let graph = spec.graph(&roots, None, &[]).unwrap();
         let reason = graph.why(&spec, "platform/dns", None).unwrap();
         assert_eq!(json!(reason.roots), json!(roots));
+        assert_eq!(
+            json!(reason)["check_only"],
+            json!(["platform/dns", "platform/edge"])
+        );
         assert_eq!(reason.readiness_outputs["platform/edge"], "ready");
         assert_eq!(
             json!(reason.dependencies),
@@ -886,6 +893,7 @@ mod tests {
         let selected = graph.why(&spec, "platform/edge", Some("address")).unwrap();
         assert_eq!(json!(selected.roots), json!(["production/www"]));
         assert_eq!(json!(selected)["from_output"], "address");
+        assert_eq!(json!(selected.check_only), json!(["platform/edge"]));
         assert!(
             Inspection::try_parse_from([
                 "fleet",
@@ -979,7 +987,14 @@ mod tests {
         let graph = spec.graph(&selected, None, &[]).unwrap();
         let why = |name| graph.why(&spec, "platform/edge", Some(name)).unwrap();
         assert!(why("address").roots.is_empty());
-        assert_eq!(json!(why("ready").roots), json!(["production/worker"]));
+        let ready = why("ready");
+        assert_eq!(json!(ready.roots), json!(["production/worker"]));
+        assert!(json!(ready).get("check_only").is_none());
+
+        // Without the explicit edge root, worker imports it but never reads its address.
+        let worker = spec.graph(&selected[1..], None, &[]).unwrap();
+        let unused = worker.why(&spec, "platform/edge", Some("address")).unwrap();
+        assert!(unused.check_only.is_empty());
         assert!(
             Inspection::try_parse_from(["fleet", "graph", "--from-output", "address"]).is_err()
         );

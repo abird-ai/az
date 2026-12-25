@@ -18,7 +18,9 @@
   selected Nix package output. Text and JSON also show the one-based wave
   assigned by the ordering pass. Inspection and execution share engine and
   workspace defaults. `graph --why ID` follows hard dependencies within the
-  ordered selection to identify the roots that need that target.
+  ordered selection to identify the roots that need that target. Its
+  `check_only` list uses the selected nodes' import status, not scope changes
+  along a path. An unused output has no path and lists no imports.
   `graph --impact` finds downstream consumers across the full declaration and
   shows their scoped selectors using the same projection as `--details`. Both
   traces report typed inputs and a separate `readiness_outputs` map only for

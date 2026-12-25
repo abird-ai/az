@@ -584,6 +584,10 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   never resolved values. A root can select itself. Ordering alone never counts.
   An unselected ID is an error, not a new root. Use separately from `--allow`,
   `--details` and `--impact`.
+- `--why` lists check-only imports on those paths. Selecting only the website
+  gives `check_only: ["platform/dns"]`. Selecting DNS independently as well
+  removes it from that list without granting write access. JSON omits an empty
+  list.
 - `graph --impact` traces declared consumers across all stacks, starting only
   from the selected roots. Here `platform/dns` affects `production/site`, not
   its bundle. JSON maps each downstream ID in `consumers` to the direct

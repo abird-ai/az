@@ -346,9 +346,12 @@ implementation. Continue with the next unblocked change.
 101. [x] Identify competing Terraform targets for a shared state label and
          competing resources for a native address within that state. Keep
          address comparison local to each state.
-102. [ ] Show which targets on a `graph --why` dependency path are check-only
+102. [x] Show which targets on a `graph --why` dependency path are check-only
          imports. Use the current selection, honor output filters and omit
          unrelated imports.
+103. [ ] Name both targets when a manifest or flake projection declares two
+         owners for a state, service or resource. Keep state identities private
+         and service and resource names scoped.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -385,22 +388,19 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 - [x] Offline graph tests, CLI Clippy and workspace rustfmt passed. Synthetic
       Nix evaluation accepted single and multi-output defaults and named `doc`,
       rejecting a foreign derivation and a default path switched to `doc`. Graph
-      details showed scoped bindings and dependency waves, including imports and
-      selected `after` edges. Selection explanations named the source of
-      `connection.host` and omitted inputs for a self-selected root. A mixed
-      `requires`/`after` cycle excluded a blocked consumer. Both traces named
-      readiness gates separately from typed inputs. Filtering for the host
-      address hid the unrelated gate. Impact showed scoped selectors only for
-      affected consumers. Output-scoped explanations excluded producer
-      self-selection and unselected consumers. Nix-only previews showed
-      readiness declarations and waves on request, kept host references
-      unresolved and rejected NixOS exports. A saved host blocker crossed a
-      package and an unplanned Terraform root without replacing the consumer's
-      generation facts. Saved comparisons distinguished missing rows,
-      unavailable hosts and missing profiles without masking a missing
-      dispatcher. Drift reported whether the running system, the persistent
-      profile or neither matched the desired generation. No package build, CLI
-      or provider invocation.
+      details showed scoped bindings and waves, including imports and selected
+      `after` edges. A mixed cycle excluded a blocked consumer. Both traces
+      distinguished typed inputs from readiness gates. Impact showed affected
+      selectors. Explanations traced `connection.host` and check-only imports,
+      excluding independent roots from the latter. An unused export showed no
+      imports or responsible roots. Nix-only previews showed readiness
+      declarations and waves on request, kept host references unresolved and
+      rejected NixOS exports. A saved host blocker crossed a package and an
+      unplanned Terraform root without replacing the consumer's generation
+      facts. Saved comparisons distinguished missing rows, unavailable hosts and
+      missing profiles without masking a missing dispatcher. Drift reported
+      whether the running system, the persistent profile or neither matched the
+      desired generation. No package build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
       matching bucket grant requirement preserved the graph; either a different
       identity or policy failed. Routing and DNS rejected mismatched grants
