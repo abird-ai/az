@@ -265,8 +265,10 @@ checkout, not AZ.
   server policy. Address-based HBA rules do not identify the application. A
   separate
   [connect grant](../../README.md#bind-a-postgresql-database-to-an-application-host)
-  binds host, port, database and role to a NixOS target. Only the host
-  dependency enters v1, never client settings, server policy or credentials.
+  binds host, port, database and role to a NixOS target. A consumer's
+  `requiredPostgres` checks the exact database and role without constraining
+  placement. Only the host dependency enters v1, never client settings, server
+  policy or credentials.
 - [Address bindings](../../lib/repo/deployment.nix) project a granted
   `host-address` to the existing v1 `connection.host`. Switching a machine
   provider need not change the consuming NixOS identity. This is the only

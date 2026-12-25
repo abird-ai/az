@@ -899,6 +899,10 @@ to supply the client settings for a `connect` grant:
     kind = "postgres";
     provider = "data";
     operation = "connect";
+    requiredPostgres = {
+      database = "reporting";
+      role = "report_reader";
+    };
   };
 }
 ```
@@ -906,7 +910,10 @@ to supply the client settings for a `connect` grant:
 The allocation checks SQL and listener admission for `grafana`. Set
 `listener = { service = "postgres"; portName = "sql"; };` on the allocation to
 fix the destination and omit those two fields from each call. The deployment
-grant names the consuming target, `production/proxy`. Inspect
+grant names the consuming target, `production/proxy`.
+
+The optional `requiredPostgres` must match both the granted database and role.
+It can't set the host or port. Omit it to accept the pair in the grant. Inspect
 `config.deploymentBindings."production/proxy".reports.postgres` for the host,
 port, database and role. No other client fields are accepted. The inspection
 graph adds `production/store` to the proxy's prerequisites without changing SSH

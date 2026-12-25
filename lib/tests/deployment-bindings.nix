@@ -544,6 +544,10 @@
     postgres = allocation.clientForService (reader "manual");
   };
   reports = fold (withReports reportGrant) platform;
+  reportsFor = database: role:
+    pkgs.lib.recursiveUpdate (withReports reportGrant) {
+      targets.proxy.bindings.reports.requiredPostgres = {inherit database role;};
+    };
   app = reports.deployment.stacks.production.targets.proxy;
   # A tool registration grants only the operation explicitly selected.
   tools = operation:
@@ -744,6 +748,9 @@ in
     database = "reporting";
     role = "reader";
   };
+  assert (fold (reportsFor "reporting" "reader") platform).deployment == reports.deployment;
+  assert rejects (reportsFor "reporting" "writer") platform;
+  assert rejects (reportsFor "other" "reader") platform;
   assert rejects (withReports {}) platform;
   assert rejects (withReports (pkgs.lib.recursiveUpdate reportGrant {"production/proxy".postgres.url = "unexpected";})) platform;
   assert (postgres.allocate reporting).clientForService (reader "manual" // sql) == reportGrant."production/proxy".postgres;

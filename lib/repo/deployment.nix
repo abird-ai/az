@@ -260,7 +260,7 @@
       "${context}: ${qualified} does not meet the required mount and access policy at ${path}";
   in
     assert require (builtins.isAttrs binding) "${context}: expected a binding";
-    assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs" "prefix" "scheme" "requireEndpoint" "requiredPolicy" "requiredRoutes"] binding context;
+    assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs" "prefix" "scheme" "requireEndpoint" "requiredPolicy" "requiredRoutes" "requiredPostgres"] binding context;
     assert require (label input && label kind && label operation) "${context}: invalid binding";
     assert require (builtins.isString qualified && source != null) "${context}: unknown resource or missing capability";
     assert require (source.kind == kind && source.provider == (binding.provider or target.provider)) "${context}: incompatible kind or provider instance for ${qualified}";
@@ -282,6 +282,9 @@
     assert !(binding ? requiredRoutes)
     || (require (hostRoute && builtins.isAttrs binding.requiredRoutes) "${context}: requiredRoutes needs a host origin and a mount map"
       && builtins.all meetsRoute (attrNames binding.requiredRoutes));
+    assert !(binding ? requiredPostgres)
+    || require (grant ? postgres && binding.requiredPostgres == {inherit (grant.postgres) database role;})
+    "${context}: ${qualified} does not grant the required PostgreSQL database and role";
     assert require (!host || (target.inputs or {}) == {}) "${context}: NixOS only accepts connection.host at runtime";
     assert require (objectStore == (binding ? verbs)) "${context}: specify verbs only for S3 bindings";
     assert !objectStore || validVerbs context grant.verbs binding.verbs;
