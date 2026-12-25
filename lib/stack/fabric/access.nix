@@ -1,5 +1,6 @@
 {validation}: let
   inherit (validation.mk "invalid access selectors") require requireOnly uniqueStrings;
+  requireProtocol = protocol: require (builtins.elem protocol ["tcp" "udp"]) "service access protocol must be tcp or udp";
   selectorList = context: value: let
     values =
       if builtins.isAttrs value
@@ -61,13 +62,33 @@ in rec {
       && matches destination edge.destination
       && builtins.elem listener.port (edge."${protocol}Ports" or []);
   in
-    assert require (builtins.elem protocol ["tcp" "udp"]) "service access protocol must be tcp or udp";
-      builtins.deepSeq [listener.port source destination] {
+    assert requireProtocol protocol;
+      builtins.deepSeq [listener.port source destination] rec {
         inherit source destination protocol;
         endpoint = listener;
         inherit (listener) port;
         sameFabric = source.fabric == destination.fabric;
         grants = map (edge: {inherit (edge) id logicalEdge;}) (builtins.filter covers contract.access);
+        missingGrant = !sameFabric && grants == [];
+      };
+
+  forListener = {
+    contract,
+    serviceRegistry,
+    service,
+    portName,
+    protocol,
+  }: let
+    trace = client: {
+      name = client;
+      value = forService {inherit contract serviceRegistry client service portName protocol;};
+    };
+    clients = builtins.listToAttrs (map trace (serviceRegistry.allowedClientsFor service portName));
+  in
+    assert requireProtocol protocol;
+      builtins.seq clients {
+        inherit clients;
+        missing = builtins.filter (client: clients.${client}.missingGrant) (builtins.attrNames clients);
       };
 
   # Every source reaches every destination, with exactly the declared ports.

@@ -136,7 +136,7 @@ in {
       }: let
         trace = access.forService (listener // {inherit serviceRegistry contract protocol;});
       in
-        assert require (trace.sameFabric || trace.grants != [])
+        assert require (!trace.missingGrant)
         "${target}: no fabric grant from ${grant.client} (${trace.source.fabric}) to ${service}.${portName} (${trace.destination.fabric}) on ${protocol}/${toString trace.port}";
           trace.endpoint;
       endpoint =

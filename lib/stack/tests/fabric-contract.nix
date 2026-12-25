@@ -243,6 +243,14 @@
       inherit (split) contract;
       inherit serviceRegistry client service portName protocol;
     };
+  webAccess = protocol:
+    stackComponent.fabric.access.forListener {
+      inherit (split) contract;
+      inherit serviceRegistry protocol;
+      service = "web";
+      portName = "https";
+    };
+  https = webAccess "tcp";
   caller = {
     identity = "probe";
     policy = "private";
@@ -464,10 +472,10 @@ in
   assert pkgs.lib.any (check: !check.assertion && pkgs.lib.hasInfix "destinaton" check.message) misspelled.assertions;
   assert !(pkgs.lib.hasInfix "tcp dport 8443 accept" misspelled.nftablesTable.incusManagedFabricPolicy.content);
   assert pkgs.lib.any (check: !check.assertion) malformedSubnet.assertions;
-  assert map (edge: edge.id) (trace "standby" "web" "https" "tcp").grants == ["self:app-cold"];
+  assert https.missing == [] && https.clients.web.sameFabric;
+  assert map (edge: edge.id) https.clients.standby.grants == ["self:app-cold"];
+  assert (webAccess "udp").missing == ["standby"];
   assert map (edge: edge.logicalEdge) (trace "web" "standby" "ssh" "tcp").grants == ["whole"];
-  assert (trace "web" "web" "https" "tcp").sameFabric;
-  assert (trace "standby" "web" "https" "udp").grants == [];
   assert !(builtins.tryEval (trace "standby" "standby" "ssh" "tcp")).success;
   assert checkedGrant "standby" "web" "https" "tcp"
   == caller

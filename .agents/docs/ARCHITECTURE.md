@@ -240,10 +240,11 @@ checkout, not AZ.
 - [Service access traces](../../lib/stack/fabric/access.nix) require registry
   admission before matching directional grants. Use each service's role and
   placement, checking its address against the contract's preferred family. A
-  container host alias is not a fabric identity. With `requireFabricAccess`,
-  `listenerGrants` uses the trace's admitted endpoint and requires a match
-  across fabrics. No trace metadata enters the grant. Matches describe explicit
-  grants, not firewall installation.
+  container host alias is not a fabric identity. `forListener` indexes
+  `forService` traces by admitted client name, not address. Both its `missing`
+  list and `listenerGrants` with `requireFabricAccess` use `missingGrant`: only
+  crossings need a match. No trace metadata enters the grant. Matches describe
+  explicit grants, not firewall installation.
 - [Incus routing inputs](../../lib/stack/fabric/incus.nix) bind concrete
   segments to a local bridge and project both families into existing firewall
   rules. The router plan retains every expanded grant in contract order,

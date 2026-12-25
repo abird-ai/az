@@ -1108,8 +1108,13 @@ ab.stack.fabric.access.forService {
 A denied caller or mismatched placement fails evaluation. Otherwise, inspect
 `source`, `destination` and the admitted `endpoint`. Each match in `grants`
 names the `logicalEdge` and router plan `id`. An empty list means no declared
-match for that direction, port and protocol. Check `sameFabric` before looking
-for a router rule. This doesn't test reachability.
+match for that direction, port and protocol. `missingGrant` is true only when
+the caller crosses fabrics without a match.
+
+To review the whole listener, use `ab.stack.fabric.access.forListener` with the
+same arguments except `client`. Each admitted service has one trace under
+`clients`, even when callers share an address. `missing` lists the names with
+missing grants in sorted order. Neither lookup tests reachability.
 
 Each custom `forwardRules` entry takes `from`, `to` and at least one nonempty
 list of `tcpPorts` or `udpPorts`. Optional `source` and `destination` addresses
