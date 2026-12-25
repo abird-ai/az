@@ -593,7 +593,7 @@ implementation. Continue with the next unblocked change.
 184. [x] Mount a service at a different public path from its upstream. Let
          prefix routes replace their mount with a literal upstream path or strip
          it entirely. Keep exact matches and auth callbacks separate.
-185. [ ] Select named connect and idle timeouts for declared TCP listeners.
+185. [x] Select named connect and idle timeouts for declared TCP listeners.
          Shared SNI proxies and their fallback must agree on one effective
          listener policy. Keep UDP separate.
 
@@ -713,19 +713,20 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       client. The combined projection kept streams in `rest` and rejected
       callback routes and duplicate upstream keys. TCP listened and mapped on
       587 with SNI, keeping upstream 10026. UDP defaulted to 10026. Dedicated
-      TCP skipped preread; shared SNI used one fallback and rejected two.
-      Protected aliases rendered their own Host and verified TLS name; the HTTP
-      alias used a separate OAuth2 caller. The mail proxy and inbox route shared
-      port 8443 and rendered HTTPS with Host and certificate verification for
-      the mail name. The inbox mapped `/inbox/` to `/v2/` and rendered a 307
-      preserving the query on the bare mount. The proxy streamed uploads with a
-      30s timeout. The route kept an 8k header buffer and 90s read/10s send
-      timeouts. Both kept private cache headers with logs off and shared a 16m
-      IPv6 OAuth2 check for 2m and 16m uploads. Same-host and cross-host root
-      redirects kept queries and a self-redirect failed. Rendered rules kept
-      paths on legacy URLs and sent root-relative redirects to a fixed URL.
-      Public `/status/` kept only the app listener and rendered no subtree
-      match.
+      TCP skipped preread; shared SNI used one fallback and rejected two. TCP
+      rendered 5s connect and 2m idle limits. A conflicting fallback and a TCP
+      profile on UDP both failed. Protected aliases rendered their own Host and
+      verified TLS name; the HTTP alias used a separate OAuth2 caller. The mail
+      proxy and inbox route shared port 8443 and rendered HTTPS with Host and
+      certificate verification for the mail name. The inbox mapped `/inbox/` to
+      `/v2/` and rendered a 307 preserving the query on the bare mount. The
+      proxy streamed uploads with a 30s timeout. The route kept an 8k header
+      buffer and 90s read/10s send timeouts. Both kept private cache headers
+      with logs off and shared a 16m IPv6 OAuth2 check for 2m and 16m uploads.
+      Same-host and cross-host root redirects kept queries and a self-redirect
+      failed. Rendered rules kept paths on legacy URLs and sent root-relative
+      redirects to a fixed URL. Public `/status/` kept only the app listener and
+      rendered no subtree match.
 - [x] The same evaluation split static roots and mounts with distinct callback
       hosts, preserving `/help.v1/` and `/help_v1/`, read-only volume and store
       context. Mount-only sign-in left siblings public. Denied callers, mixed

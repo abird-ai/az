@@ -22,6 +22,10 @@
         message = "2m";
         upload = "16m";
       };
+      tcpTimeouts.submission = {
+        connect = "5s";
+        server = "2m";
+      };
       timeouts = {
         mail = "30s";
         inbox = {
@@ -219,6 +223,7 @@
         inherit (mail) client service;
         port = "smtp";
         listenPort = 587;
+        timeout = "submission";
       };
     in {
       relay = submission // {inherit (mail) domain;};
@@ -520,6 +525,8 @@ in
   assert pkgs.lib.hasInfix "listen 587;" streamConfig;
   assert pkgs.lib.hasInfix "mail.example.test stream_relay;" streamConfig;
   assert pkgs.lib.hasInfix "default stream_unnamed;" streamConfig;
+  assert pkgs.lib.hasInfix "proxy_connect_timeout 5s;" streamConfig && pkgs.lib.hasInfix "proxy_timeout 2m;" dedicated;
+  assert fails (nginx.renderStreamProxies (pkgs.lib.recursiveUpdate declaredStreams {unnamed.proxyTimeout = "30s";}));
   assert pkgs.lib.hasInfix "proxy_pass stream_unnamed;" dedicated && !(pkgs.lib.hasInfix "ssl_preread" dedicated);
   assert fails (nginx.renderStreamProxies (declaredStreams // {another = declaredStreams.unnamed;}));
   assert pkgs.lib.hasInfix "listen 10026 udp;" streamConfig;
@@ -618,6 +625,14 @@ in
   assert fails (declare {stream.proxies.relay = mail // {client = "native";};});
   assert fails (declare {stream.proxies.relay = mail // {listenPort = 0;};});
   assert fails (declare {stream.proxies.relay = mail // {portOnly = true;};});
+  assert fails (declare {
+    stream.proxies.datagram =
+      mail
+      // {
+        protocol = "udp";
+        timeout = "submission";
+      };
+  });
   assert proxy.upstreams == ["10.10.30.60:8443"] && proxy.port == 443;
   assert (route {}).upstreams == ["host.containers.internal:8443"] && (route {}).upstreamTlsName == webmail.hostName;
   assert (route {client = null;}).upstreams == proxy.upstreams;

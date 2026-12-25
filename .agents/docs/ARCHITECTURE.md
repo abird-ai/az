@@ -388,7 +388,10 @@ checkout, not AZ.
   sets the public listener and port mappings, never the named upstream used for
   registry admission and fabric calls. Only explicit TCP `portOnly` without a
   domain normalizes to a null host group. A sole unnamed upstream bypasses
-  preread; alongside SNI names it supplies the listener's one fallback.
+  preread; alongside SNI names it supplies the listener's one fallback. Resolve
+  named TCP profiles from `limits.tcpTimeouts` using the HTTP duration
+  validator. Compare connect and idle values across the whole listener before
+  rendering one pair of directives.
 - `mkHttpsGatewayProxy` binds the vhost, Host and SNI to one HTTPS claim. It
   checks the named client's admitted upstream against the route endpoint before
   exposing any proxy fields. The gateway supplies certificate trust; a route

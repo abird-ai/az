@@ -914,6 +914,7 @@
 
   mkStreamProxyListenServer = listenKey: proxies: let
     firstProxy = builtins.head proxies;
+    timeouts = proxy: [(proxy.proxyConnectTimeout or null) (proxy.proxyTimeout or null)];
     namedProxies = builtins.filter (proxy: proxy.serverNames != []) proxies;
     unnamed = builtins.filter (proxy: proxy.serverNames == []) proxies;
     defaultProxy =
@@ -941,6 +942,8 @@
     then mkStreamProxyServer firstProxy.name firstProxy
     else if firstProxy.protocol == "udp"
     then throw "nginx stream listener ${listenKey} cannot use nginxHostNames because UDP has no TLS SNI preread"
+    else if builtins.any (proxy: timeouts proxy != timeouts firstProxy) (builtins.tail proxies)
+    then throw "nginx stream listener ${listenKey} has conflicting connect or idle timeouts"
     else
       mapBlock
       + builtins.concatStringsSep "\n" ([
@@ -2317,6 +2320,15 @@ in rec {
     lib.mapAttrs redirect declarations;
   streamProxiesFromDeclarations = serviceRegistry: declarations: let
     composer = ingressComposerFor serviceRegistry;
+    tcpTimeoutFor = profile: let
+      value = serviceRegistry.limits.tcpTimeouts.${profile} or null;
+    in
+      assert builtins.isString profile
+      && profile != ""
+      && builtins.isAttrs value
+      && builtins.attrNames value == ["connect" "server"]
+      && builtins.all ingressComposerLib.validDuration (builtins.attrValues value)
+      || throw "Expected a TCP timeout profile with literal connect and server durations"; value;
     expose = name: declaration @ {
       service,
       port,
@@ -2324,6 +2336,7 @@ in rec {
       protocol,
       client ? null,
       listenPort ? null,
+      timeout ? null,
     }: let
       args =
         {
@@ -2333,10 +2346,10 @@ in rec {
         // builtins.intersectAttrs {inherit client listenPort;} declaration;
     in
       if protocol == "tcp"
-      then composer.mkTcpServiceProxy (args // {hostGroup = domain;})
+      then composer.mkTcpServiceProxy (args // {hostGroup = domain;} // lib.optionalAttrs (declaration ? timeout) {tcpTimeout = tcpTimeoutFor timeout;})
       # UDP has no TLS SNI preread; route by listener port only.
       else if protocol == "udp"
-      then composer.mkUdpServiceProxy args
+      then assert !(declaration ? timeout) || throw "nginx stream proxy ${name} cannot use a TCP timeout on UDP"; composer.mkUdpServiceProxy args
       else throw "nginx stream proxy ${name} requires tcp or udp";
   in
     streamProxiesFromExposedPorts (lib.mapAttrs expose declarations);

@@ -1,4 +1,6 @@
 rec {
+  validDuration = duration: builtins.isString duration && builtins.match "[0-9]+(ms|[smhdw])?" duration != null;
+
   mkTimeout = value:
     if builtins.isAttrs value
     then {
@@ -254,12 +256,11 @@ rec {
 
     declaredTimeout = profile: let
       value = registry.limits.timeouts.${profile} or null;
-      valid = duration: builtins.isString duration && builtins.match "[0-9]+(ms|[smhdw])?" duration != null;
     in
       assert (
         if builtins.isAttrs value
-        then builtins.attrNames value == ["read" "send"] && valid value.read && valid value.send
-        else valid value
+        then builtins.attrNames value == ["read" "send"] && validDuration value.read && validDuration value.send
+        else validDuration value
       )
       || throw "Expected a literal nginx duration or read/send pair for ${profile}";
         mkTimeout value;

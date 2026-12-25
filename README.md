@@ -1630,6 +1630,18 @@ listener still waits for client data, so don't use it for server-first
 protocols. Without that entry the first named proxy remains the fallback.
 Multiple port-only entries on one listener are an error.
 
+For TCP, set `timeout = "submission";` on the proxy to select a registry profile
+such as:
+
+```nix
+limits.tcpTimeouts.submission = { connect = "5s"; server = "2m"; };
+```
+
+`connect` limits connection setup; `server` limits idle time between reads or
+writes. All proxies on the same TCP port, including the fallback, must resolve
+to the same two values. Omit `timeout` to use `tcpTimeouts.default` if defined,
+otherwise nginx's defaults. UDP doesn't accept TCP profiles.
+
 For HTTP proxies and routes with `policy.auth = "edge";`, set `edgeAuthClient`
 to check a separate caller against `oauth2-proxy.http`. Use the same field on
 the callback route (`target = "edge-auth";`). The renderer passes this name to
