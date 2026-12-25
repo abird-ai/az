@@ -1030,6 +1030,40 @@ inspection-only bucket binding does not change the host connection. Selecting
 the host only checks the cross-stack producer; it cannot apply it. See the
 [machine fixture](lib/tests/deployment-bindings.nix).
 
+### Bind a private service listener
+
+A website can depend on a search service without publishing it. In the
+`production` stack's deployment function, use `serviceRegistry` to extend two
+NixOS targets:
+
+```nix
+api.provider = "hosts";
+api.provides.search = {
+  kind = "service-endpoint";
+  operations.connect."production/proxy" = {
+    identity = "proxy";
+    policy = "search-client";
+    endpoint = serviceRegistry.clientEndpointForService {
+      client = "proxy";
+      service = "search";
+      portName = "http";
+    };
+  };
+};
+proxy.provider = "hosts";
+proxy.bindings.search = {
+  resource = "search";
+  kind = "service-endpoint";
+  operation = "connect";
+};
+```
+
+The registry admits the calling service; the grant names its deployment target.
+Inspect `config.deploymentBindings."production/proxy".search.endpoint` for
+`host` and `port`. The inspection-only graph adds `production/api` to the
+proxy's prerequisites, not its runtime inputs or SSH connection. This neither
+opens a port nor grants a public route.
+
 ### Route a host-backed website
 
 In the owning stack, use the

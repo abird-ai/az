@@ -163,10 +163,13 @@ implementation. Continue with the next unblocked change.
 39. [x] Mount an owner-published HTTP backend from another placement using the
         website client's admitted registry endpoint. Preserve the application's
         origin, policy and transport options without copying a local address.
-40. [ ] Let a website host declare its private service listener dependency in
+40. [x] Let a website host declare its private service listener dependency in
         the inspection graph. Require an explicit connect grant, retain the
         caller's endpoint outside v1 and select the service host as a
         prerequisite.
+41. [ ] Let TCP and UDP service proxies use the same named-client admission and
+        placement as HTTP ingress. Keep backend selection distinct from stream
+        protocol, listener port and SNI routing.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -207,7 +210,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 - [x] Offline `extraction` and `deployment-bindings` evaluation and Nix lint
       passed. A gateway accepted an inherited mount policy and rejected missing,
       public and differently matched mounts. A protected mount did not satisfy
-      whole-site access. The v1 graph stayed unchanged.
+      whole-site access. A private listener required a connect grant and an
+      endpoint. Only the dependency reached v1; SSH settings stayed intact.
 - [x] Offline service-client, extraction and component-boundary evaluation and
       Nix lint passed. Website and nginx clients used admitted upstreams without
       changing the published policy or transport. Denied clients and competing

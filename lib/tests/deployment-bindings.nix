@@ -363,14 +363,44 @@
             })).route;
       };
     };
+  manualEndpoint = serviceRegistry: client:
+    serviceRegistry.clientEndpointForService {
+      inherit client;
+      service = "manual";
+      portName = "https";
+    };
   viaListener = client: {serviceRegistry}:
     pkgs.lib.recursiveUpdate (staffRoute manual) {
-      targets.proxy.provides.manual.operations.route."production/edge".endpoint = serviceRegistry.clientEndpointForService {
-        inherit client;
-        service = "manual";
-        portName = "https";
+      targets.proxy.provides.manual.operations.route."production/edge".endpoint = manualEndpoint serviceRegistry client;
+    };
+  # The same hosts and listener, without a public route or DNS grant.
+  privateSite = grants: {
+    targets = {
+      proxy =
+        proxy
+        // {
+          provides.manual = {
+            kind = "service-endpoint";
+            operations.connect = grants;
+          };
+        };
+      edge = {
+        inherit (viaHost.targets.edge) type configuration connection provider;
+        bindings.manual = {
+          resource = "manual";
+          provider = "hosts";
+          kind = "service-endpoint";
+          operation = "connect";
+        };
       };
     };
+  };
+  connect = {
+    identity = "edge";
+    policy = "private";
+    endpoint = manualEndpoint config.stacks.production.serviceRegistry "edge";
+  };
+  private = fold (privateSite {"production/edge" = connect;}) {};
   routed = fold (viaListener "edge") platform;
   hostGraph = (fold viaProxy platform).deployment;
   changeRoute = fields: pkgs.lib.recursiveUpdate viaProxy {targets.edge.bindings.site = fields;};
@@ -618,6 +648,11 @@ in
     port = 8443;
   };
   assert rejects (viaListener "backup") platform;
+  assert private.deployment.inspectionOnly;
+  assert private.deployment.stacks.production.targets.edge == builtins.removeAttrs chain.edge ["resources"];
+  assert private.deploymentBindings."production/edge".manual.endpoint == connect.endpoint;
+  assert rejects (privateSite {}) {};
+  assert rejects (privateSite {"production/edge" = builtins.removeAttrs connect ["endpoint"];}) {};
   assert "s3:${archive.scheme}://${archive.endpoint.host}:${toString archive.endpoint.port}/${archive.bucket}/${archive.prefix}"
   == "s3:http://10.10.1.40:3900/controller-backups/controller-prod";
   assert archived.deployment.stacks.production.targets.proxy.connection == proxy.connection;

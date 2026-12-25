@@ -171,7 +171,10 @@ checkout, not AZ.
   `websites.backendForClient` use the same
   [registry lookup](../../lib/services/support/backend-for-client.nix). The
   composer rejects competing upstreams. The website adapter replaces only the
-  publisher's local upstreams, retaining origin, policy and transport.
+  publisher's local upstreams, retaining origin, policy and transport. A
+  [private listener](../../README.md#bind-a-private-service-listener) requires a
+  separate `connect` grant between NixOS targets. Only the dependency enters v1,
+  never the endpoint or a public claim.
 - [Object storage](../../README.md#bind-a-garage-bucket-to-a-backup-client)
   resolves a permitted service endpoint and bucket grant per client. A
   host-backed bucket adds a prerequisite, not a runtime input. Client settings

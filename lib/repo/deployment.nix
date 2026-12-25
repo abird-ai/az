@@ -75,6 +75,7 @@
   offer = id: owner: declaration: let
     managed = owner != null;
     host = managed && owner.target.type or null == "nixos";
+    listener = declaration.kind == "service-endpoint";
     requiredClaim = declaration.requiredClaim or null;
     sitePolicy = declaration.sitePolicy or null;
     siteRoutes = declaration.siteRoutes or {};
@@ -115,20 +116,22 @@
       && validation.isDnsName (builtins.head name);
     validGrant = operation: consumer: grant: let
       context = "${id}: grant to ${consumer}";
-      postgres = host && declaration.kind == "postgres" && operation == "connect" && targetTypes.${consumer} == "nixos";
+      hostClient = targetTypes.${consumer} == "nixos";
+      postgres = host && declaration.kind == "postgres" && operation == "connect" && hostClient;
       extra =
         if postgres
         then ["postgres"]
         else if s3 != null
         then ["endpoint" "scheme" "prefix" "verbs"]
-        else if hostOrigin && operation == "route" && targetTypes.${consumer} == "nixos"
+        else if listener || (hostOrigin && operation == "route" && hostClient)
         then ["endpoint"]
         else [];
     in
       require (targetTypes ? ${consumer}) "${id}: unknown consumer ${consumer}"
       && require (builtins.isAttrs grant) "${id}: invalid grant to ${consumer}"
       && requireOnly (["identity" "policy"] ++ extra) grant context
-      && (s3 == null && !(grant ? endpoint) || validEndpoint context (grant.endpoint or null))
+      && (!listener || require hostClient "${context}: service endpoints need a NixOS client")
+      && (s3 == null && !listener && !(grant ? endpoint) || validEndpoint context (grant.endpoint or null))
       && (s3 == null || validS3Grant context grant)
       && (!postgres || validPostgres context (grant.postgres or null))
       && require (label (grant.identity or null) && label (grant.policy or null)) "${id}: ${consumer} needs identity and policy references";
@@ -152,6 +155,7 @@
       && require (label (s3.region or null) && label (s3.bucket or null)) "${id}: expected S3 region and bucket"
     );
     assert require (builtins.isAttrs operations && operations != {} && builtins.all validOperation (attrNames operations)) "${id}: invalid operations";
+    assert !listener || require (host && requiredClaim == null && attrNames operations == ["connect"]) "${id}: service endpoints need a NixOS owner and only a private connect operation";
     assert require (!managed
       || host
       || (
@@ -162,7 +166,7 @@
         && label (owner.target.readiness or null)
         && owner.target.outputs.${owner.target.readiness} or null == "bool"
       )) "${id}: expected a Terraform string output and boolean readiness"; {
-      inherit hostOrigin native operations output provider requiredClaim s3 sitePolicy siteRoutes;
+      inherit hostOrigin listener native operations output provider requiredClaim s3 sitePolicy siteRoutes;
       kind = declaration.kind;
       owner =
         if managed
@@ -224,6 +228,7 @@
     assert require (!source.native || source.provider == target.provider) "${context}: native binding crosses provider instances";
     assert require (source.owner != consumer) "${context}: use native references inside one root";
     assert require (grant != null) "${context}: ${operation} not granted by ${qualified}";
+    assert !source.listener || require (!(binding ? claim)) "${context}: a private listener cannot claim a public name";
     assert require (source.requiredClaim == null || source.requiredClaim == (binding.claim or null)) "${context}: claim does not match ${qualified}";
     assert !(binding ? requiredPolicy) || require (hostRoute && plain binding.requiredPolicy && binding.requiredPolicy == source.sitePolicy) "${context}: ${qualified} does not meet the required whole-site access policy";
     assert !(binding ? requiredRoutes)
@@ -237,7 +242,7 @@
       require (host && kind == "host-address" && operation == "resolve" && source.output != null) "${context}: expected a managed connection.host address"
       && require (!(target.connection or {} ? host)) "${context}: binding shadows a connection host"
     else
-      require (!host || objectStore || hostRoute || grant ? postgres) "${context}: unsupported NixOS binding"
+      require (!host || objectStore || hostRoute || source.listener || grant ? postgres) "${context}: unsupported NixOS binding"
       && require (!(target.inputs or {} ? ${input})) "${context}: binding shadows an input";
       {
         inherit kind operation;
@@ -252,7 +257,7 @@
         else {}
       )
       // (
-        if hostRoute && grant ? endpoint
+        if source.listener || (hostRoute && grant ? endpoint)
         then {inherit (grant) endpoint;}
         else if grant ? postgres
         then {inherit (grant) postgres;}

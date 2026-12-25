@@ -130,7 +130,8 @@ Set `sites.docs.routes."/search".service = "search";` on the website. The
 registry must admit `proxy` on `search.http`. Only `upstreams` changes; the
 owner's origin, access policy, TLS and resolver settings still apply. The owner
 must already provide a reachable listener. This doesn't expose a loopback
-service or open a firewall.
+service or open a firewall. To show the host dependency in the inspection graph,
+[bind the private listener](../../../README.md#bind-a-private-service-listener).
 
 For gateway planning, read `publishedSites.<site>` from the module or resolver.
 The record contains `origin`, the whole-site `policy` and `routes` keyed by
