@@ -229,18 +229,9 @@ impl<'a> Graph<'a> {
         Ok(())
     }
 
-    fn summarize_changes(&mut self, spec: &DeploymentSpec) {
-        self.root_changes.clear();
-        // Walk consumers first. Pass roots through every hard edge, not just waits.
-        let mut affected = BTreeMap::<&str, BTreeSet<&str>>::new();
-        for node in self.targets.iter().rev() {
-            let mut roots = affected.remove(node.id).unwrap_or_default();
-            if self.roots.contains(node.id) {
-                roots.insert(node.id);
-            }
-            for dep in spec.targets[node.id].hard_edges() {
-                affected.entry(dep).or_default().extend(&roots);
-            }
+    fn summarize_changes(&mut self, spec: &'a DeploymentSpec) {
+        let mut changes = BTreeMap::<_, BTreeMap<_, _>>::new();
+        self.visit_with_roots(spec, |node, roots| {
             if let Some(comparison) = node
                 .nixos
                 .as_ref()
@@ -251,13 +242,14 @@ impl<'a> Graph<'a> {
                 )
             {
                 for root in roots {
-                    self.root_changes
+                    changes
                         .entry(root)
                         .or_default()
                         .insert(node.id, comparison.change);
                 }
             }
-        }
+        });
+        self.root_changes = changes;
     }
 }
 

@@ -9,7 +9,8 @@ use super::execution::{self, Mode, Outcome};
 use super::flake::{Flake, Source};
 use super::manifest::{DeploymentSpec, Implementation};
 use super::{
-    DependencyLinks, Details, Graph, Impact, InputLinks, SelectionReason, Selectors, selector_ids,
+    Authority, DependencyLinks, Details, Graph, Impact, InputLinks, SelectionReason, Selectors,
+    selector_ids,
 };
 use crate::fleet::deploy::{GenerationChange, SystemGeneration};
 use crate::fleet::plan::{BlockedPlan, Transition};
@@ -240,6 +241,20 @@ impl Execution {
 
 impl<'a> Graph<'a> {
     fn add_details(&mut self, spec: &'a DeploymentSpec) -> Result<()> {
+        let mut check_only = DependencyLinks::new();
+        if self
+            .targets
+            .iter()
+            .any(|node| node.authority == Authority::Imported)
+        {
+            self.visit_with_roots(spec, |node, roots| {
+                if node.authority == Authority::Imported {
+                    for root in roots {
+                        check_only.entry(root).or_default().insert(node.id);
+                    }
+                }
+            });
+        }
         let mut waves = BTreeMap::new();
         for node in &mut self.targets {
             let target = &spec.targets[node.id];
@@ -263,6 +278,7 @@ impl<'a> Graph<'a> {
             let mut details = Details {
                 wave: node.wave,
                 wave_set_by,
+                check_only: check_only.remove(node.id).unwrap_or_default(),
                 names: BTreeMap::new(),
                 selectors: target.selectors(node.id),
                 declared_outputs: &target.outputs,
@@ -620,6 +636,9 @@ fn print_graph(graph: Graph<'_>) {
             for (id, reason) in details.wave_set_by {
                 println!("  wave set by: {id} ({reason})");
             }
+            for id in details.check_only {
+                println!("  check-only prerequisite: {id}");
+            }
             for (key, value) in details.names {
                 println!("  {key}: {value}");
             }
@@ -824,11 +843,13 @@ mod tests {
             nodes[3]["details"],
             json!({
                 "wave": 3, "wave_set_by": {"platform/edge": "hard"},
+                "check_only": ["platform/dns", "platform/edge"],
                 "configuration": "api", "services": ["production/status", "production/website"]
             })
         );
         // Worker requires only DNS, but orders after the selected www.
         assert_eq!(nodes[4]["details"]["wave"], 4);
+        assert_eq!(nodes[4]["details"]["check_only"], json!(["platform/dns"]));
         assert_eq!(
             nodes[4]["details"]["wave_set_by"],
             json!({"production/www": "after"})
@@ -843,7 +864,7 @@ mod tests {
     fn nix_only_keeps_unplanned_dependencies_and_runtime_references() {
         let mut spec = scoped_spec();
         spec.inspection_only = false;
-        let roots = ["production/www".into(), "production/docs".into()];
+        let roots = ["production/www", "production/docs", "platform/dns"].map(str::to_owned);
         let mut graph = spec.graph(&roots, None, &[]).unwrap();
         assert!(graph.nix_targets(&spec, false).is_err());
         graph.nix_targets(&spec, true).unwrap();
@@ -857,6 +878,9 @@ mod tests {
         assert_eq!(nodes[2]["authority"], "imported");
         assert_eq!(nodes[2]["details"]["readiness_output"], "ready");
         assert_eq!(nodes[3]["details"]["wave"], 3);
+        // Selecting DNS independently removes it from imports without granting a write.
+        assert_eq!(nodes[0]["authority"], "not_granted");
+        assert_eq!(nodes[3]["details"]["check_only"], json!(["platform/edge"]));
         assert!(nodes[2].get("outcome").is_none());
         assert_eq!(
             nodes[3]["inputs"]["connection.host"],

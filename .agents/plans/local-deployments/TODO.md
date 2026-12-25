@@ -450,9 +450,12 @@ implementation. Continue with the next unblocked change.
 136. [x] Compose narrow Incus forwarding rules for one admitted listener. Use
          only assigned caller and service addresses and the requested protocol
          and port. Reject missing grants or attachments; skip local calls.
-137. [ ] Show which check-only prerequisites each selected root relies on in
+137. [x] Show which check-only prerequisites each selected root relies on in
          graph and flake plan details. Follow hard dependencies across scopes
          without changing selection or granting write access.
+138. [ ] Derive narrow Incus forwarding rules from named ingress calls. Keep
+         HTTP, stream and edge authentication callers distinct. Require each
+         crossing's grant and attachments without opening the whole listener.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -490,14 +493,15 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       wave setters (`hard` vs `after`), not earlier prerequisites. Cycle reports
       excluded blocked consumers. Traces distinguished inputs, explicit
       dependencies and readiness gates. Impact preserved the combined view
-      across overlapping roots. Explanations identified check-only imports.
-      Nix-only previews kept host references unresolved and rejected NixOS
-      exports. Saved status attributed a database change and local profile drift
-      to the web root without blocking it or including an ordering-only root.
-      Cold plans and stopped runs traced blockers through dependencies, not
-      ordering or unrelated skipped work. Synthetic Nix evaluation accepted
-      default and named outputs but rejected foreign or switched paths. No
-      package build, CLI or provider invocation.
+      across overlapping roots. Root details listed transitive imports but
+      excluded ordering-only links and independently selected targets. Nix-only
+      previews kept host references unresolved and rejected NixOS exports. Saved
+      status attributed a database change and local profile drift to the web
+      root without blocking it or including an ordering-only root. Cold plans
+      and stopped runs traced blockers through dependencies, not ordering or
+      unrelated skipped work. Synthetic Nix evaluation accepted default and
+      named outputs but rejected foreign or switched paths. No package build,
+      CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
       matching bucket grant requirement preserved the graph; either a different
       identity or policy failed. Routing and DNS rejected mismatched grants

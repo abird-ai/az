@@ -148,6 +148,25 @@ impl<'a> Graph<'a> {
         })
     }
 
+    fn visit_with_roots(
+        &self,
+        spec: &'a DeploymentSpec,
+        mut visit: impl FnMut(&Node<'a>, BTreeSet<&'a str>),
+    ) {
+        // Walk consumers first. Pass roots through every hard edge, not just waits.
+        let mut affected = DependencyLinks::new();
+        for node in self.targets.iter().rev() {
+            let mut roots = affected.remove(node.id).unwrap_or_default();
+            if self.roots.contains(node.id) {
+                roots.insert(node.id);
+            }
+            for dep in spec.targets[node.id].hard_edges() {
+                affected.entry(dep).or_default().extend(&roots);
+            }
+            visit(node, roots);
+        }
+    }
+
     fn trace_blockers(&mut self, spec: &'a DeploymentSpec, blocks: impl Fn(&Node<'a>) -> bool) {
         // Each predecessor is already classified. Keep direct links so callers
         // can follow the chain without replacing a target's own observations.
@@ -265,6 +284,8 @@ struct Details<'a> {
     wave: usize,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     wave_set_by: BTreeMap<&'a str, &'static str>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    check_only: BTreeSet<&'a str>,
     #[serde(flatten)]
     names: BTreeMap<&'static str, &'a str>,
     #[serde(flatten)]

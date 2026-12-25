@@ -573,6 +573,10 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   `hard` (an input or `requires`) or `after` (ordering only). A hard dependency
   takes precedence if both apply. Earlier prerequisites don't set the wave. The
   map is omitted for wave 1.
+- On each selected root, `details.check_only` lists its direct and transitive
+  check-only prerequisites, excluding `after`. Here `production/site` lists
+  `platform/dns`. Select DNS independently too and the list disappears: DNS is
+  now in scope, but a change still needs its own grant. Empty lists are omitted.
 - `details.services` and `details.resources` list all selectors owned by each
   selected target, including imported prerequisites. Reuse these names with
   `--service` or `--resource`. Empty lists are omitted.
@@ -709,11 +713,11 @@ source, `plan` still uses the managed host workflow and can contact hosts.
   `unplanned: true`; their inputs and any NixOS `connection.host` references
   remain unresolved. In both modes, NixOS targets cannot declare outputs or
   accept inputs other than `connection.host`. Package inputs must be pinned.
-- Add `--details` to see the same dependency waves, selectors and declarations
-  as `graph --details` alongside the desired Nix paths. For example,
-  `az fleet plan --flake . --stack production --nix-only --details` shows the
-  workspace and readiness requirement of each unplanned Terraform root without
-  querying it. You can combine `--details` with `--status-file`.
+- Add `--details` to see the same check-only prerequisites, waves, selectors and
+  declarations as `graph --details` alongside the desired Nix paths. For
+  example, `az fleet plan --flake . --stack production --nix-only --details`
+  shows the workspace and readiness requirement of each unplanned Terraform root
+  without querying it. You can combine `--details` with `--status-file`.
 - The preview requires at least one selected system or package and rejects
   `--allow`. Success means the desired Nix paths resolved, not that deployment
   is ready. Use `graph` for inspection-only exports.
