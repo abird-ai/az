@@ -208,7 +208,9 @@ checkout, not AZ.
 - [nginx HTTP and stream proxies](../../lib/services/nginx/ingress-composer.nix)
   and `websites.backendForClient` use the same
   [registry lookup](../../lib/services/support/backend-for-client.nix). The
-  composer rejects competing upstreams. Logout hops use the same HTTP route
+  composer rejects competing upstreams. `withEdgeAuthClient` selects one
+  admitted `oauth2-proxy.http` endpoint for auth subrequests and callbacks,
+  independently of application admission. Logout hops use the same HTTP route
   lookup without changing public redirects. The website adapter replaces only
   the publisher's local upstreams, retaining origin, policy and transport. A
   [private listener](../../README.md#bind-a-private-service-listener) requires a

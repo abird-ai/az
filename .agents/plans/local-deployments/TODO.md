@@ -265,9 +265,12 @@ implementation. Continue with the next unblocked change.
         explicit preferences.
 74. [x] Render IPv6 default hosts correctly in nginx instance proxies and
         dynamic routes. Keep explicit upstream lists unchanged.
-75. [ ] Let nginx resolve the OAuth2 proxy for a named edge client, separately
+75. [x] Let nginx resolve the OAuth2 proxy for a named edge client, separately
         from the protected application's client. Keep the local host default and
         reject overrides of an admitted authentication endpoint.
+76. [ ] Show graph details alongside desired Nix paths on request in flake
+        plans. Include unplanned Terraform roots in mixed previews without
+        changing selection, status comparison or execution authority.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -324,14 +327,15 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. Logout kept its public redirect.
       Registry and AI clients used the Podman host or bracketed IPv6. Instance
-      proxies and routes both bracketed the IPv6 default host. A denied caller
-      could not obtain a private URL. Access to the default listener did not
-      authorize the GPU port or its model IDs. Consumer URLs kept HTTPS over
-      IPv6 and grouped the alias's declared model IDs in endpoint order. Mixed
-      host and Podman sources split by family; IPv4-only lookup rejected the
-      mix. Ingress declarations retained the admitted client and rejected denied
-      listeners, role overrides and edge-auth targets with a client. No build or
-      live traffic.
+      proxies and routes both bracketed the IPv6 default host. Edge auth and
+      callbacks shared an admitted IPv6 endpoint and rejected overrides. A
+      denied caller could not obtain a private URL. Access to the default
+      listener did not authorize the GPU port or its model IDs. Consumer URLs
+      kept HTTPS over IPv6 and grouped the alias's declared model IDs in
+      endpoint order. Mixed host and Podman sources split by family; IPv4-only
+      lookup rejected the mix. Ingress declarations retained the admitted client
+      and rejected denied listeners, role overrides and edge-auth targets with a
+      client. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

@@ -1277,6 +1277,14 @@ variants), `mkTcpServiceProxy` and `mkUdpServiceProxy` check `allowedServices`
 on `upstreamPortName` (default: `portName`). A co-located Podman client uses
 `host.containers.internal`. Listener ports, SNI and public names don't change.
 
+To reach the OAuth2 proxy through the registry, use
+`(ab.services.nginx.ingressComposerFor serviceRegistry).withEdgeAuthClient "edge"`.
+Use that composer for `mkEdgeProtectedProxy`, `mkEdgeProtectedRoute` and
+`mkOauth2ProxyRoute`. It checks `edge` against `oauth2-proxy.http`, separately
+from the application's `client`. Don't override `authRequest` or the callback's
+`upstreams`. Without this opt-in, edge auth still uses
+`host.containers.internal` by default.
+
 For logout, set `client` on `mkLogoutChainRoute` or on individual hops in
 `mkLogoutChainRoutes`. Each hop uses its own service listener. The browser still
 follows the next hop's public URL or the final redirect.

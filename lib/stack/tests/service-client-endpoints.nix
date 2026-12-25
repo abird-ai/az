@@ -58,6 +58,13 @@
           allowedServices = ["native"];
         };
       };
+      oauth2-proxy = {
+        role = "client";
+        ports.http = {
+          port = 4180;
+          allowedServices = ["native"];
+        };
+      };
       native = {role = "client";};
       denied = {role = "client";};
     };
@@ -169,6 +176,19 @@
   };
   coldClient = fixture {serviceSpecs = fixtureArgs.serviceSpecs // {app = fixtureArgs.serviceSpecs.app // {placement = "cold";};};};
   ipv6 = fixture {roleEndpoints.client.address = "fd42::62";};
+  composer = ingressComposerFor ipv6;
+  edge = composer.withEdgeAuthClient "native";
+  inbox = {
+    inherit (webmail) client serviceName hostGroup;
+    portName = "web";
+    path = "/inbox";
+    clientMaxBodySize = "2m";
+  };
+  protected = edge.mkEdgeProtectedRoute inbox;
+  callback = {
+    hostGroup = "mail";
+    path = "/oauth2";
+  };
   nginxDefaults.defaultHost = ipv6.ipForService "inference";
   instances.inference.exposedPorts.gpu = {
     port = ipv6.portFor "inference" "gpu";
@@ -276,6 +296,13 @@ in
   assert (route {client = null;}).upstreams == proxy.upstreams;
   assert fails (route {client = "denied";});
   assert fails (route {extra.upstreams = ["other:8443"];});
+  assert (composer.mkEdgeAuth null).upstream == "host.containers.internal:4180";
+  assert protected.upstreams == proxy.upstreams && protected.authRequest.clientMaxBodySize == "2m";
+  assert protected.authRequest.upstream == "[fd42::62]:4180";
+  assert (edge.mkOauth2ProxyRoute callback).upstreams == [protected.authRequest.upstream];
+  assert fails ((composer.withEdgeAuthClient "app").mkEdgeAuth null);
+  assert fails (edge.mkEdgeProtectedRoute (inbox // {timeout.authRequest = null;}));
+  assert fails (edge.mkOauth2ProxyRoute (callback // {extra.upstreams = ["other:4180"];}));
   assert (logout {}).mail.upstreams == ["host.containers.internal:8443"];
   assert (logout {}).mail.errorRedirects
   == [

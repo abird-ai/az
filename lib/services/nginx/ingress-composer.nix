@@ -1,8 +1,9 @@
-{
-  mkIngressComposer = {
+rec {
+  mkIngressComposer = options @ {
     lib,
     rateLimitProfiles,
     serviceRegistry,
+    edgeAuthClient ? null,
     oauth2ProxyListenPort ? serviceRegistry.portFor "oauth2-proxy" "http",
   }: let
     registry = serviceRegistry;
@@ -48,10 +49,25 @@
           };
       };
 
+    edgeAuthUpstream =
+      if edgeAuthClient == null
+      then "host.containers.internal:${toString oauth2ProxyListenPort}"
+      else
+        registry.upstreamForClient {
+          client = edgeAuthClient;
+          service = "oauth2-proxy";
+          portName = "http";
+        };
+    checkEdgeOverride = field: args:
+      edgeAuthClient
+      == null
+      || !(args ? ${field} || args ? extra.${field} || args ? timeout.${field})
+      || throw "Cannot override ${field} with a named edge authentication client";
+
     mkEdgeAuth = clientMaxBodySize:
       {
         provider = "oauth2-proxy";
-        upstream = "host.containers.internal:${toString oauth2ProxyListenPort}";
+        upstream = edgeAuthUpstream;
         resolver = null;
         externalScheme = "https";
         prefix = "/oauth2";
@@ -160,24 +176,16 @@
     mkCspServiceProxy = args:
       mkServiceProxy ({useUpstreamCsp = true;} // args);
 
-    mkEdgeProtectedProxy = args: let
-      authClientMaxBodySize = args.authClientMaxBodySize or null;
-    in
-      mkServiceProxy (withEdgeAuthCachePolicy ((without args ["authClientMaxBodySize"])
-        // {
-          authRequest = mkEdgeAuth authClientMaxBodySize;
-          useUpstreamCsp = true;
-        }));
+    withEdgeAuth = args: defaultBodyLimit:
+      assert checkEdgeOverride "authRequest" args;
+        withEdgeAuthCachePolicy ((without args ["authClientMaxBodySize"])
+          // {
+            authRequest = mkEdgeAuth (args.authClientMaxBodySize or defaultBodyLimit);
+            useUpstreamCsp = true;
+          });
 
-    mkEdgeProtectedRoute = args: let
-      authClientMaxBodySize =
-        args.authClientMaxBodySize or (args.clientMaxBodySize or null);
-    in
-      mkServiceRoute (withEdgeAuthCachePolicy ((without args ["authClientMaxBodySize"])
-        // {
-          authRequest = mkEdgeAuth authClientMaxBodySize;
-          useUpstreamCsp = true;
-        }));
+    mkEdgeProtectedProxy = args: mkServiceProxy (withEdgeAuth args null);
+    mkEdgeProtectedRoute = args: mkServiceRoute (withEdgeAuth args (args.clientMaxBodySize or null));
 
     mkHttpsServiceProxy = args @ {hostName, ...}: let
       proxyArgs = {portName = "https";} // without args ["hostName"];
@@ -242,18 +250,19 @@
     mkUdpServiceProxy = mkStreamServiceProxy "udp";
 
     mkOauth2ProxyRoute = args:
-      mkServiceRoute (withExtra ({
-          serviceName = "oauth2-proxy";
-          hostGroup = "auth";
-          upstreams = [(mkEdgeAuth null).upstream];
-          useUpstreamCsp = false;
-          rateLimit = rateLimitProfiles.web;
-        }
-        // args) {
-        resolver = (mkEdgeAuth null).resolver;
-        stripPath = false;
-        proxyCookiePath = "/";
-      });
+      assert checkEdgeOverride "upstreams" args;
+        mkServiceRoute (withExtra ({
+            serviceName = "oauth2-proxy";
+            hostGroup = "auth";
+            upstreams = [(mkEdgeAuth null).upstream];
+            useUpstreamCsp = false;
+            rateLimit = rateLimitProfiles.web;
+          }
+          // args) {
+          resolver = (mkEdgeAuth null).resolver;
+          stripPath = false;
+          proxyCookiePath = "/";
+        });
 
     mkLogoutUrl = {
       hostGroup,
@@ -399,5 +408,8 @@
       mkUdpServiceProxy
       ;
     inherit logoutPath urlEncode;
+    withEdgeAuthClient = client:
+      assert builtins.isString client && client != "";
+        mkIngressComposer (options // {edgeAuthClient = client;});
   };
 }
