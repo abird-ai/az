@@ -1049,9 +1049,11 @@ in incus.mkManagedFabricPolicy inputs
 
 Use `interfaces.<fabric> = "bridge-name"` for other local bridges. The
 projection starts with quarantine policies and emits cross-fabric grants between
-selected attachments for every enabled family. Inspect the policy assertions
-before use. The physical owner still supplies next hops, activates the firewall
-and verifies reachability.
+selected attachments for every enabled family. In a custom `forwardRules` entry,
+`source` and `destination` are optional. Any addresses you specify must belong
+to the same enabled family. Inspect the policy assertions before use. The
+physical owner still supplies next hops, activates the firewall and verifies
+reachability.
 
 ### Compare existing Terraform owners
 

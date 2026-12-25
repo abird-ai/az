@@ -585,6 +585,9 @@
     validPort = port: builtins.isInt port && port > 0 && port < 65536;
     validPortList = ports: builtins.isList ports && lib.all validPort ports;
 
+    validForwardAddress = family: address:
+      family != null && builtins.elem family enabledFamilies && validAddressForFamily family address;
+
     validForwardRule = rule: let
       sourceFamily =
         if builtins.isAttrs rule && rule ? source && builtins.isString rule.source
@@ -600,20 +603,8 @@
       && builtins.isString (rule.to or null)
       && builtins.elem rule.from managedFabricNames
       && builtins.elem rule.to managedFabricNames
-      && (
-        !(rule ? source)
-        || (
-          builtins.isString rule.source
-          && validAddressForFamily (addressFamily rule.source) rule.source
-        )
-      )
-      && (
-        !(rule ? destination)
-        || (
-          builtins.isString rule.destination
-          && validAddressForFamily (addressFamily rule.destination) rule.destination
-        )
-      )
+      && (!(rule ? source) || validForwardAddress sourceFamily rule.source)
+      && (!(rule ? destination) || validForwardAddress destinationFamily rule.destination)
       && compatibleFamilies sourceFamily destinationFamily
       && validPortList (rule.tcpPorts or [])
       && validPortList (rule.udpPorts or [])
@@ -926,7 +917,7 @@
       {
         assertion = invalidForwardRules == [];
         message =
-          "Incus managed fabric policy forwardRules must reference managed fabrics and include tcpPorts or udpPorts: "
+          "Incus managed fabric policy forwardRules must reference managed fabrics and include tcpPorts or udpPorts; explicit addresses must share an enabled family: "
           + lib.concatMapStringsSep ", " describeForwardRule invalidForwardRules;
       }
     ];

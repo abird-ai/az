@@ -221,8 +221,10 @@ checkout, not AZ.
   expand on their own. [Incus routing inputs](../../lib/stack/fabric/incus.nix)
   bind concrete segments to a local bridge and project both families into
   existing firewall rules. Force IPv6 parsing during validation so policy
-  assertions report malformed subnets and overlap checks skip them. The physical
-  owner still installs routes.
+  assertions report malformed subnets and overlap checks skip them. Validate
+  explicit forwarding addresses against `enabledFamilies` before rendering, even
+  for interface selectors without a family. The physical owner still installs
+  routes.
 - The [service registry](../../lib/stack/registry.nix) projects each listener's
   explicit callers by address family, deduplicated in policy order.
   `clientSourceCidrForService` uses the same source calculation before
