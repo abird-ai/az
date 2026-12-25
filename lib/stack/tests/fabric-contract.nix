@@ -345,6 +345,14 @@
   webPlan = planWeb router "tcp";
   withCold = pkgs.lib.recursiveUpdate router {routed.app-cold = "app";};
   webCall = client: builtins.removeAttrs (webListener "tcp") ["serviceRegistry"] // {inherit client;};
+  standbyCall = webCall "standby";
+  webCalls = [standbyCall (webCall "web") standbyCall (standbyCall // {protocol = "udp";})];
+  callPlan = selected:
+    policy.planCallAccess {
+      inherit serviceRegistry;
+      router = selected;
+      calls = webCalls;
+    };
   callRules = calls:
     policy.forwardRulesForCalls {
       router = withCold;
@@ -502,7 +510,10 @@ in
   assert (planWeb withCold "udp").standby.status == "missing-grant";
   assert builtins.length (webRules withCold "tcp") == 2;
   assert callRules [(webCall "web")] == [];
-  assert callRules [(webCall "standby") (webCall "standby")] == webRules withCold "tcp";
+  assert callRules [standbyCall standbyCall] == webRules withCold "tcp";
+  assert map (row: row.status) (callPlan router) == ["missing-attachment" "same-fabric" "missing-grant"];
+  assert builtins.head (callPlan withCold) == standbyCall // {port = 443;} // (planWeb withCold "tcp").standby;
+  assert !(builtins.tryEval (callRules webCalls)).success;
   assert !(builtins.tryEval (callRules [
     {
       client = "standby";

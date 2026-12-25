@@ -207,20 +207,32 @@
       forwardRules = lib.unique (lib.concatMap rulesFor (builtins.attrNames listener.clients));
     };
 
-  forwardRulesForCalls = {
+  callAccess = {
     router,
     serviceRegistry,
     calls,
   }: let
     fabrics = managedFabrics router;
-    rulesFor = call:
-      fabrics.rulesForCall call (forService (call
-        // {
-          inherit (router) contract;
-          inherit serviceRegistry;
-        }));
+    resolve = call @ {
+      client,
+      service,
+      portName,
+      protocol,
+    }: let
+      trace = forService {
+        inherit (router) contract;
+        inherit serviceRegistry client service portName protocol;
+      };
+    in {
+      plan = call // {inherit (trace) port;} // fabrics.planCall trace;
+      forwardRules = fabrics.rulesForCall call trace;
+    };
+    entries = map resolve (lib.unique calls);
   in
-    builtins.seq fabrics (lib.unique (lib.concatMap rulesFor (lib.unique calls)));
+    builtins.seq fabrics {
+      plan = map (entry: entry.plan) entries;
+      forwardRules = lib.unique (lib.concatMap (entry: entry.forwardRules) entries);
+    };
 
   mkManagedFabricPolicy = {
     defaultFabric ? {},
@@ -1101,7 +1113,9 @@
   };
 in {
   inherit allowToHostProfiles fabricPolicyProfiles guestsForAccess mkManagedFabricPolicy;
-  inherit forwardRulesForCalls planManagedFabrics;
+  inherit planManagedFabrics;
+  planCallAccess = args: (callAccess args).plan;
+  forwardRulesForCalls = args: (callAccess args).forwardRules;
   planListenerAccess = args: (listenerAccess args).plan;
   forwardRulesForListener = args: (listenerAccess args).forwardRules;
   projectManagedFabrics = router: (planManagedFabrics router).inputs;

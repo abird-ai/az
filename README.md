@@ -1172,12 +1172,20 @@ To forward only the calls named in ingress, use the stack's normalized
 declarations instead of selecting whole listeners:
 
 ```nix
-forwardRules = incus.forwardRulesForCalls {
+ingressAccess = {
   inherit router;
   inherit (stack) serviceRegistry;
   calls = ab.stack.ingress.clientCalls stack.ingress.declarations;
 };
+coverage = incus.planCallAccess ingressAccess;
+forwardRules = incus.forwardRulesForCalls ingressAccess;
 ```
+
+Inspect `coverage` first. Each distinct `client`, `service`, `portName` and
+`protocol` appears once in first-use order, with the private `port` and the same
+status, grants and missing fabrics as the listener plan. You can see all missing
+grants and attachments together. Rule generation still fails if any crossing is
+incomplete.
 
 HTTP proxies and routes use TCP. Stream proxies keep their declared protocol. An
 `edgeAuthClient` adds its own TCP call to `oauth2-proxy.http`, including on

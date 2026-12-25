@@ -468,9 +468,12 @@ implementation. Continue with the next unblocked change.
 142. [x] Support port-only TCP ingress for server-first protocols and an
          explicit fallback on shared SNI listeners. Reject ambiguous fallback
          routes without changing existing named-only or UDP routing.
-143. [ ] Preview router coverage for a set of named ingress calls. Identify all
+143. [x] Preview router coverage for a set of named ingress calls. Identify all
          missing grants and attachments before projecting strict rules, without
          widening the selection to whole listeners.
+144. [ ] Project PostgreSQL calls for router planning and forwarding from bound
+         allocations. Include only services with both listener admission and a
+         provisioned database role, without exposing SQL identities.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -649,9 +652,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       needed none. Listener-only rules narrowed a subnet grant to the SSH
       address pair in both families and rejected incomplete crossings. Ingress
       kept mail and OAuth2 callers separate. Named calls excluded other clients,
-      collapsed duplicate rules and rejected denied access. Offline fabric,
-      service, binding, component and extraction evaluations and Nix lint
-      passed.
+      collapsed duplicate rules and rejected denied access. The preview showed
+      local and incomplete paths together; strict projection still failed.
+      Offline fabric, service, binding, component and extraction evaluations and
+      Nix lint passed.
 - [x] Offline component and extraction evaluations passed. The Incus comparison
       distinguished a missing guest, a state change and extra declarations on
       another controller.
