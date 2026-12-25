@@ -317,12 +317,13 @@
     assigned = builtins.groupBy routerFor (builtins.filter (entry: !entry.trace.sameFabric) entries);
     rules = name: router:
       lib.unique (lib.concatMap (entry: router.rulesForCall entry.call entry.trace) (assigned.${name} or []));
-    # Resolve every crossing before exposing any router's rules or policy inputs.
+    # Resolve every crossing before exposing router or listener rules.
     forwardRules = builtins.seq assigned (builtins.mapAttrs rules fabrics);
   in
     assert lib.assertMsg (builtins.isAttrs via && builtins.all validSource (builtins.attrNames via)) "Expected via.<source fabric>.<destination fabric> to name a router for a crossing";
     assert builtins.all (router: builtins.seq router true) (builtins.attrValues fabrics); {
       inherit forwardRules;
+      listenerInputs = builtins.seq assigned (listenerInputsFor serviceRegistry entries);
       plan = map (entry: entry.plan) entries;
       grantUsage = map usage contract.access;
       inputs = builtins.mapAttrs (name: selected:
@@ -384,12 +385,8 @@
     && validAddressForFamily family subnet;
   validPort = port: builtins.isInt port && port > 0 && port < 65536;
 
-  listenerInputRulesForCalls = {
-    serviceRegistry,
-    service,
-    calls,
-  }: let
-    listeners = (serviceRegistry.clientSourcesForCalls calls).${service} or {};
+  listenerRuleLines = byService: service: let
+    listeners = byService.${service} or {};
     render = protocol: sources: let
       sourceRule = family: cidr:
         assert lib.assertMsg
@@ -399,9 +396,32 @@
       assert lib.assertMsg (builtins.elem protocol ["tcp" "udp"] && validPort sources.port)
       "Invalid listener protocol or port for ${service}";
         lib.concatMap (family: map (sourceRule family) sources.${family}) addressFamilies;
-    rules = lib.concatMap (protocols: builtins.concatLists (lib.mapAttrsToList render protocols)) (builtins.attrValues listeners);
   in
-    builtins.seq (serviceRegistry.serviceFor service) (builtins.concatStringsSep "\n" (lib.unique rules));
+    lib.concatMap (protocols: builtins.concatLists (lib.mapAttrsToList render protocols)) (builtins.attrValues listeners);
+
+  renderListenerRules = byService: services:
+    builtins.concatStringsSep "\n" (lib.unique (lib.concatMap (listenerRuleLines byService) services));
+
+  listenerInputRulesForCalls = {
+    serviceRegistry,
+    service,
+    calls,
+  }:
+    builtins.seq (serviceRegistry.serviceFor service)
+    (renderListenerRules (serviceRegistry.clientSourcesForCalls calls) [service]);
+
+  listenerInputsFor = serviceRegistry: entries: let
+    byService = serviceRegistry.clientSourcesForCalls (builtins.catAttrs "call" entries);
+    hostFor = entry: (serviceRegistry.endpointForService entry.call.service).host;
+    forHost = _: incoming: let
+      services = lib.unique (map (entry: entry.call.service) incoming);
+    in {
+      inherit services;
+      extraInputRules = renderListenerRules byService services;
+    };
+    forFabric = _: incoming: builtins.mapAttrs forHost (builtins.groupBy hostFor incoming);
+  in
+    builtins.mapAttrs forFabric (builtins.groupBy (entry: entry.trace.destination.fabric) entries);
 
   mkManagedFabricPolicy = {
     defaultFabric ? {},

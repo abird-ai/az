@@ -575,9 +575,12 @@ implementation. Continue with the next unblocked change.
 178. [x] Render nftables input rules for one service from admitted named calls.
          Keep the private port, protocol and source CIDR together, including
          local container callers.
-179. [ ] Group listener rules by destination fabric and host in `routeCalls`.
+179. [x] Group listener rules by destination fabric and host in `routeCalls`.
          Include same-fabric calls and co-located services. Require complete
          crossing assignments before exposing any host's rules.
+180. [ ] Break down `graph --impact` by output when comparing several changed
+         exports. Show each export's downstream targets alongside the combined
+         trace, distinguishing typed reads from readiness gates.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -785,11 +788,12 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       separate. Named calls excluded other clients, collapsed duplicate rules
       and rejected denied access. Both candidates stayed visible for `app-cold`
       to `east`; only the selected mirror got rules. Its policy rendered the TCP
-      443 address pair. Idle routers kept no broad grants. An unresolved
-      crossing blocked even an idle router's policy inputs but not grant review.
-      Repeated TCP calls matched once and left UDP on the same port unmatched.
-      Offline fabric, service, binding, component and extraction evaluations and
-      Nix lint passed.
+      443 address pair. Idle routers kept no broad grants. The `east.app` rules
+      admitted local and standby HTTPS; only `app-cold.spare-app` got SSH. An
+      unresolved crossing blocked router and listener inputs but not grant
+      review. Repeated TCP calls matched once and left UDP on the same port
+      unmatched. Offline fabric, service, binding, component and extraction
+      evaluations and Nix lint passed.
 - [x] Offline component and extraction evaluations passed. The Incus comparison
       distinguished a missing guest, a state change and extra declarations on
       another controller.

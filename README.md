@@ -1230,8 +1230,19 @@ inputs keep the attachments and quarantine defaults but **replace** the full
 grant list with forwarding rules for assigned calls only. Idle routers get no
 forwarding rules. To inspect just the rules, read `routes.forwardRules.east`.
 
-An unresolved crossing blocks both outputs for every router. You can still
-inspect `routes.plan` and `routes.grantUsage`.
+Use `routes.listenerInputs.<fabric>.<host>` on the destination host. For
+example, on host `app` in fabric `east`:
+
+```nix
+networking.firewall.extraInputRules = routes.listenerInputs.east.app.extraInputRules;
+```
+
+The adjacent `services` list names the called services. Identical rules appear
+once, even across services. Same-fabric calls contribute listener rules even
+without a forwarding rule.
+
+An unresolved crossing blocks router and listener rules for all hosts. You can
+still inspect `routes.plan` and `routes.grantUsage`.
 
 `routes.grantUsage` lists every expanded grant (`id`, `logicalEdge`) in contract
 order. Each row shows matching `calls` with their private `port` and route

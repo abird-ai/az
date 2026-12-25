@@ -355,7 +355,8 @@
         grants."app/jobs" = caller // {client = "standby";};
       });
   standbyTcp = standbyAccess "tcp" split.contract;
-  webCalls = [standbyCall (webCall "web") standbyCall] ++ (standbyAccess "udp" null).clientCalls;
+  webTcpCalls = [standbyCall (webCall "web") standbyCall];
+  webCalls = webTcpCalls ++ (standbyAccess "udp" null).clientCalls;
   callPlan = selected:
     policy.planCallAccess {
       inherit serviceRegistry;
@@ -386,15 +387,19 @@
     via.app-cold.east = "mirror";
   };
   mirrorPolicy = policy.mkManagedFabricPolicy chosenRoute.inputs.mirror;
+  sshListener = {
+    service = "standby";
+    portName = "ssh";
+    protocol = "tcp";
+  };
+  listeners = (route {calls = webTcpCalls ++ [(sshListener // {client = "web";})];}).listenerInputs;
   sshOnly = policy.mkManagedFabricPolicy ((policy.projectManagedFabrics withCold)
     // {
-      forwardRules = policy.forwardRulesForListener {
-        router = withCold;
-        inherit serviceRegistry;
-        service = "standby";
-        portName = "ssh";
-        protocol = "tcp";
-      };
+      forwardRules = policy.forwardRulesForListener (sshListener
+        // {
+          router = withCold;
+          inherit serviceRegistry;
+        });
     });
   sshRules = sshOnly.nftablesTable.incusManagedFabricPolicy.content;
   coverage = policy.guestsForAccess {
@@ -556,7 +561,15 @@ in
   assert (builtins.elemAt across.grantUsage 2).unmatchedUdpPorts == [8443];
   assert !(builtins.tryEval across.forwardRules.core).success;
   assert !(builtins.tryEval across.inputs.core.defaultPolicy).success;
-  assert (route {calls = [standbyCall (webCall "web") standbyCall];}).forwardRules
+  assert !(builtins.tryEval across.listenerInputs).success;
+  assert listeners.east.app.services == ["web"];
+  assert pkgs.lib.splitString "\n" listeners.east.app.extraInputRules
+  == [
+    "ip saddr 10.20.2.21/32 tcp dport 443 accept"
+    "ip saddr 10.20.3.20/32 tcp dport 443 accept"
+  ];
+  assert listeners.app-cold.spare-app.extraInputRules == "ip saddr 10.20.3.20/32 tcp dport 22 accept";
+  assert (route {calls = webTcpCalls;}).forwardRules
   == {
     core = [];
     cold = callRules [standbyCall];
@@ -575,14 +588,7 @@ in
   assert pkgs.lib.all (check: check.assertion) mirrorPolicy.assertions;
   assert pkgs.lib.hasInfix "ip saddr 10.20.2.21 ip daddr 10.20.3.20 tcp dport 443 accept" mirrorPolicy.nftablesTable.incusManagedFabricPolicy.content;
   assert !(builtins.tryEval (route {via.app-cold.east = "core";}).forwardRules).success;
-  assert !(builtins.tryEval (callRules [
-    {
-      client = "standby";
-      service = "standby";
-      portName = "ssh";
-      protocol = "tcp";
-    }
-  ])).success;
+  assert !(builtins.tryEval (callRules [(sshListener // {client = "standby";})])).success;
   assert !(builtins.tryEval (webRules router "tcp")).success;
   assert !(builtins.tryEval (webRules withCold "udp")).success;
   assert map (edge: edge.logicalEdge) (trace "web" "standby" "ssh" "tcp").grants == ["whole"];
