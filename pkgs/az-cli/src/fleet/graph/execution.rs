@@ -173,11 +173,7 @@ pub(super) fn execute<'a>(
                 configuration,
                 connection,
             } => {
-                ensure!(
-                    target.outputs.is_empty()
-                        && node.inputs.keys().all(|&k| k == "connection.host"),
-                    "{id}: only connection.host may be resolved at runtime for NixOS"
-                );
+                target.check_nixos_bindings(id)?;
                 Box::new(host::Host::new(
                     node,
                     configuration,

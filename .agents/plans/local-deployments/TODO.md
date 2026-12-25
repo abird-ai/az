@@ -239,9 +239,12 @@ implementation. Continue with the next unblocked change.
 65. [x] Check that the default package path belongs to the derivation's `out`
         output just as for named outputs. Keep the plan and build selection
         consistent when a package overrides `outPath`.
-66. [ ] Reject unsupported NixOS exports in flake plans, including mixed
+66. [x] Reject unsupported NixOS exports in flake plans, including mixed
         previews. Share the driver's host I/O rules without narrowing graph
         inspection or resolving runtime addresses.
+67. [ ] Expose client-aware upstreams and private URLs from the service
+        registry. Use the admitted listener and caller placement, including
+        co-located containers and IPv6, without changing clientless lookups.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -282,7 +285,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       selected `after` edges. Selection explanations followed typed host inputs
       and other hard dependencies only. A mixed `requires`/`after` cycle
       excluded a blocked consumer. Output impact distinguished the host address
-      binding from the Terraform readiness gate. In a Nix-only preview a saved
+      binding from the Terraform readiness gate. Nix-only previews retained
+      runtime host addresses as references and rejected NixOS exports. A saved
       host blocker crossed a package and an unplanned Terraform root without
       replacing the consumer's generation facts. No package build, CLI or
       provider invocation.

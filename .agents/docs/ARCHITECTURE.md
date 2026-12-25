@@ -25,7 +25,9 @@
   path validation. Both implicit `out` and named outputs must carry the selected
   derivation and output in their Nix string context. Build that exact output.
   The inventory check runs even for packages alone. Only execution checks output
-  presence or builds. `plan --flake DIR --nix-only` keeps Terraform nodes
+  presence or builds. Flake planning and local execution reject NixOS exports
+  and inputs other than `connection.host` on selected targets. Inspection still
+  shows declarations. `plan --flake DIR --nix-only` keeps Terraform nodes
   unplanned and NixOS runtime addresses unresolved. `--status-file` compares
   only NixOS systems. The same required-host blockers determine exit status and
   propagate through hard dependencies, including packages and unplanned

@@ -244,11 +244,10 @@ impl<'a> Graph<'a> {
             let target = &spec.targets[node.id];
             match &target.implementation {
                 Implementation::Nixos { configuration, .. } => {
+                    target.check_nixos_bindings(node.id)?;
                     // A runtime address is not an input to the toplevel derivation.
                     ensure!(
-                        node.inputs
-                            .keys()
-                            .all(|&key| nix_only && key == "connection.host"),
+                        nix_only || node.inputs.is_empty(),
                         "{}: cannot plan with unresolved inputs",
                         node.id
                     );

@@ -256,6 +256,19 @@ impl Target {
         }
     }
 
+    pub fn check_nixos_bindings(&self, id: &str) -> Result<()> {
+        ensure!(
+            self.outputs.is_empty(),
+            "{id}: NixOS targets cannot export runtime outputs"
+        );
+        // The dedicated connection.host binding is separate from inputs.
+        ensure!(
+            self.inputs.is_empty(),
+            "{id}: only connection.host may be resolved at runtime for NixOS"
+        );
+        Ok(())
+    }
+
     pub fn bindings(&self) -> impl Iterator<Item = (&str, &Binding)> {
         let host = if let Implementation::Nixos { connection, .. } = &self.implementation
             && let Address::Output(binding) = &connection.host

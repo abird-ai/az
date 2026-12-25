@@ -627,6 +627,7 @@ fn report(result: impl serde::Serialize) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fleet::graph::manifest::OutputType;
 
     fn scoped_spec() -> DeploymentSpec {
         DeploymentSpec::from_projection(Path::new("/absent"), json!({
@@ -748,6 +749,14 @@ mod tests {
         );
         let mut terraform = spec.graph(&[], None, &[]).unwrap();
         assert!(terraform.nix_targets(&spec, true).is_err());
+        spec.targets
+            .get_mut("production/www")
+            .unwrap()
+            .outputs
+            .insert("address".into(), OutputType::String);
+        let mut graph = spec.graph(&roots, None, &[]).unwrap();
+        assert!(graph.nix_targets(&spec, true).is_err());
+
         let args = ["fleet", "plan", "--nix-only"];
         assert!(
             Inspection::try_parse_from(args.into_iter().chain(["--manifest=az.toml"])).is_err()

@@ -670,7 +670,8 @@ source, `plan` still uses the managed host workflow and can contact hosts.
   `az fleet plan --flake . --stack production --nix-only`. JSON sets
   `result.nix_only` to `true`. Terraform targets stay in order with
   `unplanned: true`; their inputs and any NixOS `connection.host` references
-  remain unresolved. Other NixOS inputs and unpinned package inputs are errors.
+  remain unresolved. In both modes, NixOS targets cannot declare outputs or
+  accept inputs other than `connection.host`. Package inputs must be pinned.
 - The preview requires at least one selected system or package and rejects
   `--allow`. Success means the desired Nix paths resolved, not that deployment
   is ready. Use `graph` for inspection-only exports.
