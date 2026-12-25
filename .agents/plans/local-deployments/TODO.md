@@ -390,9 +390,12 @@ implementation. Continue with the next unblocked change.
 116. [x] Show which required hosts block each selected root in a saved-status
          plan. Trace through intermediate packages and Terraform targets, keep
          direct waiting links and exclude ordering-only paths.
-117. [ ] Let HTTP and stream service proxies use a resolved private listener
+117. [x] Let HTTP and stream service proxies use a resolved private listener
          binding as their upstream. Preserve listener and TLS settings, reject
          competing endpoint choices and keep edge authentication independent.
+118. [ ] Resolve private inference API aliases from deployment listener bindings
+         without a registry lookup. Keep API transport and model metadata local
+         to the alias and out of the deployment graph.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -471,16 +474,18 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       bindings on exact claim and cross-zone CNAME conflicts.
 - [x] Offline service-client, AI projection, inference and module, extraction
       and component-boundary evaluation and Nix lint passed. Website, HTTP and
-      stream clients used admitted upstreams. Logout kept its public redirect.
-      Registry and AI clients used the Podman host or bracketed IPv6. Instance
-      proxies and routes both bracketed the IPv6 default host. Edge auth and
-      callbacks shared an admitted IPv6 endpoint and rejected overrides. A
-      denied caller could obtain neither a private URL nor a source CIDR.
-      Single-caller lookups matched Podman and IPv6 sources. Shared listener
-      grants resolved distinct Podman and native endpoints and rejected denied
-      clients and endpoint overrides. Access to the default listener did not
-      authorize the GPU port, device or model IDs. Device and model groups kept
-      HTTPS over IPv6 and endpoint order. Catalog selection used the named
+      stream clients used admitted upstreams. HTTPS and TCP proxies used the
+      same bound IPv6 listener. HTTPS kept its public port and TLS name and
+      rejected competing upstreams and a route grant. Logout kept its public
+      redirect. Registry and AI clients used the Podman host or bracketed IPv6.
+      Instance proxies and routes both bracketed the IPv6 default host. Edge
+      auth and callbacks shared an admitted IPv6 endpoint and rejected
+      overrides. A denied caller could obtain neither a private URL nor a source
+      CIDR. Single-caller lookups matched Podman and IPv6 sources. Shared
+      listener grants resolved distinct Podman and native endpoints and rejected
+      denied clients and endpoint overrides. Access to the default listener did
+      not authorize the GPU port, device or model IDs. Device and model groups
+      kept HTTPS over IPv6 and endpoint order. Catalog selection used the named
       listener's HTTPS URL and admitted model alias. Consumers kept `/prefix/`
       natively and derived `/prefix/v1` for OpenAI. Mixed host and Podman
       sources split by family; IPv4-only lookup rejected the mix. Ingress

@@ -80,15 +80,30 @@ rec {
         inherit clientMaxBodySize;
       };
 
-    inherit (import ../support/backend-for-client.nix) backendForClient;
+    inherit (import ../support/backend-for-client.nix) backendForBinding backendForClient;
     # Resolve after all overrides so none can replace an admitted endpoint.
     withServiceUpstreams = {
+      args,
+      binding,
       client,
       serviceName,
       upstreamPortName,
       defaultUpstreams ? registry.upstreamsForService serviceName upstreamPortName,
     }: config:
-      if client == null
+      if args ? binding
+      then
+        if
+          client
+          != null
+          || args ? upstreamPortName
+          || builtins.any (field: config ? ${field}) ["binding" "client" "upstreamPortName" "upstream" "upstreams"]
+        then throw "Cannot combine a listener binding with another upstream selection for ${serviceName}"
+        else
+          backendForBinding {
+            inherit binding;
+            backend = config;
+          }
+      else if client == null
       then {upstreams = defaultUpstreams;} // config
       else if config ? upstreams
       then throw "Cannot override upstreams with a named client for ${serviceName}.${upstreamPortName}"
@@ -106,6 +121,7 @@ rec {
       portName ? "http",
       upstreamPortName ? portName,
       serverNames ? registry.domains.${hostGroup},
+      binding ? null,
       client ? null,
       upstreams ? null,
       authRequest ? null,
@@ -133,7 +149,7 @@ rec {
         // extra
         // optional (timeout != null) timeout;
     in
-      withServiceUpstreams {inherit client serviceName upstreamPortName;} proxy;
+      withServiceUpstreams {inherit args binding client serviceName upstreamPortName;} proxy;
 
     mkServiceRoute = args @ {
       serviceName,
@@ -142,6 +158,7 @@ rec {
       portName ? "http",
       upstreamPortName ? portName,
       serverName ? registry.domainFor hostGroup,
+      binding ? null,
       client ? null,
       upstreams ? null,
       authRequest ? null,
@@ -171,7 +188,7 @@ rec {
         // extra
         // optional (timeout != null) timeout;
     in
-      withServiceUpstreams {inherit client serviceName upstreamPortName;} route;
+      withServiceUpstreams {inherit args binding client serviceName upstreamPortName;} route;
 
     mkCspServiceProxy = args:
       mkServiceProxy ({useUpstreamCsp = true;} // args);
@@ -215,6 +232,7 @@ rec {
         if hostGroup == null
         then []
         else registry.domains.${hostGroup},
+      binding ? null,
       client ? null,
       upstream ? null,
       tcpTimeout ? registry.limits.tcpTimeouts.default or null,
@@ -240,7 +258,7 @@ rec {
         // extra;
     in
       withServiceUpstreams {
-        inherit client serviceName upstreamPortName;
+        inherit args binding client serviceName upstreamPortName;
         defaultUpstreams = [(registry.upstreamForService serviceName upstreamPortName)];
       }
       proxy;

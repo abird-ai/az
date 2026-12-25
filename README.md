@@ -1187,7 +1187,23 @@ publisher's HTTP record to
 [`websites.backendForBinding`](lib/services/websites/README.md#routing-and-access).
 This keeps the publisher's access policy without another registry lookup.
 
-Pass the same `{ client, service, portName }` arguments to
+The nginx composer can use the same binding for an HTTP proxy or route
+(including HTTPS and edge-protected variants), or for a TCP or UDP proxy:
+
+```nix
+(ab.services.nginx.ingressComposerFor serviceRegistry).mkServiceProxy {
+  serviceName = "search";
+  hostGroup = "search";
+  binding = config.deploymentBindings."production/proxy".search;
+}
+```
+
+The binding sets the upstream host and port, not the listening port, public
+name, TLS settings or edge authentication. Omit `client`, `upstreamPortName` and
+explicit upstreams, including overrides in `extra` or `timeout`. A public
+`route` grant cannot substitute for `connect`.
+
+For a registry lookup instead, pass `{ client, service, portName }` to
 `serviceRegistry.upstreamForClient args` for `host:port` or
 `serviceRegistry.urlPrivateForClient "http" args` for a URL. Both check the
 named listener, use `host.containers.internal` for a co-located Podman caller
@@ -1420,8 +1436,8 @@ For logout, set `client` on `mkLogoutChainRoute` or on individual hops in
 follows the next hop's public URL or the final redirect.
 
 Don't combine `client` with a stream `upstream` or an `upstreams` list, even in
-`extra` or `timeout`. Omit `client` to keep the original service address or an
-explicit upstream.
+`extra` or `timeout`. Omit both `client` and `binding` to keep the original
+service address or an explicit upstream.
 
 A public CNAME must be below its zone. Two zones cannot claim the same alias,
 even if one is a child of the other. These checks are inspection-only; they do

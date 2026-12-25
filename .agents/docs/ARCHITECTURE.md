@@ -260,12 +260,13 @@ checkout, not AZ.
   composer rejects competing upstreams. `withEdgeAuthClient` selects one
   admitted `oauth2-proxy.http` endpoint for auth subrequests and callbacks,
   independently of application admission. Logout hops use the same HTTP route
-  lookup without changing public redirects. `websites.backendForBinding` uses
-  the NixOS target's resolved
+  lookup without changing public redirects. The composer's `binding` and
+  `websites.backendForBinding` use the NixOS target's resolved
   [private listener](../../README.md#bind-a-private-service-listener) instead of
-  repeating registry selection. It requires `connect`, not `route`. Both website
-  adapters replace only upstreams, retaining origin, policy and transport. Only
-  the dependency enters v1, never the endpoint or a public claim.
+  repeating registry selection. Both require `connect`, not `route`. A binding
+  replaces only upstreams, retaining origin, policy and transport. It fixes the
+  upstream port independently of the public listener. Only the dependency enters
+  v1, never the endpoint or a public claim.
 - [Instance proxies and routes](../../lib/services/nginx/podman-projection.nix)
   use `nginxDefaultHost` and the exposed port unless the port supplies
   `upstreams`. Both bracket IPv6 once and leave explicit upstreams unchanged.

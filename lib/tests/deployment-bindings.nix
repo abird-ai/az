@@ -296,7 +296,7 @@
   rejectsWorker = fields: rejects (override {worker = pkgs.lib.recursiveUpdate (worker "compute") fields;}) machines;
   # Host publication is a hard dependency, not an invented Terraform output.
   domain = config.stacks.production.publicDomains.site;
-  inherit ((ab.forPkgs {inherit pkgs;}).services) websites postgres;
+  inherit ((ab.forPkgs {inherit pkgs;}).services) nginx websites postgres;
   hosted =
     (pkgs.lib.evalModules {
       modules = [
@@ -459,6 +459,20 @@
       inherit binding;
       backend = ownerBackend;
     };
+  composer = nginx.ingressComposerFor config.stacks.production.serviceRegistry;
+  listener = {
+    serviceName = "manual";
+    portName = "web";
+    binding = privateV6.deploymentBindings."production/edge".manual;
+  };
+  boundProxy = overrides:
+    composer.mkHttpsServiceProxy (listener
+      // {
+        hostGroup = "site";
+        hostName = domain.name;
+        serverNames = [domain.name];
+      }
+      // overrides);
   routed = fold (viaListener "edge") platform;
   hostGraph = (fold viaProxy platform).deployment;
   changeRoute = fields: pkgs.lib.recursiveUpdate viaProxy {targets.edge.bindings.site = fields;};
@@ -803,6 +817,15 @@ in
   assert privateV6.deploymentBindings."production/edge".manual.endpoint == connect.endpoint // {host = "fd42::20";};
   assert boundBackend privateV6.deploymentBindings."production/edge".manual == ownerBackend // {upstreams = ["[fd42::20]:8443"];};
   assert !(builtins.tryEval (boundBackend routed.deploymentBindings."production/edge".site)).success;
+  assert (boundProxy {}).upstreams == ["[fd42::20]:8443"] && (boundProxy {}).port == 8081;
+  assert (boundProxy {}).upstreamTlsName == domain.name;
+  assert (composer.mkTcpServiceProxy listener).upstreams == (boundProxy {}).upstreams;
+  assert builtins.all (args: !(builtins.tryEval (boundProxy args)).success) [
+    {client = "edge";}
+    {upstreamPortName = "https";}
+    {timeout.upstreams = ["other:8443"];}
+    {binding = routed.deploymentBindings."production/edge".site;}
+  ];
   assert builtins.all (host: rejects (privateAt host) {}) ["fd42::1::20" "[fd42::20]:8443" "fd42::/64"];
   assert rejects (privateSite {}) {};
   assert rejects (privateSite {"production/edge" = builtins.removeAttrs connect ["endpoint"];}) {};
