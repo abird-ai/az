@@ -76,8 +76,15 @@
     nestedControllers = mapAttrs (name: {
       guest,
       reserve,
-    }:
-      envelope "controller ${name}" (guestFor guest).limit reserve (byController.${name} or []))
+    }: let
+      parent = guestFor guest;
+    in
+      envelope "controller ${name} in guest ${guest}" parent.limit reserve (byController.${name} or [])
+      // {
+        inherit guest;
+        inherit (parent) physicalHost;
+        parentController = parent.controller;
+      })
     nestedControllers;
   };
 in

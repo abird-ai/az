@@ -179,6 +179,7 @@
       };
     };
   memory = memoryPlan "256MiB";
+  innerBudget = memory.nestedControllers.inner;
   incusSystem = runtimeEvalConfig {
     system = plainPkgs.stdenv.hostPlatform.system;
     pkgs = plainPkgs;
@@ -773,9 +774,10 @@ in
     lab-guest = 1024 * 1024 * 1024;
     web = 2 * 1024 * 1024 * 1024;
   };
-  assert memory.nestedControllers.inner.guestBytes == {child = 1536 * 1024 * 1024;};
+  assert [innerBudget.guest innerBudget.parentController innerBudget.physicalHost] == ["web" "controller-a" "metal"];
+  assert innerBudget.guestBytes == {child = 1536 * 1024 * 1024;};
   assert memory.physicalHosts.metal.remainingBytes == 0;
-  assert memory.nestedControllers.inner.remainingBytes == 256 * 1024 * 1024;
+  assert innerBudget.remainingBytes == 256 * 1024 * 1024;
   assert !(builtins.tryEval (memoryPlan "1GiB")).success;
   assert incusFleet.hosts
   == {

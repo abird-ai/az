@@ -1011,8 +1011,13 @@ Each budget's `guestBytes` maps direct guests to their hard limits by assignment
 name, not Incus instance name. `plan.physicalHosts.metal.guestBytes.web` counts
 `web` once. Its children appear only in
 `plan.nestedControllers.inner.guestBytes` and must fit inside that limit after
-the inner reserve. These are declared charges, not live usage or placement
-decisions.
+the inner reserve.
+
+To trace that limit, inspect `plan.nestedControllers.inner`. Its `guest` is
+`"web"`, `parentController` is the controller that owns `web`, and
+`physicalHost` is `"metal"`. If the parent is also nested, follow its entry in
+`plan.nestedControllers`. These are declared charges, not live usage or
+placement decisions.
 
 Service addresses are independent of the inventory family. `ab.stack.fabric.mk`
 defaults to IPv4 when `addressBases.ipv4` is present and IPv6 otherwise. To

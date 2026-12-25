@@ -361,9 +361,12 @@ implementation. Continue with the next unblocked change.
 106. [x] Let backup clients require the offered S3 bucket and region together.
          Reject a different destination under the same logical resource name
          without changing grants, endpoints or graph selection.
-107. [ ] Trace a nested Incus memory budget to its backing guest, parent
+107. [x] Trace a nested Incus memory budget to its backing guest, parent
          controller and physical host. Identify the guest in budget errors
          without changing the charges or inferring placement from SSH.
+108. [ ] Reject the same IPv6 address written differently on mirrored Incus
+         fabric attachments. Preserve the declared spelling for inventory and
+         machine settings and keep ownership local to the fabric.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -515,8 +518,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 - [x] Memory budgets: component boundaries, stack assembly, deployment bindings
       and external stack and repo passed. The physical budget listed both
       stopped guests by assignment name. Only the nested budget charged the
-      child. Offline evaluation rejected an excessive inner reserve, soft limit,
-      cycle and byte overflow.
+      child. Offline component and extraction checks passed; the nested budget
+      traced to `web` on `controller-a` and `metal`. An oversized allocation
+      named the controller, guest and child. Excessive reserve, soft limit,
+      cycle and byte overflow failed.
 
 ### Moves and recovery after `a68c8b7`
 
