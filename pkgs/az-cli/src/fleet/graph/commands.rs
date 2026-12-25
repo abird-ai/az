@@ -317,6 +317,58 @@ enum Dot<'a> {
 }
 
 impl Dot<'_> {
+    fn edge_labels<'a>(
+        &self,
+        spec: &DeploymentSpec,
+        id: &str,
+        hard: &BTreeSet<&'a str>,
+    ) -> BTreeMap<&'a str, Vec<String>> {
+        let trace = match self {
+            Self::Why(t) => Some((&t.requires, &t.readiness_outputs, &t.inputs)),
+            Self::Impact(t) if t.consumers.contains_key(id) => {
+                Some((&t.requires, &t.readiness_outputs, &t.inputs))
+            }
+            // Links between selected producers only occur on unfiltered multi-root traces.
+            _ => None,
+        };
+        let mut labels = BTreeMap::new();
+        for &dep in hard {
+            let (required, gate) = match trace {
+                Some((requires, gates, _)) => (
+                    requires.get(id).is_some_and(|deps| deps.contains(dep)),
+                    gates.get(dep).copied(),
+                ),
+                None => (
+                    spec.targets[id].requires.contains(dep),
+                    spec.targets[dep].readiness_output(),
+                ),
+            };
+            let mut lines = Vec::new();
+            if required {
+                lines.push("requires".to_owned());
+            }
+            if let Some(output) = gate {
+                lines.push(format!("gate: {output}"));
+            }
+            labels.insert(dep, lines);
+        }
+        let mut bind = |name: &str, input: super::Input<'_>| {
+            if let Some(lines) = labels.get_mut(input.from) {
+                lines.push(format!("{name} <- {}", input.output));
+            }
+        };
+        if let Some((_, _, inputs)) = trace {
+            for (&name, &input) in inputs.get(id).into_iter().flatten() {
+                bind(name, input);
+            }
+        } else {
+            for (name, input) in spec.typed_inputs(&spec.targets[id]) {
+                bind(name, input);
+            }
+        }
+        labels
+    }
+
     fn write(self, spec: &DeploymentSpec, mut out: impl io::Write) -> io::Result<()> {
         writeln!(out, "digraph deployment {{")?;
         writeln!(out, "  rankdir=LR;")?;
@@ -334,8 +386,8 @@ impl Dot<'_> {
                     r#"  {id:?} [label="\N\n{} ({role})", {style}];"#,
                     spec.targets[id].kind()
                 )?;
-                for dep in hard {
-                    writeln!(out, "  {id:?} -> {dep:?};")?;
+                for (dep, lines) in self.edge_labels(spec, id, hard) {
+                    writeln!(out, "  {id:?} -> {dep:?} [label={:?}];", lines.join("\n"))?;
                 }
                 for dep in after {
                     if !hard.contains(dep) {
@@ -1087,7 +1139,7 @@ mod tests {
         let mut graph = spec.graph(&roots, None, &[]).unwrap();
         let dot = dot(&spec, Dot::Selection(&graph));
         assert!(dot.contains("nixos (root)") && dot.contains("terraform (check_only)"));
-        assert!(dot.contains(r#""production/www" -> "platform/edge";"#));
+        assert!(dot.contains(r#""production/www" -> "platform/edge" [label="gate: ready\nconnection.host <- address"]"#));
         assert!(dot.contains(r#""platform/edge" -> "production/docs" [style=dashed"#));
         assert_eq!(
             dot.matches(r#""platform/edge" -> "platform/dns""#).count(),
@@ -1277,7 +1329,9 @@ mod tests {
         assert_eq!(json!(selected)["from_output"], "address");
         assert_eq!(json!(selected.check_only), json!(["platform/edge"]));
         let trace = dot(&spec, Dot::Why(&selected));
-        assert!(trace.contains(r#""production/www" -> "platform/edge";"#));
+        assert!(trace.contains(
+            r#""production/www" -> "platform/edge" [label="connection.host <- address"]"#
+        ));
         assert!(!trace.contains("platform/dns") && !trace.contains("production/worker"));
         let Inspection::Graph { from_output, .. } = Inspection::try_parse_from([
             "fleet",
@@ -1362,7 +1416,7 @@ mod tests {
         assert!(spec.impact(roots.clone(), ["address"].into()).is_err());
         let combined = spec.impact(roots, [].into()).unwrap();
         let trace = dot(&spec, Dot::Impact(&combined));
-        assert!(trace.contains(r#""platform/edge" -> "platform/dns";"#));
+        assert!(trace.contains(r#""platform/edge" -> "platform/dns" [label="requires"]"#));
         assert!(trace.contains("production/docs") && !trace.contains("after"));
         assert_eq!(
             json!(combined)["by_root"],
@@ -1396,6 +1450,7 @@ mod tests {
         assert_eq!(json!(address.inputs), downstream);
         let trace = dot(&spec, Dot::Impact(&address));
         assert!(trace.contains("production/www") && !trace.contains("production/worker"));
+        assert!(trace.contains(r#"label="connection.host <- address""#));
         assert_eq!(
             json!(address.consumers),
             json!({"production/www": ["platform/edge"]})
@@ -1412,6 +1467,8 @@ mod tests {
             ["production/job"]
         );
         assert!(json!(ready).get("inputs").is_none());
+        let trace = dot(&spec, Dot::Impact(&ready));
+        assert!(trace.contains(r#"label="requires\ngate: ready""#) && !trace.contains("address"));
         let both = spec
             .impact(roots.clone(), ["address", "ready"].into())
             .unwrap();

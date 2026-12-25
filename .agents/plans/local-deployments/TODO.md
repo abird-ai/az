@@ -557,9 +557,12 @@ implementation. Continue with the next unblocked change.
 172. [x] Send a proxy's root requests to a named destination on another host
          without moving the rest of the service. Keep the incoming query and
          reject direct root loops.
-173. [ ] Explain the links in DOT deployment diagrams. Show which inputs use
+173. [x] Explain the links in DOT deployment diagrams. Show which inputs use
          which outputs, explicit requirements and readiness gates. Keep
          output-filtered traces scoped and never show resolved values.
+174. [ ] Identify downstream project and stack roots in `graph --impact`. Report
+         affected entry points even when one producer depends on another.
+         Respect output filters and keep selection unchanged.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -608,10 +611,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       unbound targets across stacks once, even for overlapping categories.
       Unknown labels, mixed selectors and grants failed. All-stack inspection
       traced a shared prerequisite to both roots and rejected an empty union
-      despite project defaults. DOT distinguished imports and ordering links
-      without duplicate edges. Trace diagrams kept overlapping and isolated
-      producers but excluded unrelated prerequisites, ordering and consumers of
-      other outputs. No package build, CLI, Graphviz or provider invocation.
+      despite project defaults. DOT distinguished imports and ordering links,
+      grouping bindings, requirements and gates on one arrow per pair. Traces
+      kept overlapping and isolated producers and omitted unrelated reasons for
+      address-only and readiness-only filters. No package build, CLI, Graphviz
+      or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
       matching bucket grant requirement preserved the graph; either a different
       identity or policy failed. Routing and DNS rejected mismatched grants

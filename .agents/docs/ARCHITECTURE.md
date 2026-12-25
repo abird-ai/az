@@ -17,10 +17,12 @@
   and `graph --category` match labels on targets, not through bindings. Check
   every requested label, but select each matching target once. These graph-only
   selectors reject unknown labels, mixed selectors and grants. `graph --dot`
-  writes IDs, target kinds, roles and dependency edges. Hard edges supersede
-  duplicate ordering links. Trace diagrams use only the filtered hard links.
-  Impact retains links into selected producers for DOT without listing them as
-  consumers in JSON. No external renderer or execution data.
+  labels each hard edge once with input/output names, explicit requirements and
+  readiness gates. Hard edges supersede duplicate ordering links. Trace diagrams
+  use the filtered reasons. Links between selected impact producers use
+  declarations directly: only unfiltered multi-root traces have them. These
+  producers stay out of the JSON consumer list. No external renderer or
+  execution data.
 - `graph --details` and `plan --flake DIR --details` share the same projection,
   including unplanned roots in mixed previews. Both use the scoped service and
   resource names from `bindings` and show declared output types and the
