@@ -205,4 +205,11 @@ in
             inherit (endpoint) host port;
           };
     }
-    // lib.optionalAttrs (listener != null) {inherit listenerAccess;}
+    // lib.optionalAttrs (listener != null) {
+      inherit listenerAccess;
+      clientCalls = lib.mapAttrsToList (client: _: {
+        inherit client;
+        inherit (listener) service portName;
+        protocol = "tcp";
+      }) (lib.filterAttrs (_: access: access.listenerAllowed && access.databases != {}) listenerAccess);
+    }

@@ -347,8 +347,9 @@ checkout, not AZ.
   listener. An owner-bound listener limits client lookups without changing
   server policy. `allocation.listenerAccess` joins the listener's callers with
   the original service names on active database connections. Neither side
-  implies the other. Address-based HBA rules do not identify the application. A
-  separate
+  implies the other. Only their intersection feeds `allocation.clientCalls`, one
+  TCP call per service without SQL identities. Address-based HBA rules do not
+  identify the application. A separate
   [connect grant](../../README.md#bind-a-postgresql-database-to-an-application-host)
   binds host, port, database and role to a NixOS target.
   `ab.stack.deployment.postgresGrants` uses one bound allocation and database

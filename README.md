@@ -1193,6 +1193,14 @@ callback routes. No caller is inferred. Each call needs registry admission; only
 the named crossings need grants and attachments. Repeated aliases don't add
 duplicate rules.
 
+To include PostgreSQL traffic, bind the allocation to a listener in the same
+service registry and use this list for both planning and forwarding:
+
+```nix
+calls = ab.stack.ingress.clientCalls stack.ingress.declarations
+  ++ allocation.clientCalls;
+```
+
 Each custom `forwardRules` entry takes `from`, `to` and at least one nonempty
 list of `tcpPorts` or `udpPorts`. Optional `source` and `destination` addresses
 must belong to the same enabled family. Unknown fields invalidate the rule.

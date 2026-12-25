@@ -620,6 +620,11 @@
     portName = "sql";
   };
   allocation = postgres.allocate (reporting // {listener = sql;});
+  emptyAllocation = postgres.allocate (reporting
+    // {
+      listener = sql;
+      declarations = [];
+    });
   reader = client: {
     inherit client;
     database = "reporting";
@@ -995,12 +1000,15 @@ in
       databases.reporting = ["reader"];
     };
   };
-  assert (postgres.allocate (reporting
+  assert allocation.clientCalls
+  == map (client:
+    sql
     // {
-      listener = sql;
-      declarations = [];
-    })).listenerAccess.manual.databases
-  == {};
+      inherit client;
+      protocol = "tcp";
+    }) ["backup" "manual"];
+  assert emptyAllocation.listenerAccess.manual.databases == {};
+  assert emptyAllocation.clientCalls == [];
   assert (postgres.allocate reporting).clientForService (reader "manual" // sql) == reportGrant."production/proxy".postgres;
   assert reportGrant."platform/data".postgres.role == "archiver";
   assert rejects (withReports (reportGrants {role = "reader";})) platform;

@@ -70,6 +70,13 @@ service can have roles but no listener access, or listener access with an empty
 `databases` map. Shared addresses don't merge services. The view excludes
 unprovisioned databases, cluster-wide connections and credentials.
 
+A bound allocation also exposes `allocation.clientCalls` for Incus
+`planCallAccess` and `forwardRulesForCalls`. Each service with both admissions
+contributes one TCP call in client-name order, regardless of role count. Only
+`client`, `service`, `portName` and `protocol` travel with the call. Use the
+same registry for routing. These calls grant neither network nor database
+access.
+
 Keep `allocation.policy` with the cluster administrator. It is the same server
 policy returned by `compile`, suitable for `mkReconciler`.
 

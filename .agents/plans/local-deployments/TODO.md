@@ -471,9 +471,12 @@ implementation. Continue with the next unblocked change.
 143. [x] Preview router coverage for a set of named ingress calls. Identify all
          missing grants and attachments before projecting strict rules, without
          widening the selection to whole listeners.
-144. [ ] Project PostgreSQL calls for router planning and forwarding from bound
+144. [x] Project PostgreSQL calls for router planning and forwarding from bound
          allocations. Include only services with both listener admission and a
          provisioned database role, without exposing SQL identities.
+145. [ ] Trace several changed outputs of one producer together in graph `--why`
+         and `--impact`. Keep direct input matches distinct from readiness gates
+         and downstream hard dependencies.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -501,11 +504,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 ## Tests and verification
 
 - [x] Offline PostgreSQL compiler, deployment binding, component and extraction
-      evaluations and Nix lint passed. Listener review kept co-located reader
-      and archiver roles distinct and showed SQL-only and listener-only callers.
-      Client lookup still required both admissions. Listener overrides, wrong
-      databases or roles, missing grants and extra client fields failed. No
-      build or live database access.
+      evaluations and Nix lint passed. Co-located services kept separate roles
+      and TCP calls. SQL-only and listener-only callers appeared in review but
+      not routing. Client lookup required both admissions. Invalid overrides,
+      grants and roles failed. No build or live database access.
 - [x] Offline graph tests, CLI Clippy and rustfmt passed. Conflicts named both
       owners without state identities. Details showed scoped imports and tied
       wave setters (`hard` vs `after`), not earlier prerequisites. Cycle reports
