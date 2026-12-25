@@ -402,9 +402,12 @@ implementation. Continue with the next unblocked change.
 120. [x] Compare projected Incus assignments with evaluated manager declarations
          by controller, project and instance. Show missing, extra and changed
          assignments without inspecting live controllers.
-121. [ ] Show which projected Incus guests each concrete fabric grant covers.
+121. [x] Show which projected Incus guests each concrete fabric grant covers.
          Match both role and subnet selectors, including reserved endpoints,
          without treating a grant as a verified route.
+122. [ ] Let nginx use a resolved private listener for edge auth requests and
+         OAuth2 callbacks. Allow each logout hop to bind its own upstream. Keep
+         application admission and public redirects independent.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -569,7 +572,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       addresses. A misspelled destination was named and neither family rendered
       the invalid grant. Offline fabric, component and extraction evaluations
       passed. The router plan traced both families to one grant and identified
-      the missing east attachment when narrowed.
+      the missing east attachment when narrowed. Guest coverage distinguished
+      the role's reservation from both guests covered by the subnet grant.
 - [x] Offline component and extraction evaluations passed. The Incus comparison
       distinguished a missing guest, a state change and extra declarations on
       another controller.

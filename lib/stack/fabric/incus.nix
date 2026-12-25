@@ -45,6 +45,33 @@
       };
   };
 
+  # Projected members and reservations share the same endpoint shape.
+  guestsForAccess = {
+    contract,
+    assignments,
+  }: let
+    attached = builtins.filter (guest: guest.endpoint != null) (builtins.attrValues assignments);
+    byFabric = builtins.groupBy (guest: guest.endpoint.fabric) attached;
+    guestsFor = selector: let
+      guests = byFabric.${selector.fabric} or [];
+      matches = guest:
+        builtins.all (family:
+          guest.endpoint.addresses.${family} == selector.addresses.${family})
+        contract.enabledFamilies;
+    in
+      map (guest: guest.name) (
+        if selector.role == null
+        then guests
+        else builtins.filter matches guests
+      );
+  in
+    map (edge: {
+      inherit (edge) id logicalEdge;
+      sourceGuests = guestsFor edge.source;
+      destinationGuests = guestsFor edge.destination;
+    })
+    contract.access;
+
   # Select the fabrics attached to one router. Use concrete IDs, not project
   # names: a project can exist on more than one Incus controller.
   managedFabrics = select: {
@@ -1000,7 +1027,7 @@
       };
   };
 in {
-  inherit allowToHostProfiles fabricPolicyProfiles mkManagedFabricPolicy;
+  inherit allowToHostProfiles fabricPolicyProfiles guestsForAccess mkManagedFabricPolicy;
   planManagedFabrics = managedFabrics lib.id;
   projectManagedFabrics = managedFabrics (plan: plan.inputs);
 }

@@ -186,6 +186,7 @@
     };
   };
   splitDefinition = pkgs.lib.recursiveUpdate definitions.app {
+    endpointGroups.cold.network.reservations.metrics.addressId = 22;
     # An unused segment can be routed before placing any member on it.
     network.segments.west.subnetId = 4;
     access.admin = {
@@ -252,6 +253,10 @@
     inherit targets;
     instances = {
       inherit app;
+      monitor = {
+        reservation = "metrics";
+        machine = {};
+      };
       spare = {
         reservation = "spare";
         machine = {};
@@ -284,6 +289,10 @@
   };
   attachments = policy.projectManagedFabrics router;
   routerPlan = policy.planManagedFabrics router;
+  coverage = policy.guestsForAccess {
+    inherit (split) contract;
+    inherit (fleet) assignments;
+  };
   admin = builtins.head routerPlan.access;
   detached = policy.planManagedFabrics (router // {routed = {};});
   managed = policy.mkManagedFabricPolicy attachments;
@@ -412,6 +421,13 @@ in
   assert pkgs.lib.any (check: !check.assertion && pkgs.lib.hasInfix "destinaton" check.message) misspelled.assertions;
   assert !(pkgs.lib.hasInfix "tcp dport 8443 accept" misspelled.nftablesTable.incusManagedFabricPolicy.content);
   assert pkgs.lib.any (check: !check.assertion) malformedSubnet.assertions;
+  assert map (edge: [edge.logicalEdge edge.sourceGuests edge.destinationGuests]) coverage
+  == [
+    ["admin" [] ["app"]]
+    ["self" ["app"] ["app"]]
+    ["self" ["spare"] ["app"]]
+    ["whole" ["app"] ["monitor" "spare"]]
+  ];
   assert builtins.length attachments.forwardRules == 2;
   assert admin.logicalEdge == "admin" && admin.sourceFabric == "app" && admin.destinationFabric == "east";
   assert admin.status == "projected" && admin.forwardRules == attachments.forwardRules;

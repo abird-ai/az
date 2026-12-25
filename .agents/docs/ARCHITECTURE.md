@@ -229,14 +229,17 @@ checkout, not AZ.
   on IPv6-only attachments. The inventory family never narrows the machine's
   addresses or their per-fabric exclusivity. Normalize IPv6 only for ownership
   comparisons across attachments. Subnet-wide grants and DNS/TLS trust do not
-  expand on their own. [Incus routing inputs](../../lib/stack/fabric/incus.nix)
-  bind concrete segments to a local bridge and project both families into
-  existing firewall rules. The router plan retains every expanded grant in
-  contract order, including same-fabric and unattached pairs. Concatenating its
-  per-grant rules gives the policy input. Force IPv6 parsing during validation
-  so policy assertions report malformed subnets and overlap checks skip them.
-  Reject unknown forwarding fields before rendering so a typo cannot widen a
-  grant. Check explicit addresses against `enabledFamilies` even for interface
+  expand on their own. `guestsForAccess` groups projected endpoints by concrete
+  fabric. Subnet selectors cover the group; role selectors match addresses in
+  every enabled family. Raw networks stay outside this projection.
+- [Incus routing inputs](../../lib/stack/fabric/incus.nix) bind concrete
+  segments to a local bridge and project both families into existing firewall
+  rules. The router plan retains every expanded grant in contract order,
+  including same-fabric and unattached pairs. Concatenating its per-grant rules
+  gives the policy input. Force IPv6 parsing during validation so policy
+  assertions report malformed subnets and overlap checks skip them. Reject
+  unknown forwarding fields before rendering so a typo cannot widen a grant.
+  Check explicit addresses against `enabledFamilies` even for interface
   selectors without a family. The physical owner still installs routes.
 - The [service registry](../../lib/stack/registry.nix) projects each listener's
   explicit callers by address family, deduplicated in policy order.

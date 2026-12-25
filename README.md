@@ -1085,6 +1085,13 @@ expanded `id` and its `logicalEdge` to concrete `sourceFabric` and
 `destinationFabric` IDs. The `status` is `projected` (see `forwardRules`),
 `same-fabric` (no crossing) or `missing-attachment` (see `missingFabrics`).
 
+To see which guests a grant covers, use
+`incus.guestsForAccess { inherit contract; inherit (fleet) assignments; }` with
+a fleet projected from that contract. Match rows to the router plan by `id`.
+`sourceGuests` and `destinationGuests` list assignment names, including
+reservations, even without an inventory entry. An empty list means no matching
+projected guest, not that the grant blocks traffic.
+
 Each custom `forwardRules` entry takes `from`, `to` and at least one nonempty
 list of `tcpPorts` or `udpPorts`. Optional `source` and `destination` addresses
 must belong to the same enabled family. Unknown fields invalidate the rule.
