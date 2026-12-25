@@ -2,6 +2,7 @@ let
   backendLib = import ./backends.nix;
   defaultCatalog = import ./catalog.nix;
   inferenceLib = import ./inference.nix;
+  hostPort = import ../support/host-port.nix;
   presetLib = import ../llama-router/presets.nix;
   concat = builtins.concatStringsSep;
   isNonEmptyString = value: builtins.isString value && value != "";
@@ -614,15 +615,23 @@ in rec {
   mkServiceApis = {
     registry,
     services,
-  }:
-    builtins.mapAttrs
-    (_: name: let
-      baseUrl = registry.urlPrivateFor "http" name "http";
-    in {
-      port = registry.portFor name "http";
-      inherit baseUrl;
+    client ? null,
+  }: let
+    api = port: baseUrl: {
+      inherit port baseUrl;
       openAiBaseUrl = "${baseUrl}/v1";
-    })
+    };
+  in
+    builtins.mapAttrs (_: service:
+      if client == null
+      then api (registry.portFor service "http") (registry.urlPrivateFor "http" service "http")
+      else let
+        endpoint = registry.clientEndpointForService {
+          inherit client service;
+          portName = "http";
+        };
+      in
+        builtins.seq endpoint (api endpoint.port "http://${hostPort endpoint}"))
     services;
 
   # Resolve one host AI policy into the generic, repo-agnostic projection.
@@ -640,6 +649,14 @@ in rec {
     apiServices ? {},
     inference ? {},
   }: let
+    mkApiForClient = {
+      registry,
+      client,
+    }:
+      mkServiceApis {
+        inherit registry client;
+        services = apiServices;
+      };
     policy = resolvePolicy {inherit backends catalog models roles;};
     inferencePolicy = resolveInference {
       hosting = policy;
@@ -651,10 +668,11 @@ in rec {
     // {
       valid = policy.valid && inferencePolicy.valid;
       diagnostics = policy.diagnostics ++ inferencePolicy.diagnostics;
+      inherit mkApiForClient;
       mkApi = registry:
-        mkServiceApis {
+        mkApiForClient {
           inherit registry;
-          services = apiServices;
+          client = null;
         };
       moduleConfig =
         {

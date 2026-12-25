@@ -7,9 +7,6 @@
   backend,
 }: let
   endpoint = serviceRegistry.clientEndpointForService {inherit client service portName;};
-  host =
-    if builtins.match ".*:.*" endpoint.host != null
-    then "[${endpoint.host}]"
-    else endpoint.host;
+  hostPort = import ./host-port.nix;
 in
-  builtins.seq endpoint (backend // {upstreams = ["${host}:${toString endpoint.port}"];})
+  builtins.seq endpoint (backend // {upstreams = [(hostPort endpoint)];})

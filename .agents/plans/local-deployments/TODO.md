@@ -182,9 +182,12 @@ implementation. Continue with the next unblocked change.
 45. [x] Resolve each logout hop's upstream for its named ingress client. Use the
         existing registry admission and placement rules without changing public
         redirects, request handling or default upstreams.
-46. [ ] Project private AI service API URLs for a named registry client. Use the
+46. [x] Project private AI service API URLs for a named registry client. Use the
         admitted HTTP listener for the port, base URL and OpenAI-compatible URL.
         Keep the existing projection for callers without a client.
+47. [ ] Let AI consumers use projected service API records directly instead of
+        silently rebuilding the URL with the default host. Preserve endpoint
+        order and model metadata. Render IPv6 host overrides correctly.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -228,10 +231,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       public and differently matched mounts. A protected mount did not satisfy
       whole-site access. A private listener required a connect grant and an
       endpoint. Only the dependency reached v1; SSH settings stayed intact.
-- [x] Offline service-client, extraction and component-boundary evaluation and
-      Nix lint passed. Website, HTTP and stream clients used admitted upstreams.
-      A logout hop kept its public redirect with a co-located Podman upstream.
-      Denied clients and competing upstreams failed. No build or live traffic.
+- [x] Offline service-client, AI projection, extraction and component-boundary
+      evaluation and Nix lint passed. Website, HTTP and stream clients used
+      admitted upstreams. Logout kept its public redirect. AI clients used the
+      Podman host or bracketed IPv6. Denied clients and competing upstreams
+      failed. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

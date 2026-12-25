@@ -46,6 +46,13 @@
         role = "client";
         podmanSubnet = "10.89.3.0/24";
       };
+      inference = {
+        role = "client";
+        ports.http = {
+          port = 11434;
+          allowedServices = ["app" "native"];
+        };
+      };
       native = {role = "client";};
       denied = {role = "client";};
     };
@@ -64,6 +71,8 @@
     roleHosts = fixtureArgs.roleHosts // {client = "server";};
     roleOctets = fixtureArgs.roleOctets // {client = 60;};
   };
+  ai = ab.services.ai.projection.mkProjection {apiServices.ollama = "inference";};
+  api = registry: client: (ai.mkApiForClient {inherit registry client;}).ollama;
   streams = ingressComposerFor (builtins.removeAttrs colocated ["upstreamsForService"]);
   relay = {
     serviceName = "mail";
@@ -174,6 +183,14 @@ in
   assert (endpoint colocated "app").host == "host.containers.internal";
   assert (endpoint colocated "native").host == "10.10.30.60";
   assert cidrs colocated == ["10.89.3.0/24" "10.10.30.60/32"];
+  assert api base "app"
+  == {
+    port = 11434;
+    baseUrl = "http://host.containers.internal:11434";
+    openAiBaseUrl = "http://host.containers.internal:11434/v1";
+  };
+  assert (api ipv6 "native").openAiBaseUrl == "http://[fd42::62]:11434/v1";
+  assert fails (api base "denied");
   assert smtp.upstreams == ["10.10.30.60:10026"];
   assert streams.mkTcpServiceProxy (relay // {client = "app";}) == smtp // {upstreams = ["host.containers.internal:10026"];};
   assert fails (streams.mkUdpServiceProxy (relay

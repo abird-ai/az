@@ -1073,6 +1073,24 @@ Inspect `config.deploymentBindings."production/proxy".search.endpoint` for
 proxy's prerequisites, not its runtime inputs or SSH connection. This neither
 opens a port nor grants a public route.
 
+To use an inference service from a particular client, resolve its private `http`
+listener through the same registry:
+
+```nix
+ab.services.ai.projection.mkServiceApis {
+  registry = serviceRegistry;
+  client = "search";
+  services.ollama = "inference";
+}
+```
+
+`ollama.port`, `ollama.baseUrl` and `ollama.openAiBaseUrl` (with `/v1`) use the
+endpoint admitted for `search`. With `mkProjection`, use
+`projection.mkApiForClient { registry = serviceRegistry; client = "search"; }`
+for its configured `apiServices`. A denied client fails instead of falling back
+to the service address. Omit `client` or keep `projection.mkApi serviceRegistry`
+for the original address lookup.
+
 ### Route a host-backed website
 
 In the owning stack, use the
