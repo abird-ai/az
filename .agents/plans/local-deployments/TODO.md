@@ -435,9 +435,12 @@ implementation. Continue with the next unblocked change.
 131. [x] Show which listener calls a selected Incus router plan covers.
          Distinguish projected rules, missing attachments, absent grants and
          same-fabric calls without changing firewall inputs.
-132. [ ] Identify unpaired public DNS and HTTPS declarations by hostname and
+132. [x] Identify unpaired public DNS and HTTPS declarations by hostname and
          owner. Distinguish one-sided declarations from different gateways
          without rejecting intentional aliases or external DNS.
+133. [ ] Show which saved NixOS generation differences affect each selected root
+         in flake previews. Distinguish changes from profile drift and keep both
+         separate from blockers and execution authority.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -505,13 +508,13 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       external zone binding and all DNS aliases. Unbound grants identified the
       unused website route, database client and a second operation on the same
       external zone. Claim lookup identified the edge route and the delegated
-      zone's DNS binding. Public routes traced both NixOS and Terraform gateways
-      without assigning routes to unrelated aliases. Graph-only reads named both
-      bindings on exact claim and cross-zone CNAME conflicts. The nginx gateway
-      kept one public name and rejected a denied caller, a different admitted
-      port and a route without a private listener. The protected vhost rendered
-      OAuth2 on a separate IPv6 listener and kept HTTPS verification for the
-      application. No live traffic.
+      zone's DNS binding. Public routes traced NixOS and Terraform gateways.
+      Unpaired routes distinguished aliases, external DNS and a mismatched
+      gateway. Graph-only reads named both bindings on exact claim and
+      cross-zone CNAME conflicts. The nginx gateway kept one public name and
+      rejected a denied caller, a different admitted port and a route without a
+      private listener. The protected vhost rendered OAuth2 on a separate IPv6
+      listener and kept HTTPS verification for the application. No live traffic.
 - [x] Offline service-client, AI projection, inference and module, extraction
       and component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. HTTPS and TCP proxies used the

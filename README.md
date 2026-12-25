@@ -842,6 +842,18 @@ entries each name a `consumer` and `binding`. The `origin` names the resource
 when the target offering that hostname also binds the HTTPS route for that name.
 An alias alone doesn't imply a route or prove live DNS.
 
+For names outside that map, check
+`config.deploymentUnpairedRoutes."docs.example.test".status`:
+
+- `dns-only` names the `dns` binding, for example an additional alias.
+- `https-only` names the `gateway` binding, for example with customer-managed
+  DNS.
+- `gateway-mismatch` lists both. Compare `dnsTarget`, the target offering the
+  published hostname (or `null` for an external resource), with
+  `gateway.consumer`, the target binding the HTTPS origin.
+
+These are declaration statuses, not deployment errors.
+
 ### Bind a Garage bucket to a backup client
 
 A stack's `deployment = {serviceRegistry}: ...` function can request the

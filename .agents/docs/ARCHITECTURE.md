@@ -178,8 +178,9 @@ checkout, not AZ.
   Report competing bindings even when only the graph is requested.
   `deploymentPublicRoutes` joins a CNAME's `publish` binding to the same
   hostname's HTTPS `route` only when the publisher's resource owner consumes
-  that route. Return the two binding references and origin ownership, not
-  listener or grant details.
+  that route. `deploymentUnpairedRoutes` reports one-sided declarations and
+  gateway mismatches from the same join. Keep both views outside v1 and omit
+  listener and grant details.
   [HTTPS gateways](../../README.md#route-a-host-backed-website) pair a route
   binding and a hostname offer for one domain. `httpsGateway` forwards
   `requiredGrant` only to `httpsRoute`. The DNS consumer sets its own

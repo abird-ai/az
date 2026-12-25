@@ -260,6 +260,17 @@
       };
     };
   delegatedDns = fold (delegated "blog.team.example.test") platform;
+  splitGateway =
+    fold (override {
+      fallback =
+        project "fallback" "gateway"
+        // export "hostname"
+        // {
+          provides.backup = production.targets.edge.provides.gateway;
+        };
+      dns.bindings.www.resource = "backup";
+    })
+    platform;
   # A machine provider owns the address, not the NixOS configuration or SSH policy.
   machine = provider:
     project "machine" provider
@@ -726,6 +737,11 @@ in
   assert external.deploymentResourceConsumers."production/zone" == {"production/edge".zone = "verify";};
   assert external.deploymentUnusedGrants == {"production/zone".list = ["production/edge"];};
   assert !(external.deployment.stacks.production.targets ? dns);
+  assert external.deploymentUnpairedRoutes."www.example.test"
+  == {
+    status = "https-only";
+    gateway = external.deploymentClaimOwners."https:www.example.test/";
+  };
   assert external.deployment.stacks.production.targets.website == graph.stacks.production.targets.website;
   assert !(external.deployment.stacks.production.targets.edge.inputs ? zone);
   assert alternate.deployment.stacks.production.targets.website == graph.stacks.production.targets.website;
@@ -764,6 +780,15 @@ in
   assert builtins.attrNames delegatedDns.deploymentResourceConsumers."production/gateway"."production/dns" == ["child" "parent" "www"];
   assert builtins.attrNames delegatedDns.deploymentPublicRoutes == ["www.example.test"];
   assert delegatedDns.deploymentPublicRoutes."www.example.test".origin.owner == "production/website";
+  assert builtins.attrNames delegatedDns.deploymentUnpairedRoutes == ["blog.team.example.test" "docs.team.example.test"];
+  assert delegatedDns.deploymentUnpairedRoutes."blog.team.example.test".status == "dns-only";
+  assert splitGateway.deploymentPublicRoutes == {};
+  assert splitGateway.deploymentUnpairedRoutes."www.example.test"
+  == {
+    status = "gateway-mismatch";
+    dnsTarget = "production/fallback";
+    inherit (delegatedDns.deploymentPublicRoutes."www.example.test") dns gateway;
+  };
   assert rejects (override (routes config.stacks.production.publicDomains.primary)) platform;
   assert rejects (override {edge.provides.gateway.kind = "private-address";}) platform;
   assert rejects (override {website.provides.origin.kind = "tcp";}) platform;

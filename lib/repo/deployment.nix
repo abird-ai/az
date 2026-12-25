@@ -122,6 +122,13 @@
 
   validMountPolicy = route: route ? policy && (route.policy == null || plain route.policy);
 
+  httpsHost = claim: let
+    match = builtins.match "https:([a-z0-9.-]+)/" claim;
+  in
+    if match == null
+    then null
+    else builtins.head match;
+
   # Only explicit offers export capabilities. A v1 selection label is not one.
   offer = id: owner: declaration: let
     managed = owner != null;
@@ -157,14 +164,11 @@
         then ["s3" "sitePolicy" "siteRoutes"]
         else ["output"]
       );
-    hostOrigin = let
-      name = builtins.match "https:([a-z0-9.-]+)/" requiredClaim;
-    in
+    hostOrigin =
       host
       && declaration.kind == "https-origin"
       && requiredClaim != null
-      && name != null
-      && validation.isDnsName (builtins.head name);
+      && validation.isDnsName (httpsHost requiredClaim);
     validGrant = operation: consumer: grant: let
       context = "${id}: grant to ${consumer}";
       hostClient = targetTypes.${consumer} == "nixos";
@@ -425,40 +429,66 @@
 
   # The zone identifies the writer, not a second public name. Preserve the
   # full claim for inspection and check the alias across zone boundaries.
-  publicAliases = concatMap (use: let
-    cname = builtins.match "dns:public:[^:]+:([^:]+):CNAME" use.claim;
+  publicAliases = collect (claim: use: let
+    cname = builtins.match "dns:public:[^:]+:([^:]+):CNAME" claim;
   in
     if cname == null
     then []
     else [(use // {alias = validation.toLower (builtins.head cname);})])
-  (attrValues claimed);
+  claimed;
 
-  # A matching name alone does not connect a DNS publisher to a gateway.
-  publicRoute = dns: let
-    gateway = claimed."https:${dns.alias}/" or null;
-    publication = deploymentBindings.${dns.consumer}.${dns.name};
-    route = deploymentBindings.${gateway.consumer}.${gateway.name};
+  bindingFor = use: deploymentBindings.${use.consumer}.${use.name};
+  publicBinding = kind: operation: name: use: let
+    binding = bindingFor use;
   in
-    if
-      gateway
-      != null
-      && validation.isDnsName dns.alias
-      && publication.kind == "public-hostname"
-      && publication.operation == "publish"
-      && publication.owner == gateway.consumer
-      && route.kind == "https-origin"
-      && route.operation == "route"
+    if validation.isDnsName name && binding.kind == kind && binding.operation == operation
     then [
       {
-        name = dns.alias;
-        value = {
-          dns = claimOwner dns;
-          gateway = claimOwner gateway;
-          origin = {inherit (route) owner resource;};
-        };
+        inherit name;
+        value = use;
       }
     ]
     else [];
+  publications = builtins.listToAttrs (concatMap (use:
+    publicBinding "public-hostname" "publish" use.alias use)
+  publicAliases);
+  gateways = builtins.listToAttrs (collect (claim:
+    publicBinding "https-origin" "route" (httpsHost claim))
+  claimed);
+
+  # A matching name alone does not connect a DNS publisher to a gateway.
+  publicRoute = name: let
+    publication = publications.${name} or null;
+    route = gateways.${name} or null;
+    dns = claimOwner publication;
+    gateway = claimOwner route;
+    dnsTarget = (bindingFor publication).owner;
+  in {
+    inherit name;
+    value =
+      if publication == null
+      then {
+        inherit gateway;
+        status = "https-only";
+      }
+      else if route == null
+      then {
+        inherit dns;
+        status = "dns-only";
+      }
+      else if dnsTarget != gateway.consumer
+      then {
+        inherit dns gateway dnsTarget;
+        status = "gateway-mismatch";
+      }
+      else {
+        inherit dns gateway;
+        origin = {inherit (bindingFor route) owner resource;};
+      };
+  };
+  routes =
+    builtins.partition (entry: entry.value ? origin)
+    (map publicRoute (attrNames (publications // gateways)));
 
   project = scope: name: target: let
     bindings = deploymentBindings."${scope}/${name}" or {};
@@ -528,7 +558,8 @@ in
           value = claimOwner use;
         })
         (attrValues claimed));
-      deploymentPublicRoutes = builtins.listToAttrs (concatMap publicRoute publicAliases);
+      deploymentPublicRoutes = builtins.listToAttrs routes.right;
+      deploymentUnpairedRoutes = builtins.listToAttrs routes.wrong;
       inherit deploymentResourceConsumers;
       deploymentUnusedGrants = builtins.listToAttrs (collect unusedGrants resources);
       deploymentStateOwners = stateOwners;
