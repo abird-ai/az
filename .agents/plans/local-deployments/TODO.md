@@ -331,9 +331,12 @@ implementation. Continue with the next unblocked change.
 96. [x] Derive PostgreSQL connect grants for multiple targets from one database
         and listener-bound allocation. Resolve each service and role separately
         while keeping deployment identity and policy explicit.
-97. [ ] Let a consumer require a grant's declared identity and policy together.
+97. [x] Let a consumer require a grant's declared identity and policy together.
         Compare the target's own grant for the requested operation,
         independently of website access policy or provider settings.
+98. [ ] Support separate grant requirements on HTTPS route and public CNAME
+        bindings through the gateway helpers. Keep route, whole-site access and
+        DNS publication policies independent.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -386,19 +389,20 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       dispatcher. Drift reported whether the running system, the persistent
       profile or neither matched the desired generation. No package build, CLI
       or provider invocation.
-- [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. Gateways
-      saw all published mounts, none for a URL. A public root requirement
-      accepted a protected mount but rejected a bare URL or protected root.
-      Mount requirements matched exact keys, modes and effective policies. A
-      public mount requirement rejected a protected mount. Unrequested mounts
-      could not weaken site protection. A gateway requiring a listener rejected
-      a route grant without one. Private grants kept bare IPv6 outside v1 and
-      preserved SSH. Protected aliases kept the admitted port and used their own
-      domains for HTTPS. Invalid protocols, addresses, missing grants and policy
-      overrides failed. State and address resolved the Worker and R2 resource
-      names without changing the graph or reading live state. Direct consumers
-      included the external zone binding and all DNS aliases, not an unused
-      website grant.
+- [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
+      matching bucket grant requirement preserved the graph; either a different
+      identity or policy failed. Gateways saw all published mounts, none for a
+      URL. A public root requirement accepted a protected mount but rejected a
+      bare URL or protected root. Mount requirements matched exact keys, modes
+      and effective policies. A public mount requirement rejected a protected
+      mount. Unrequested mounts could not weaken site protection. A gateway
+      requiring a listener rejected a route grant without one. Private grants
+      kept bare IPv6 outside v1 and preserved SSH. Protected aliases kept the
+      admitted port and used their own domains for HTTPS. Invalid protocols,
+      addresses, missing grants and policy overrides failed. State and address
+      resolved the Worker and R2 resource names without changing the graph or
+      reading live state. Direct consumers included the external zone binding
+      and all DNS aliases, not an unused website grant.
 - [x] Offline service-client, AI projection, inference and module, extraction
       and component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. Logout kept its public redirect.

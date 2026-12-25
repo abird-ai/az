@@ -260,13 +260,16 @@
       "${context}: ${qualified} does not meet the required mount and access policy at ${path}";
   in
     assert require (builtins.isAttrs binding) "${context}: expected a binding";
-    assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs" "prefix" "scheme" "requireEndpoint" "requiredPolicy" "requiredRoutes" "requiredPostgres"] binding context;
+    assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs" "prefix" "scheme" "requiredGrant" "requireEndpoint" "requiredPolicy" "requiredRoutes" "requiredPostgres"] binding context;
     assert require (label input && label kind && label operation) "${context}: invalid binding";
     assert require (builtins.isString qualified && source != null) "${context}: unknown resource or missing capability";
     assert require (source.kind == kind && source.provider == (binding.provider or target.provider)) "${context}: incompatible kind or provider instance for ${qualified}";
     assert require (!source.native || source.provider == target.provider) "${context}: native binding crosses provider instances";
     assert require (source.owner != consumer) "${context}: use native references inside one root";
     assert require (grant != null) "${context}: ${operation} not granted by ${qualified}";
+    assert !(binding ? requiredGrant)
+    || require (binding.requiredGrant == {inherit (grant) identity policy;})
+    "${context}: ${qualified} does not grant ${operation} with the required identity and policy";
     assert !source.listener || require (!(binding ? claim)) "${context}: a private listener cannot claim a public name";
     assert require (source.requiredClaim == null || source.requiredClaim == (binding.claim or null)) "${context}: claim does not match ${qualified}";
     assert !(binding ? requireEndpoint)

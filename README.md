@@ -793,6 +793,7 @@ describe a resource on the producer and request an operation on the consumer:
       resource = "platform/assets";
       kind = "bucket";
       operation = "read";
+      requiredGrant = { identity = "site"; policy = "read-assets"; };
     };
   };
 }
@@ -802,6 +803,11 @@ These are `ab` declarations, not standalone manifest fields. The
 [repository fold](lib/tests/deployment-bindings.nix) checks the consumer,
 operation, resource kind and provider instance. The grant names nonsecret
 identity and policy references. Native bindings cannot cross instances.
+
+Set `requiredGrant` on a binding to require both references exactly as declared
+for this target and operation. Omit it to accept the granted pair. The grant's
+`policy` is separate from the whole-site access policy checked by
+`requiredPolicy`. AZ doesn't verify live permissions.
 
 For Terraform the fold derives an input from a string export and boolean
 readiness output. A NixOS offer adds the host to `requires` without claiming

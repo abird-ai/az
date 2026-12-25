@@ -598,6 +598,7 @@ in
       website.bindings.assets = {
         resource = "platform/assets";
         kind = "bucket";
+        requiredGrant = grant;
       };
     })
     platform).deployment
@@ -653,6 +654,8 @@ in
   };
   assert rejects (override {edge.bindings.site.resource = "production-live/origin";}) platform;
   assert denied {operation = "write";} && denied {provider = "another-account";};
+  assert denied {requiredGrant = grant // {identity = "other";};};
+  assert denied {requiredGrant = grant // {policy = "write-assets";};};
   assert rejects (override {
     website = {
       provider = "elsewhere";

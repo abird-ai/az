@@ -148,7 +148,9 @@ checkout, not AZ.
   [fleet assembly](../../lib/flake/fleet.nix): derive deployment data from
   canonical stacks. Do not turn placement aliases into duplicate targets.
 - [Binding tests](../../lib/tests/deployment-bindings.nix): an offer, grant and
-  matching consumer describe intended access. They cannot verify live IAM or
+  matching consumer describe intended access. `requiredGrant` matches the
+  identity and policy of that consumer's operation grant, independently of
+  website access policy or database role. This doesn't verify live IAM or
   reachability. Keep the complete export inspection-only when required.
   [Flake assembly](../../lib/flake/fleet.nix) rejects a downgraded export.
   `config.deploymentStateResources` indexes `deploymentStateOwners` by state
