@@ -38,7 +38,49 @@ struct Graph<'a> {
     targets: Vec<Node<'a>>,
 }
 
+#[derive(Serialize)]
+struct SelectionReason<'a> {
+    inspection_only: bool,
+    target: &'a str,
+    roots: BTreeSet<&'a str>,
+    dependencies: BTreeMap<&'a str, BTreeSet<&'a str>>,
+}
+
 impl<'a> Graph<'a> {
+    fn why(&self, spec: &'a DeploymentSpec, id: &str) -> Result<SelectionReason<'a>> {
+        let mut nodes = self.targets.iter();
+        let target = nodes
+            .find(|node| node.id == id)
+            .with_context(|| format!("{id}: target is not in the selected graph"))?
+            .id;
+
+        // Dependencies precede consumers. Keep only direct links reaching the
+        // requested ID, including all branches of a shared dependency.
+        let mut dependencies = BTreeMap::new();
+        for node in nodes {
+            let via: BTreeSet<_> = spec.targets[node.id]
+                .hard_edges()
+                .map(String::as_str)
+                .filter(|&dep| dep == target || dependencies.contains_key(dep))
+                .collect();
+            if !via.is_empty() {
+                dependencies.insert(node.id, via);
+            }
+        }
+        let roots = self
+            .roots
+            .iter()
+            .copied()
+            .filter(|&root| root == target || dependencies.contains_key(root))
+            .collect();
+        Ok(SelectionReason {
+            inspection_only: true,
+            target,
+            roots,
+            dependencies,
+        })
+    }
+
     fn trace_blockers(&mut self, spec: &'a DeploymentSpec, blocks: impl Fn(&Node<'a>) -> bool) {
         // Each predecessor is already classified. Keep direct links so callers
         // can follow the chain without replacing a target's own observations.

@@ -216,6 +216,7 @@ Inspecting the graph doesn't read live values, run providers or contact a host.
 az fleet targets                                  # Everything declared
 az fleet bindings                                 # Which target owns each name
 az --json fleet graph --service production/website # The website and its dependencies
+az fleet graph --why platform/dns --service production/website
 az fleet graph --impact --target platform/dns      # Who depends on this zone?
 az fleet graph --impact --target platform/dns --from-output zone_id
 ```

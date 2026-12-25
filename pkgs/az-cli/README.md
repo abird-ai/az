@@ -508,6 +508,7 @@ az fleet stacks
 az fleet bindings
 az fleet graph
 az --json fleet graph --details --target production/site
+az fleet graph --why platform/dns --service production/website
 az fleet graph --impact --target platform/dns
 az fleet graph --manifest example.json --stack production
 ```
@@ -568,6 +569,12 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   Terraform root requires a boolean output to be true,
   `details.readiness_output` names it. This is the requirement, not a readiness
   result.
+- `graph --why ID` explains an exact target in the current selection. Here
+  `production/site` selects `platform/dns` through its zone input. JSON reports
+  `target`, the responsible `roots` and a `dependencies` map from each consumer
+  to its direct prerequisites on those paths. A root can select itself. Ordering
+  alone never counts. An unselected ID is an error, not a new root. Use
+  separately from `--allow`, `--details` and `--impact`.
 - `graph --impact` traces declared consumers across all stacks, starting only
   from the selected roots. Here `platform/dns` affects `production/site`, not
   its bundle. JSON maps each downstream ID in `consumers` to the direct

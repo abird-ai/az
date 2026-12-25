@@ -8,7 +8,7 @@ use serde_json::json;
 use super::execution::{self, Mode, Outcome};
 use super::flake::{Flake, Source};
 use super::manifest::{DeploymentSpec, Implementation};
-use super::{Details, Graph, Impact};
+use super::{Details, Graph, Impact, SelectionReason};
 use crate::fleet::deploy::{GenerationChange, SystemGeneration};
 use crate::fleet::plan::{BlockedPlan, Transition};
 use crate::progress::json_output;
@@ -139,6 +139,9 @@ enum Inspection {
     Bindings(Input),
     /// Explain dependencies in order without evaluating providers or applying changes.
     Graph {
+        /// Explain which roots selected this exact target and through which dependencies.
+        #[arg(long, value_name = "ID", conflicts_with_all = ["allow", "impact", "from_output", "details"])]
+        why: Option<String>,
         /// Trace downstream consumers of the selected roots instead of prerequisites.
         #[arg(long, conflicts_with = "allow")]
         impact: bool,
@@ -389,6 +392,7 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
         Inspection::Graph {
             input,
             mut roots,
+            why,
             impact,
             from_output,
             details,
@@ -396,6 +400,9 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
             let spec = input.load(nix)?;
             roots.resolve(&spec)?;
             let mut graph = spec.graph(&roots.target, roots.stack.as_deref(), &roots.allow)?;
+            if let Some(id) = why {
+                return show_reason(graph.why(&spec, &id)?);
+            }
             if impact {
                 return show_impact(spec.impact(graph.roots, from_output.as_deref())?);
             }
@@ -440,6 +447,22 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
         }
     };
     report(result)
+}
+
+fn show_reason(reason: SelectionReason<'_>) -> Result<()> {
+    if json_output() {
+        return report(reason);
+    }
+    println!("Why {} is selected (inspection only)", reason.target);
+    for root in reason.roots {
+        println!("Root: {root}");
+    }
+    for (id, via) in reason.dependencies {
+        for dep in via {
+            println!("{id} depends on {dep}");
+        }
+    }
+    Ok(())
 }
 
 fn show_impact(impact: Impact<'_>) -> Result<()> {
@@ -733,6 +756,39 @@ mod tests {
         assert!(
             Inspection::try_parse_from(args)
                 .is_err_and(|e| e.kind() == clap::error::ErrorKind::MissingRequiredArgument)
+        );
+    }
+
+    #[test]
+    fn why_follows_only_selected_hard_dependencies() {
+        let spec = scoped_spec();
+        let roots = ["production/worker", "production/www"].map(str::to_owned);
+        let graph = spec.graph(&roots, None, &[]).unwrap();
+        let reason = graph.why(&spec, "platform/dns").unwrap();
+        assert_eq!(json!(reason.roots), json!(roots));
+        assert_eq!(
+            json!(reason.dependencies),
+            json!({
+                "platform/edge": ["platform/dns"],
+                "production/worker": ["platform/dns"],
+                "production/www": ["platform/edge"]
+            })
+        );
+        // Worker orders after www, but does not select it.
+        let direct = graph.why(&spec, "production/www").unwrap();
+        assert_eq!(json!(direct.roots), json!(["production/www"]));
+        assert!(direct.dependencies.is_empty());
+        assert!(graph.why(&spec, "production/docs").is_err());
+        assert!(
+            Inspection::try_parse_from([
+                "fleet",
+                "graph",
+                "--why",
+                "platform/dns",
+                "--allow",
+                "apply:platform/dns"
+            ])
+            .is_err_and(|e| e.kind() == clap::error::ErrorKind::ArgumentConflict)
         );
     }
 

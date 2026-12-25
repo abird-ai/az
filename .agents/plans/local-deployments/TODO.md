@@ -221,9 +221,12 @@ implementation. Continue with the next unblocked change.
 58. [x] Reject host origins whose effective mount policies contradict a
         protected whole-site policy, even on mounts the gateway did not name.
         Keep protected mounts on public sites valid.
-59. [ ] Explain why a target is in the selected deployment graph. Trace hard
+59. [x] Explain why a target is in the selected deployment graph. Trace hard
         dependency paths back to the selecting roots, not unrelated consumers or
         ordering edges. Keep the view inspection-only.
+60. [ ] Identify a concrete dependency cycle when graph ordering fails.
+        Distinguish the loop from downstream targets it blocks and account for
+        ordering-only edges between selected targets.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -260,8 +263,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 - [x] Offline graph tests, CLI Clippy and workspace rustfmt passed. Synthetic
       Nix evaluation selected `out` and `doc`, rejecting a foreign derivation
       and a mismatched output path. Graph details showed scoped services and
-      resources on selected owners, including imports. Graph tests covered build
-      selectors and dependency blockers. Output impact distinguished the host
+      resources on selected owners, including imports. Selection explanations
+      traced shared prerequisites across typed host inputs and hard
+      dependencies, not ordering edges. Output impact distinguished the host
       address binding from the Terraform readiness gate. The Nix-only preview
       kept imported Terraform nodes unplanned and the typed host reference
       intact. No package build, CLI or provider invocation.
