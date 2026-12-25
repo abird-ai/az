@@ -1174,6 +1174,7 @@ ab.services.ai.projection.mkServiceApis {
     service = "inference";
     portName = "gpu";
     scheme = "https";
+    device = "rocm";
     modelIds = ["chat"];
   };
 }
@@ -1198,12 +1199,12 @@ Pass the result directly to `ab.services.ai.projection.mkConsumers`, for example
 takes precedence over the service's `baseUrl`. Only host/port entries without a
 URL use `defaultHost` when the host is omitted.
 
-An alias can declare `modelIds`, an ordered list of unique, nonempty client
-model IDs. Here `consumers.ollama.byModel.chat` lists only the GPU URL and
-`consumers.ollama.openaiByModel.chat` its `/v1` equivalent. Both preserve
-endpoint order. The first endpoint stays in the full list but declares no
-models. These IDs describe the listener; they don't deploy models or grant
-access.
+An alias can declare a `device` class and `modelIds` (unique, nonempty client
+model IDs) independently. Here `consumers.ollama.byDevice.rocm` and
+`consumers.ollama.byModel.chat` each list only the GPU URL. `openaiByDevice` and
+`openaiByModel` give the corresponding `/v1` URLs. Groups preserve endpoint
+order. Unlabelled listeners stay in the full list. These labels don't select
+hardware, deploy models or grant access.
 
 ### Route a host-backed website
 

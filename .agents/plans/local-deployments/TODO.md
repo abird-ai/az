@@ -304,9 +304,12 @@ implementation. Continue with the next unblocked change.
 87. [x] Show direct consumers of each bound resource, including external
         resources without a target. Distinguish actual binding declarations from
         unused grants and whole-target graph impact.
-88. [ ] Carry an optional device class from registry AI listeners into the
+88. [x] Carry an optional device class from registry AI listeners into the
         existing device URL groups. Preserve per-listener admission, model
         groups, endpoint order and defaults for unlabelled listeners.
+89. [ ] Let an admitted registry listener name its inference instance. Pass the
+        resolved endpoint to existing catalog-based role selection without
+        rebuilding URLs or weakening model admission.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -377,12 +380,12 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       denied caller could not obtain a private URL. Shared listener grants
       resolved distinct Podman and native endpoints and rejected denied clients
       and endpoint overrides. Access to the default listener did not authorize
-      the GPU port or its model IDs. Consumer URLs kept HTTPS over IPv6 and
-      grouped the alias's declared model IDs in endpoint order. Mixed host and
-      Podman sources split by family; IPv4-only lookup rejected the mix. Ingress
-      declarations kept application and OAuth callers separate. They rejected
-      denied listeners, role overrides, unused auth callers and callback routes
-      with an application client. No build or live traffic.
+      the GPU port, device or model IDs. Device and model groups kept HTTPS over
+      IPv6 and endpoint order. Mixed host and Podman sources split by family;
+      IPv4-only lookup rejected the mix. Ingress declarations kept application
+      and OAuth callers separate. They rejected denied listeners, role
+      overrides, unused auth callers and callback routes with an application
+      client. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

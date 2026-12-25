@@ -106,6 +106,7 @@
       service = "inference";
       portName = "gpu";
       scheme = "https";
+      device = "rocm";
       modelIds = ["embed:v2" "chat"];
     };
   };
@@ -210,6 +211,11 @@
   };
   coldClient = fixture {serviceSpecs = fixtureArgs.serviceSpecs // {app = fixtureArgs.serviceSpecs.app // {placement = "cold";};};};
   ipv6 = fixture {roleEndpoints.client.address = "fd42::62";};
+  nativeApis = api ipv6 "native";
+  consumers =
+    (ab.services.ai.projection.mkConsumers {
+      ollamaEndpoints = [nativeApis.ollama nativeApis.gpu];
+    }).ollama;
   composer = ingressComposerFor ipv6;
   inherit (declared.http) routes;
   edge = composer.withEdgeAuthClient routes.inbox.edgeAuthClient;
@@ -292,13 +298,12 @@ in
     baseUrl = "http://host.containers.internal:11434";
     openAiBaseUrl = "http://host.containers.internal:11434/v1";
   };
-  assert (api ipv6 "native").ollama.openAiBaseUrl == "http://[fd42::62]:11434/v1";
-  assert (ai.mkApi ipv6).gpu == (api ipv6 "native").gpu;
-  assert (ai.mkApi ipv6).gpu.modelIds == ["embed:v2" "chat"];
-  assert (ab.services.ai.projection.mkConsumers {
-    ollamaEndpoints = [(api ipv6 "native").gpu];
-  }).ollama.openaiByModel.chat
-  == ["https://[fd42::62]:11436/v1"];
+  assert nativeApis.ollama.openAiBaseUrl == "http://[fd42::62]:11434/v1";
+  assert (ai.mkApi ipv6).gpu == nativeApis.gpu;
+  assert nativeApis.gpu.modelIds == ["embed:v2" "chat"];
+  assert consumers.openaiByModel.chat == ["https://[fd42::62]:11436/v1"];
+  assert consumers.byDevice.rocm == [nativeApis.gpu.baseUrl];
+  assert consumers.openaiByDevice.rocm == consumers.openaiByModel.chat;
   assert ipv6.upstreamsFor "client" 11436 == ["[fd42::62]:11436"];
   assert gpuProxy.upstreams == ["[fd42::62]:11436"] && gpuRoute.upstreams == gpuProxy.upstreams;
   assert ipv6.urlPrivateForClient "http" {
@@ -310,6 +315,7 @@ in
   assert fails (colocated.urlPrivateForClient "smtp" (smtpClient "denied"));
   assert fails (api base "denied").ollama;
   assert fails (api base "app").gpu.modelIds;
+  assert fails (api base "app").gpu.device;
   assert (api base "native").gpu == (ai.mkApi base).gpu;
   assert (ai.mkApi base).gpu.openAiBaseUrl == "https://10.10.30.62:11436/v1";
   assert smtp.upstreams == ["10.10.30.60:10026"];

@@ -620,6 +620,7 @@ in rec {
       service,
       portName,
       scheme ? "http",
+      device ? null,
       modelIds ? [],
     }: let
       api = port: baseUrl:
@@ -627,10 +628,12 @@ in rec {
           inherit port baseUrl;
           openAiBaseUrl = "${baseUrl}/v1";
         }
-        // selectAttrs listener ["modelIds"];
+        // selectAttrs listener ["device" "modelIds"];
     in
       if !(builtins.elem scheme ["http" "https"])
       then throw "AI API ${service}.${portName}: expected http or https"
+      else if device != null && !isNonEmptyString device
+      then throw "AI API ${service}.${portName}: expected a nonempty device class"
       else if !(builtins.isList modelIds && builtins.all isNonEmptyString modelIds && duplicateValues modelIds == [])
       then throw "AI API ${service}.${portName}: expected a list of unique nonempty model IDs"
       else if client == null
