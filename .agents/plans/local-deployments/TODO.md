@@ -420,9 +420,12 @@ implementation. Continue with the next unblocked change.
 126. [x] Let listener owners require a matching fabric grant for cross-fabric
          clients when resolving deployment grants. Keep registry admission
          mandatory, same-fabric calls local and the existing grant shape intact.
-127. [ ] Break down multi-producer graph impact by root. Show overlap through
+127. [x] Break down multi-producer graph impact by root. Show overlap through
          another selected producer without changing the combined consumer view
          or treating ordering as impact.
+128. [ ] Explain which direct predecessors set each wave in graph and flake plan
+         details. Distinguish hard dependencies from ordering alone without
+         changing the schedule or selection.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -464,18 +467,19 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       and selected `after` edges. A mixed cycle excluded a blocked consumer.
       Both traces separated explicit prerequisites, typed inputs and readiness
       gates. An address trace omitted a parallel `requires` link that readiness
-      retained. Impact showed affected selectors. Explanations traced
-      `connection.host` and check-only imports, excluding independent roots from
-      the latter. An unused export showed no imports or responsible roots.
-      Nix-only previews showed readiness declarations and waves on request, kept
-      host references unresolved and rejected NixOS exports. A selected root
-      listed its own blocker and one inherited through a package and unplanned
-      Terraform target. An ordering-only root stayed clear. Profile drift alone
-      cleared both summaries and showed which generation matched. Missing rows,
-      unavailable hosts and missing profiles stayed distinct without masking a
-      missing dispatcher. Local reports traced waits to a planned or unconfirmed
-      producer and excluded unrelated work after a preflight failure. No package
-      build, CLI or provider invocation.
+      retained. Impact showed affected selectors and traced each producer
+      through overlapping roots without changing the combined view. Explanations
+      traced `connection.host` and check-only imports, excluding independent
+      roots from the latter. An unused export showed no imports or responsible
+      roots. Nix-only previews showed readiness declarations and waves on
+      request, kept host references unresolved and rejected NixOS exports. A
+      selected root listed its own blocker and one inherited through a package
+      and unplanned Terraform target. An ordering-only root stayed clear.
+      Profile drift alone cleared both summaries and showed which generation
+      matched. Missing rows, unavailable hosts and missing profiles stayed
+      distinct without masking a missing dispatcher. Local reports traced waits
+      to a planned or unconfirmed producer and excluded unrelated work after a
+      preflight failure. No package build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
       matching bucket grant requirement preserved the graph; either a different
       identity or policy failed. Routing and DNS rejected mismatched grants

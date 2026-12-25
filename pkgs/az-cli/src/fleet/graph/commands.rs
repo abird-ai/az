@@ -516,11 +516,19 @@ fn show_impact(impact: Impact<'_>) -> Result<()> {
     println!("Downstream impact (inspection only; no execution authority)");
     for root in impact.roots {
         println!("Producer: {root}");
+        if let Some(affected) = impact.by_root.get(root) {
+            if affected.is_empty() {
+                println!("  No downstream consumers");
+            }
+            for id in affected {
+                println!("  affects: {id}");
+            }
+        }
     }
     if let Some(name) = impact.from_output {
         println!("From output: {name}");
     }
-    if impact.consumers.is_empty() {
+    if impact.by_root.is_empty() && impact.consumers.is_empty() {
         println!("No downstream consumers");
     }
     print_readiness(impact.readiness_outputs);
@@ -957,6 +965,7 @@ mod tests {
             json!(["platform/edge"])
         );
         assert!(impact.inspection_only);
+        assert!(json!(impact).get("by_root").is_none());
         assert_eq!(
             json!(impact)["selectors"],
             json!({
@@ -986,6 +995,25 @@ mod tests {
                 "production/www": ["platform/edge"]
             })
         );
+        let producers = ["platform/dns", "platform/edge", "production/docs"].map(str::to_owned);
+        let roots = spec.graph(&producers, None, &[]).unwrap().roots;
+        let combined = spec.impact(roots, None).unwrap();
+        assert_eq!(
+            json!(combined)["by_root"],
+            json!({
+                "platform/dns": ["platform/edge", "production/worker", "production/www"],
+                "platform/edge": ["production/www"],
+                "production/docs": []
+            })
+        );
+        assert_eq!(
+            json!(combined.consumers),
+            json!({
+                "production/worker": ["platform/dns"],
+                "production/www": ["platform/edge"]
+            })
+        );
+
         // The worker needs the edge to be ready but doesn't use its address.
         let worker = spec.targets.get_mut("production/worker").unwrap();
         worker.requires.insert("platform/edge".into());

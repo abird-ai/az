@@ -23,13 +23,15 @@
   `check_only` list uses the selected nodes' import status, not scope changes
   along a path. An unused output has no path and lists no imports.
   `graph --impact` finds downstream consumers across the full declaration and
-  shows their scoped selectors using the same projection as `--details`. Both
-  traces distinguish explicit `requires`, typed `inputs` and `readiness_outputs`
-  on traced links, never values or grants. A link can have multiple reasons.
-  `--from-output` filters only at the named producer. An ordinary output keeps
-  just matching reads there. A readiness output gates every hard dependent, even
-  one that only lists the producer in `requires`. Selecting the producer itself
-  does not count as consuming an output.
+  shows their scoped selectors using the same projection as `--details`. For
+  multiple producers, `by_root` traces through other selected producers while
+  the combined `consumers` map excludes them. Both traces distinguish explicit
+  `requires`, typed `inputs` and `readiness_outputs` on traced links, never
+  values or grants. A link can have multiple reasons. `--from-output` filters
+  only at the named producer. An ordinary output keeps just matching reads
+  there. A readiness output gates every hard dependent, even one that only lists
+  the producer in `requires`. Selecting the producer itself does not count as
+  consuming an output.
 - Flake plans and the artifact driver share package output selection and store
   path validation. Both implicit `out` and named outputs must carry the selected
   derivation and output in their Nix string context. Build that exact output.

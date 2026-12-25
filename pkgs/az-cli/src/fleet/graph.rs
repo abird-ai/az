@@ -194,6 +194,9 @@ struct Impact<'a> {
     roots: BTreeSet<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     from_output: Option<&'a str>,
+    // Producer -> all affected targets, including other selected producers.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    by_root: DependencyLinks<'a>,
     // Consumer -> direct predecessors on a path from a root.
     consumers: DependencyLinks<'a>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -560,19 +563,24 @@ impl DeploymentSpec {
             }
         }
 
-        // Start at the requested producers, not their upstream dependencies.
-        let mut pending: Vec<_> = roots.iter().copied().collect();
+        // Traverse through other roots, but keep them out of the combined consumer view.
+        let mut by_root = DependencyLinks::new();
         let mut consumers = DependencyLinks::new();
-        while let Some(producer) = pending.pop() {
-            for &id in downstream.get(producer).into_iter().flatten() {
-                if roots.contains(id) {
-                    continue;
+        for &root in &roots {
+            let mut affected = BTreeSet::new();
+            let mut pending = vec![root];
+            while let Some(producer) = pending.pop() {
+                for &id in downstream.get(producer).into_iter().flatten() {
+                    if !roots.contains(id) {
+                        consumers.entry(id).or_default().insert(producer);
+                    }
+                    if id != root && affected.insert(id) {
+                        pending.push(id);
+                    }
                 }
-                let via = consumers.entry(id).or_default();
-                if via.is_empty() {
-                    pending.push(id);
-                }
-                via.insert(producer);
+            }
+            if roots.len() > 1 {
+                by_root.insert(root, affected);
             }
         }
         let mut inputs = InputLinks::new();
@@ -594,6 +602,7 @@ impl DeploymentSpec {
             inspection_only: true,
             roots,
             from_output,
+            by_root,
             requires: self.traced_requires(&consumers, filter),
             readiness_outputs: self.traced_readiness(&consumers, filter),
             consumers,
