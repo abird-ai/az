@@ -810,6 +810,11 @@ application readiness. An existing external resource can use
 Inspect `config.deploymentBindings."production/site".assets` and export
 `config.deployment` intact: the graph is **inspection-only**.
 
+For the reverse lookup, `config.deploymentResourceConsumers."platform/assets"`
+returns `{ "production/site".assets = "read"; }`. Each target lists its binding
+names and requested operations. This includes direct bindings to external
+resources, not unused grants, ordinary inputs or transitive users.
+
 ### Bind a Garage bucket to a backup client
 
 A stack's `deployment = {serviceRegistry}: ...` function can request the
@@ -1040,9 +1045,10 @@ native keys. Neither binding values nor credentials are projected.
 Inspect `config.deploymentStateOwners."platform/assets"` for the target,
 provider, state and addresses. To look up a resource in the other direction, use
 `config.deploymentStateResources.${state}.${address}` with the exact state label
-and native address. For the bucket above this returns `"platform/assets"`. Use
-`graph --impact --resource platform/assets` to inspect dependents of the **whole
-target**, not just the bucket.
+and native address. For the bucket above this returns `"platform/assets"`. Look
+up that key in `deploymentResourceConsumers` for the bucket's direct users, or
+use `graph --impact --resource platform/assets` to inspect dependents of the
+**whole target**.
 
 An address can belong to only one resource in that state. These are declared
 addresses, not live lookups or partial-apply selectors. Adding this metadata

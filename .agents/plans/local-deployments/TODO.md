@@ -301,9 +301,12 @@ implementation. Continue with the next unblocked change.
 86. [x] Map a Terraform state label and native address back to the scoped
         resource for impact inspection. Reuse validated ownership, keep native
         addresses outside v1 and select only whole targets.
-87. [ ] Show direct consumers of each bound resource, including external
+87. [x] Show direct consumers of each bound resource, including external
         resources without a target. Distinguish actual binding declarations from
         unused grants and whole-target graph impact.
+88. [ ] Carry an optional device class from registry AI listeners into the
+        existing device URL groups. Preserve per-listener admission, model
+        groups, endpoint order and defaults for unlabelled listeners.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -362,7 +365,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       a route grant without one. Private grants kept bare IPv6 outside v1 and
       preserved SSH. Invalid addresses, missing grants and protected alias
       overrides failed. State and address resolved the Worker and R2 resource
-      names without changing the graph or reading live state.
+      names without changing the graph or reading live state. Direct consumers
+      included the external zone binding and all DNS aliases, not an unused
+      website grant.
 - [x] Offline service-client, AI projection and module, extraction and
       component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. Logout kept its public redirect.

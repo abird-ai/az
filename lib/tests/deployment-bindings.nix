@@ -253,6 +253,7 @@
         child = alias "team.example.test" name;
       };
     };
+  delegatedDns = fold (delegated "blog.team.example.test") platform;
   # A machine provider owns the address, not the NixOS configuration or SSH policy.
   machine = provider:
     project "machine" provider
@@ -593,6 +594,7 @@ in
     };
   };
   assert compared.deploymentBindings == config.deploymentBindings;
+  assert compared.deploymentResourceConsumers."platform/assets" == {"production/website".assets = "read";};
   assert compared.deploymentStateOwners
   == {
     "platform/assets" = {
@@ -615,6 +617,7 @@ in
   assert rejects (override {website.state = "cloudflare-platform";}) shared;
   assert rejects (pkgs.lib.recursiveUpdate annotated {targets.website.stateAddresses.origin = [(builtins.head workerAddresses)];}) shared;
   assert external.deployment.inspectionOnly && external.deploymentBindings."production/edge".zone.owner == null;
+  assert external.deploymentResourceConsumers."production/zone" == {"production/edge".zone = "verify";};
   assert !(external.deployment.stacks.production.targets ? dns);
   assert external.deployment.stacks.production.targets.website == graph.stacks.production.targets.website;
   assert !(external.deployment.stacks.production.targets.edge.inputs ? zone);
@@ -642,8 +645,9 @@ in
   assert rejects production (platform // {gpu = platform.gpu // {resources = ["assets"];};});
   assert rejects (override {dns.bindings.competing = competing;}) platform;
   assert rejects (delegated "DOCS.team.example.test") platform;
-  assert (fold (delegated "blog.team.example.test") platform).deploymentBindings."production/dns".child.claim
+  assert delegatedDns.deploymentBindings."production/dns".child.claim
   == "dns:public:team.example.test:blog.team.example.test:CNAME";
+  assert builtins.attrNames delegatedDns.deploymentResourceConsumers."production/gateway"."production/dns" == ["child" "parent" "www"];
   assert rejects (override (routes config.stacks.production.publicDomains.primary)) platform;
   assert rejects (override {edge.provides.gateway.kind = "private-address";}) platform;
   assert rejects (override {website.provides.origin.kind = "tcp";}) platform;
@@ -728,6 +732,7 @@ in
   assert denied {prefix = "reports";};
   assert denied {scheme = "https";};
   assert reports.deployment.inspectionOnly && app.requires == ["production/store"];
+  assert !(reports.deploymentResourceConsumers ? "production/manual");
   assert app.connection == proxy.connection && !(app ? inputs);
   assert reports.deploymentBindings."production/proxy".reports.postgres
   == {

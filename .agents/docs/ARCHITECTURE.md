@@ -151,7 +151,9 @@ checkout, not AZ.
   [Flake assembly](../../lib/flake/fleet.nix) rejects a downgraded export.
   `config.deploymentStateResources` indexes `deploymentStateOwners` by state
   label and exact native address. Only the scoped resource name crosses into
-  graph selection, never the address.
+  graph selection, never the address. `deploymentResourceConsumers` groups
+  resolved bindings by resource, consumer and binding name. It reports only the
+  operation, including for external resources with no graph target.
   [HTTPS gateways](../../README.md#route-a-host-backed-website) pair a route
   binding and a hostname offer for one domain. Origin and DNS grants stay
   independent. A NixOS gateway accepts only a granted, canonical HTTPS route

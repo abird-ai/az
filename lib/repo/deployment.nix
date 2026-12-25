@@ -343,6 +343,20 @@
     ]
     else [])
   targets);
+  # Only resolved bindings count, not every caller named in a grant.
+  bindingUses = collect (consumer: bindings:
+    collect (name: binding: [
+      {
+        inherit consumer name;
+        inherit (binding) resource;
+        value = binding.operation;
+      }
+    ])
+    bindings)
+  deploymentBindings;
+  byConsumer = _: uses:
+    mapAttrs (_: builtins.listToAttrs) (builtins.groupBy (use: use.consumer) uses);
+
   claims = concatMap (bindings:
     concatMap (binding:
       if binding.claim == null
@@ -427,6 +441,7 @@ in
       targets);
     } {
       deploymentBindings = deploymentBindings;
+      deploymentResourceConsumers = mapAttrs byConsumer (builtins.groupBy (use: use.resource) bindingUses);
       deploymentStateOwners = stateOwners;
       deploymentStateResources = mapAttrs indexAddresses resourcesByState;
       # v1 cannot verify external facts or enforce workload policy at execution.
