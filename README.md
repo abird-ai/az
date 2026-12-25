@@ -1008,7 +1008,7 @@ in {
   proxy.provider = "hosts";
   proxy.provides.manual = websiteOrigin {
     inherit domain;
-    origin = websites.publishedOrigins.manual;
+    origin = websites.publishedSites.manual.origin;
     grants."production/edge" = { identity = "edge"; policy = "tls"; };
   };
   edge.provider = "gateway";
@@ -1022,9 +1022,12 @@ in {
 }
 ```
 
-The proxy grants only `route` for its canonical HTTPS origin, not application
-access. The edge separately grants `publish` for that hostname in the declared
-zone. The fold rejects a missing or remapped claim. For independent aliases, use
+The proxy grants only `route`, not application access. Inspect
+`websites.publishedSites.manual.policy` and each path in `.routes` for the
+effective user access policy. A public site can have protected API routes.
+
+The edge separately grants `publish` for that hostname in the declared zone. The
+fold rejects a missing or remapped claim. For independent aliases, use
 `httpsRoute` and a separate `public-hostname` offer instead.
 
 For a **NixOS edge** in front of the NixOS proxy, omit `output` from

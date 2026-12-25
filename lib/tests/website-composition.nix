@@ -91,6 +91,13 @@
       ];
     }).config;
   fixture = compose {};
+  publicRoot =
+    (compose {
+      sites.docs = {
+        access.policy = lib.mkForce null;
+        routes."/search".access.policy = "staff";
+      };
+    }).docs.websites.publishedSites.docs;
   invalid = settings: let
     cfg = compose settings;
   in
@@ -103,6 +110,16 @@ in
   assert builtins.attrNames private.config.systemd.services == ["worker"];
   assert lib.all (check: check.assertion) fixture.assertions;
   assert fixture.docs.websites.publishedOrigins == {docs = origin;};
+  assert fixture.docs.websites.publishedSites.docs
+  == {
+    inherit origin;
+    policy = "staff";
+    routes."/search" = {
+      match = "exact";
+      policy = "staff";
+    };
+  };
+  assert publicRoot.policy == null && publicRoot.routes."/search".policy == "staff";
   assert invalid {sites.docs.access.policy = lib.mkForce null;};
   assert invalid {
     policies.visitors.identity = "staff";

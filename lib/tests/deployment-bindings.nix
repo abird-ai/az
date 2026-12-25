@@ -302,7 +302,7 @@
     provider = "hosts";
     provides.manual = websiteOrigin {
       domain = domain;
-      origin = hosted.publishedOrigins.manual;
+      origin = hosted.publishedSites.manual.origin;
       grants."production/edge" = {
         identity = "edge";
         policy = "tls";

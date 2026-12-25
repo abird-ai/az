@@ -52,6 +52,12 @@ in {
         type = lib.types.str;
         description = "Directory containing the host-side page request logs.";
       };
+      publishedSites = lib.mkOption {
+        type = lib.types.attrsOf lib.types.attrs;
+        readOnly = true;
+        default = resolved.publishedSites;
+        description = "Canonical origins and effective site and route policy names for gateway planning.";
+      };
       publishedOrigins = lib.mkOption {
         type = lib.types.attrsOf lib.types.str;
         readOnly = true;

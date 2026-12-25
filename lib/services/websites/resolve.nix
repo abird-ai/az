@@ -83,11 +83,16 @@
     nginxRoutes = lib.concatMapAttrs (_: site: site.nginxRoutes) resolved;
     inherit credentialDirectories;
   };
-in {
-  inherit assertions projection;
-  # Check the static-site contract too, without rendering nginx or resolving credentials.
-  publishedOrigins = lib.mapAttrs (name: site:
+  # Validate before publishing any field; keep runtime settings in projection.
+  publishedSites = lib.mapAttrs (name: site:
     assert valid;
-      builtins.seq projection.staticSites.${name} site.origin)
+      builtins.seq projection.staticSites.${name} {
+        inherit (site) origin;
+        inherit (site.access) policy;
+        routes = resolved.${name}.mounts;
+      })
   sites;
+in {
+  inherit assertions projection publishedSites;
+  publishedOrigins = lib.mapAttrs (_: site: site.origin) publishedSites;
 }

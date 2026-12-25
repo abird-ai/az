@@ -66,9 +66,15 @@
       else {error = "unknown or invalid backend ${route.backend}.";}
     else {error = "select either a service (optionally with an endpoint) or a named backend.";};
   resolveSite = name: site: let
+    mounts =
+      lib.mapAttrs (_: route: {
+        inherit (route) match;
+        policy = effectivePolicy site route;
+      })
+      site.routes;
     names =
       lib.unique (builtins.filter (policy: policy != null)
-        ([site.access.policy] ++ map (effectivePolicy site) (builtins.attrValues site.routes)));
+        ([site.access.policy] ++ map (mount: mount.policy) (builtins.attrValues mounts)));
     policies = lib.genAttrs names (access.resolvePolicy site);
     public = access.resolvePolicy site null;
     policyFor = policy:
@@ -76,7 +82,7 @@
       then public
       else policies.${policy};
     rootPolicy = policyFor site.access.policy;
-    routePolicies = lib.mapAttrs (_: route: policyFor (effectivePolicy site route)) site.routes;
+    routePolicies = lib.mapAttrs (_: mount: policyFor mount.policy) mounts;
     used = builtins.filter (policy: policy != null) (builtins.attrValues policies);
     claims = lib.unique (lib.concatMap (policy:
       map (path: {
@@ -109,13 +115,15 @@
         result = targets.${path};
         origin = result.target.origin or null;
         required = result.target.requiredPolicy or null;
-        meetsPolicy = required == null || effectivePolicy site route == required;
+        policy = mounts.${path}.policy;
+        meetsPolicy = required == null || policy == required;
       in {
         assertion =
           !(result ? error)
           && validPath path
+          && builtins.elem route.match ["exact" "prefix"]
           && (origin == null || origin == site.origin)
-          && (site.access.policy == null || effectivePolicy site route == site.access.policy)
+          && (site.access.policy == null || policy == site.access.policy)
           && meetsPolicy
           && routePolicies.${path} != null
           && !(reserved path (route.match == "prefix"))
@@ -163,7 +171,7 @@
   in {
     rootValid = rootPolicy != null;
     authRequest = assert lib.assertMsg (rootPolicy != null) "Invalid website access policy on ${name}"; rootPolicy.auth;
-    inherit reservedPaths;
+    inherit mounts reservedPaths;
     originBound =
       builtins.any (policy: policy.originBound) used
       || builtins.any (result: (result.target.origin or null) != null) (builtins.attrValues targets);

@@ -117,9 +117,12 @@ implementation. Continue with the next unblocked change.
 25. [x] Let a host gateway inspect the origin listener visible to its service.
         Keep the private endpoint separate from the public HTTPS name and
         require both listener access and a route grant.
-26. [ ] Make the effective website access policy visible for gateway planning.
+26. [x] Make the effective website access policy visible for gateway planning.
         Distinguish whole-site and mounted paths, without exposing runtime
         identity settings or treating the route grant as user authorization.
+27. [ ] Show which consumers depend on a selected producer in the deployment
+        graph. Trace hard dependencies across scopes, not ordering-only links.
+        Keep impact inspection separate from execution selection and grants.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -146,10 +149,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
-- [x] Offline `deployment-bindings` evaluation and Nix lint passed. A Terraform
-      gateway rejected remapped DNS. The host gateway saw its private listener
-      without changing the graph; the registry denied another client. No CLI,
-      DNS or provider access.
+- [x] Offline `extraction` and `deployment-bindings` evaluation and Nix lint
+      passed. Website planning distinguished inherited access from a protected
+      mount on a public site. Gateway checks covered remapped DNS, private
+      listener access and client denial without changing the graph. No live
+      access or CLI run.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

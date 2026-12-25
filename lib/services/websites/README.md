@@ -110,10 +110,17 @@ mount. No protected asset, SPA fallback or download is public.
 An API instance or named backend can set `requiredPolicy = "staff";`. Every
 mount must select that policy via route or whole-site `access.policy`. This does
 not select a policy for you, publish a route or grant application roles. A
-private API needs no identity installation until mounted. For an edge offer,
-read `publishedOrigins.<site>` from the module or resolver: selecting the
-canonical HTTPS origin checks ownership, endpoint bindings and trust first. Use
-`projection.hosts` for inventory, not publication.
+private API needs no identity installation until mounted.
+
+For gateway planning, read `publishedSites.<site>` from the module or resolver.
+The record contains `origin`, the whole-site `policy` and `routes` keyed by
+mount path. Each route has a `match` (`exact` or `prefix`) and its effective
+`policy` after inheritance. A null policy means public; invalid policies fail
+publication. No identity or backend configuration is included.
+
+`publishedOrigins.<site>` still returns the same canonical HTTPS string. Both
+views check ownership, endpoint bindings and access before publication. Use
+`projection.hosts` for inventory only.
 
 Origin-bound mounted HTTP endpoints and uauth policy selection require canonical
 origin handling. A route selects exactly one named backend or service and named

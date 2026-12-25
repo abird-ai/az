@@ -123,8 +123,11 @@ checkout, not AZ.
   independent. A NixOS gateway accepts only a granted, canonical HTTPS route
   from another NixOS owner. Both host dependencies use `requires`, not inputs.
   The optional per-caller listener stays in `config.deploymentBindings`, not the
-  public claim or the v1 graph. `ab.stack.deployment.cloudflareState` projects
-  Worker and R2 module keys without exporting provider values.
+  public claim or the v1 graph.
+  [Published sites](../../lib/services/websites/README.md#routing-and-access)
+  expose the renderer's effective policy names, not its runtime settings.
+  `ab.stack.deployment.cloudflareState` projects Worker and R2 module keys
+  without exporting provider values.
 
 ### Host identity
 
