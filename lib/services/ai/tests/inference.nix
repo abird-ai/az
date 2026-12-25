@@ -1,6 +1,6 @@
 {pkgs}: let
-  inferenceLib = import ../inference.nix;
-  resolve = inferenceLib.resolveInference;
+  projection = import ../projection.nix;
+  resolve = projection.resolveInference;
   hosting = {
     catalog = {
       chat = {
@@ -93,18 +93,26 @@
       requests.cloud-app = ["main"];
     });
   menu = resolve (base // {requests.menu-app = ["main"];});
+  apis = projection.mkServiceApis {
+    client = "local-app";
+    registry.clientEndpointForService = _: {
+      host = "gpu.internal";
+      port = 8080;
+    };
+    services.chat = {
+      service = "inference";
+      portName = "web";
+      scheme = "https";
+      instance = "gpu";
+      modelIds = ["served-alias"];
+    };
+  };
   multi = resolve (base
     // {
       localEndpoints =
         localEndpoints
         // {
-          llama = [
-            {
-              instance = "gpu";
-              url = "http://gpu.internal:8080";
-              modelIds = ["served-alias"];
-            }
-          ];
+          llama = (projection.mkConsumers {llamaEndpoints = [apis.chat];}).llama.endpoints;
         };
       inference =
         inference
@@ -172,7 +180,7 @@ in
   assert (builtins.head multi.consumers.local-app.choices.main).apis
   == {
     openai = {
-      baseUrl = "http://gpu.internal:8080/v1";
+      baseUrl = "https://gpu.internal:8080/v1";
       model = "served-alias";
     };
   };

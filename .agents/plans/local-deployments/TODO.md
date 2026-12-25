@@ -307,9 +307,12 @@ implementation. Continue with the next unblocked change.
 88. [x] Carry an optional device class from registry AI listeners into the
         existing device URL groups. Preserve per-listener admission, model
         groups, endpoint order and defaults for unlabelled listeners.
-89. [ ] Let an admitted registry listener name its inference instance. Pass the
+89. [x] Let an admitted registry listener name its inference instance. Pass the
         resolved endpoint to existing catalog-based role selection without
         rebuilding URLs or weakening model admission.
+90. [ ] Join native inference URLs to `/v1` consistently. Preserve explicit
+        native paths and avoid a double slash in consumer URLs when a base ends
+        in `/`.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -371,8 +374,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       names without changing the graph or reading live state. Direct consumers
       included the external zone binding and all DNS aliases, not an unused
       website grant.
-- [x] Offline service-client, AI projection and module, extraction and
-      component-boundary evaluation and Nix lint passed. Website, HTTP and
+- [x] Offline service-client, AI projection, inference and module, extraction
+      and component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. Logout kept its public redirect.
       Registry and AI clients used the Podman host or bracketed IPv6. Instance
       proxies and routes both bracketed the IPv6 default host. Edge auth and
@@ -381,11 +384,12 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       resolved distinct Podman and native endpoints and rejected denied clients
       and endpoint overrides. Access to the default listener did not authorize
       the GPU port, device or model IDs. Device and model groups kept HTTPS over
-      IPv6 and endpoint order. Mixed host and Podman sources split by family;
-      IPv4-only lookup rejected the mix. Ingress declarations kept application
-      and OAuth callers separate. They rejected denied listeners, role
-      overrides, unused auth callers and callback routes with an application
-      client. No build or live traffic.
+      IPv6 and endpoint order. Catalog selection used the named listener's HTTPS
+      URL and admitted model alias. Mixed host and Podman sources split by
+      family; IPv4-only lookup rejected the mix. Ingress declarations kept
+      application and OAuth callers separate. They rejected denied listeners,
+      role overrides, unused auth callers and callback routes with an
+      application client. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

@@ -620,6 +620,7 @@ in rec {
       service,
       portName,
       scheme ? "http",
+      instance ? null,
       device ? null,
       modelIds ? [],
     }: let
@@ -628,10 +629,12 @@ in rec {
           inherit port baseUrl;
           openAiBaseUrl = "${baseUrl}/v1";
         }
-        // selectAttrs listener ["device" "modelIds"];
+        // selectAttrs listener ["instance" "device" "modelIds"];
     in
       if !(builtins.elem scheme ["http" "https"])
       then throw "AI API ${service}.${portName}: expected http or https"
+      else if listener ? instance && !inferenceLib.validRef instance
+      then throw "AI API ${service}.${portName}: invalid inference instance name"
       else if device != null && !isNonEmptyString device
       then throw "AI API ${service}.${portName}: expected a nonempty device class"
       else if !(builtins.isList modelIds && builtins.all isNonEmptyString modelIds && duplicateValues modelIds == [])

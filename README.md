@@ -1174,6 +1174,7 @@ ab.services.ai.projection.mkServiceApis {
     service = "inference";
     portName = "gpu";
     scheme = "https";
+    instance = "chat-gpu";
     device = "rocm";
     modelIds = ["chat"];
   };
@@ -1205,6 +1206,14 @@ model IDs) independently. Here `consumers.ollama.byDevice.rocm` and
 `openaiByModel` give the corresponding `/v1` URLs. Groups preserve endpoint
 order. Unlabelled listeners stay in the full list. These labels don't select
 hardware, deploy models or grant access.
+
+For catalog-based role selection, pass only listeners with an explicit
+`instance` to `resolveInference`. For example, set
+`localEndpoints.ollama = (mkConsumers { ollamaEndpoints = [apis.gpu]; }).ollama.endpoints;`
+and refer to that listener with `endpoint = "chat-gpu";` on the provider.
+Instance names must be unique across backends. The catalog's Ollama tag must
+match a declared model ID exactly (here `chat`). The alias and device class
+don't supply an instance name.
 
 ### Route a host-backed website
 

@@ -60,6 +60,8 @@ let
     then [(problem code message)]
     else [];
 in rec {
+  validRef = ref;
+
   # API metadata is not a runtime gateway or an app-contract registry.
   resolveInference = {
     hosting,
