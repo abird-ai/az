@@ -1078,10 +1078,13 @@ up that key in `deploymentResourceConsumers` for the bucket's direct users, or
 use `graph --impact --resource platform/assets` to inspect dependents of the
 **whole target**.
 
-An address can belong to only one resource in that state. These are declared
-addresses, not live lookups or partial-apply selectors. Adding this metadata
-alone makes the graph inspection-only; it doesn't change the root, workspace or
-inputs.
+A state label belongs to one target. Each native address may appear only once in
+that state, but another state can reuse it. Conflicts name the targets for a
+shared label or the resources for a repeated address.
+
+These are declared addresses, not live lookups or partial-apply selectors.
+Adding this metadata alone makes the graph inspection-only; it doesn't change
+the root, workspace or inputs.
 
 ### Resolve a managed host address
 

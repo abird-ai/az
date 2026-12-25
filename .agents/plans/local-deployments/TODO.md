@@ -343,9 +343,12 @@ implementation. Continue with the next unblocked change.
 100. [x] Name the competing bindings when exclusive claims collide. Cover exact
          claims and public aliases across zones without exposing grant details
          or changing which declarations are admitted.
-101. [ ] Identify competing Terraform targets for a shared state label and
+101. [x] Identify competing Terraform targets for a shared state label and
          competing resources for a native address within that state. Keep
          address comparison local to each state.
+102. [ ] Show which targets on a `graph --why` dependency path are check-only
+         imports. Use the current selection, honor output filters and omit
+         unrelated imports.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -411,10 +414,12 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       used their own domains for HTTPS. Invalid protocols, addresses, missing
       grants and policy overrides failed. State and address resolved the Worker
       and R2 resource names without changing the graph or reading live state.
-      Direct consumers included the external zone binding and all DNS aliases,
-      not an unused website grant. Claim lookup identified the edge route and
-      the delegated zone's DNS binding. Graph-only reads named both bindings on
-      exact claim and cross-zone CNAME conflicts.
+      Conflicts named the targets or resources. Repeating an address within one
+      resource failed; reuse in a different state passed. Direct consumers
+      included the external zone binding and all DNS aliases, not an unused
+      website grant. Claim lookup identified the edge route and the delegated
+      zone's DNS binding. Graph-only reads named both bindings on exact claim
+      and cross-zone CNAME conflicts.
 - [x] Offline service-client, AI projection, inference and module, extraction
       and component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. Logout kept its public redirect.

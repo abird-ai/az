@@ -17,6 +17,19 @@
     || builtins.any (entry: entry.target ? provides || entry.target ? bindings || entry.target ? stateAddresses) targets;
   hasCapabilities = deploymentBindings != {} || stateOwners != {} || builtins.any (resource: resource != null) (attrValues resources);
 
+  # Report all occurrences, including repeats in one resource's address list.
+  soleOwner = conflict: describe: entries:
+    assert require (builtins.length entries == 1) "${conflict}: ${builtins.concatStringsSep ", " (map describe entries)}";
+      builtins.head entries;
+
+  stateKey = entry:
+    assert require (validation.isNonEmptyString entry.target.state) "${entry.id}: expected a non-empty Terraform state";
+      builtins.unsafeDiscardStringContext entry.target.state;
+  stateDeclarations = builtins.groupBy stateKey (builtins.filter (entry: entry.target ? state) targets);
+  stateTargetIds = mapAttrs (state: entries:
+    (soleOwner "Terraform state '${state}' claimed by multiple targets" (entry: entry.id) entries).id)
+  stateDeclarations;
+
   # Native addresses are opaque within a state. They identify the existing
   # owner for comparison; they are not selectors for a partial apply.
   plain = value: builtins.isString value && !builtins.hasContext value && builtins.match "[^[:space:]](.*[^[:space:]])?" value != null;
@@ -28,37 +41,38 @@
   }: let
     inherit (target) stateAddresses;
     owned = ownedResources target;
-    addresses = collect (name: values:
-      assert require (label name && elem name owned) "${id}: unknown state resource ${name}";
-      assert require (builtins.isList values && values != [] && builtins.all plain values) "${id}: expected native addresses for ${name}"; values)
-    stateAddresses;
   in
     assert require (target.type or null == "terraform" && label (target.provider or null) && plain (target.state or null)) "${id}: native addresses need a Terraform provider and explicit state";
     assert require (builtins.isAttrs stateAddresses && stateAddresses != {}) "${id}: expected a non-empty state address map";
-      builtins.seq (uniqueStrings "${id}: state addresses" addresses)
-      (map (name: {
-        name = "${scope}/${name}";
-        value = {
-          inherit (target) provider state;
-          owner = id;
-          addresses = stateAddresses.${name};
-        };
-      }) (attrNames stateAddresses));
-  # The resource and state checks below already enforce unique ownership.
+      collect (name: addresses:
+        assert require (label name && elem name owned) "${id}: unknown state resource ${name}";
+        assert require (builtins.isList addresses && addresses != [] && builtins.all plain addresses) "${id}: expected native addresses for ${name}"; [
+          {
+            name = "${scope}/${name}";
+            value = {
+              inherit (target) provider state;
+              inherit addresses;
+              owner = id;
+            };
+          }
+        ])
+      stateAddresses;
+  # The resource and state checks enforce unique ownership.
   stateOwners =
     builtins.listToAttrs (concatMap stateOwnersFor
       (builtins.filter (entry: entry.target ? stateAddresses) targets));
 
   # An address is unique only within its declared state.
   resourcesByState = builtins.groupBy (resource: stateOwners.${resource}.state) (attrNames stateOwners);
-  indexAddresses = _: names:
-    builtins.listToAttrs (concatMap (resource:
-      map (address: {
-        name = address;
-        value = resource;
-      })
-      stateOwners.${resource}.addresses)
-    names);
+  indexAddresses = state: names: let
+    entries = concatMap (resource:
+      map (address: {inherit address resource;}) stateOwners.${resource}.addresses)
+    names;
+  in
+    mapAttrs (address: uses:
+      (soleOwner "state '${state}': address '${address}' declared more than once" (use: use.resource) uses).resource)
+    (builtins.groupBy (use: use.address) entries);
+  deploymentStateResources = builtins.deepSeq stateTargetIds (mapAttrs indexAddresses resourcesByState);
 
   # Eight hex groups, or one :: replacing at least one group.
   ipv6Host = host: let
@@ -363,17 +377,14 @@
   byConsumer = _: uses:
     mapAttrs (_: builtins.listToAttrs) (builtins.groupBy (use: use.consumer) uses);
 
-  soleOwner = kind: key: uses: let
-    owners = map (use: "${use.consumer}.${use.name}") uses;
-  in
-    assert require (builtins.length uses == 1) "${kind} '${key}' claimed by multiple bindings: ${builtins.concatStringsSep ", " owners}";
-      builtins.head uses;
+  soleBinding = kind: key:
+    soleOwner "${kind} '${key}' claimed by multiple bindings" (use: "${use.consumer}.${use.name}");
   # Compare string content only. Keep the original claim for the lazy index.
   claimKey = use:
     assert require (validation.isNonEmptyString use.claim) "${use.consumer}.${use.name}: expected a non-empty claim";
       builtins.unsafeDiscardStringContext use.claim;
   claims = builtins.groupBy claimKey (builtins.filter (use: use.claim != null) bindingUses);
-  claimed = attrValues (mapAttrs (soleOwner "claim") claims);
+  claimed = attrValues (mapAttrs (soleBinding "claim") claims);
 
   # The zone identifies the writer, not a second public name. Preserve the
   # full claim for inspection and check the alias across zone boundaries.
@@ -443,14 +454,9 @@ in
   then {deployment = graph;}
   else
     builtins.deepSeq {
-      inherit deploymentBindings resources stateOwners claimed;
-      ownership = mapAttrs (soleOwner "public CNAME") (builtins.groupBy (use: use.alias) publicAliases);
+      inherit deploymentBindings resources stateOwners deploymentStateResources claimed;
+      ownership = mapAttrs (soleBinding "public CNAME") (builtins.groupBy (use: use.alias) publicAliases);
       services = uniqueStrings "service owners" (concatMap (entry: map (name: "${entry.scope}/${name}") (entry.target.services or [])) targets);
-      states = uniqueStrings "Terraform states" (concatMap (entry:
-        if entry.target ? state
-        then [entry.target.state]
-        else [])
-      targets);
     } {
       deploymentBindings = deploymentBindings;
       deploymentClaimOwners = builtins.listToAttrs (map (use: {
@@ -463,7 +469,7 @@ in
         claimed);
       deploymentResourceConsumers = mapAttrs byConsumer (builtins.groupBy (use: use.resource) bindingUses);
       deploymentStateOwners = stateOwners;
-      deploymentStateResources = mapAttrs indexAddresses resourcesByState;
+      inherit deploymentStateResources;
       # v1 cannot verify external facts or enforce workload policy at execution.
       deployment = graph // {inspectionOnly = true;};
     }

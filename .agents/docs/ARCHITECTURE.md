@@ -154,9 +154,11 @@ checkout, not AZ.
   reachability. Keep the complete export inspection-only when required.
   [Flake assembly](../../lib/flake/fleet.nix) rejects a downgraded export.
   `config.deploymentStateResources` indexes `deploymentStateOwners` by state
-  label and exact native address. Only the scoped resource name crosses into
-  graph selection, never the address. `deploymentResourceConsumers` groups
-  resolved bindings by resource, consumer and binding name. It reports only the
+  label and exact native address. Check target ownership of state labels before
+  indexing addresses. Force the index on graph-only reads so duplicate addresses
+  fail with the scoped resource names. Only the resource name crosses into graph
+  selection, never the address. `deploymentResourceConsumers` groups resolved
+  bindings by resource, consumer and binding name. It reports only the
   operation, including for external resources with no graph target.
   `deploymentClaimOwners` maps each exact claim to the consuming target and
   binding name. Check exact claims, then case-folded public CNAMEs across zones.
