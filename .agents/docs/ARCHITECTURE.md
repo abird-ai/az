@@ -177,6 +177,9 @@ checkout, not AZ.
   explicit callers by address family, deduplicated in policy order. The same
   placement check selects the Podman host for a co-located client and its subnet
   for the listener. Shared placement alone grants no access.
+- [Ingress declarations](../../lib/stack/ingress-declarations.nix) resolve a
+  named client's service listener during normalization. They retain the client
+  name, not the endpoint. The consumer maps the declaration to composer inputs.
 - [nginx HTTP and stream proxies](../../lib/services/nginx/ingress-composer.nix)
   and `websites.backendForClient` use the same
   [registry lookup](../../lib/services/support/backend-for-client.nix). The

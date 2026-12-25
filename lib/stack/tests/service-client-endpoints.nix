@@ -18,6 +18,7 @@
       };
     };
     dnsRouteDomains = [];
+    domains = ab.stack.registry.mkDomains {mail = ["mail.example.test"];};
     internalDomain = "example.internal";
     roleHosts = {
       proxy = "server";
@@ -91,12 +92,30 @@
     upstreamPortName = "smtp";
   };
   smtp = streams.mkTcpServiceProxy relay;
-  webmail = {
+  mail = {
     client = "app";
-    serviceName = "mail";
-    hostGroup = "mail";
-    hostName = "mail.example.test";
-    upstreamPortName = "web";
+    domain = "mail";
+    service = "mail";
+    port = "web";
+  };
+  declare = declarations:
+    ab.stack.ingress.declarations {
+      serviceRegistry = base;
+      inherit declarations;
+    };
+  declared = declare {
+    http.proxies.mail = mail // {upstream.host = "domain";};
+    http.routes.inbox = mail // {path = "/inbox";};
+    stream.proxies.relay = mail // {port = "smtp";};
+  };
+  webmail = let
+    listener = declared.http.proxies.mail;
+  in {
+    inherit (listener) client;
+    serviceName = listener.service;
+    hostGroup = listener.domain;
+    hostName = base.domainFor listener.domain;
+    upstreamPortName = listener.port;
   };
   proxy = (ingressComposerFor base).mkHttpsServiceProxy (webmail // {serverNames = [webmail.hostName];});
   route = overrides:
@@ -211,6 +230,17 @@ in
       client = "app";
       extra.upstreams = ["other:10026"];
     }));
+  assert declared.http.routes.inbox.client == "app" && declared.stream.proxies.relay.client == "app";
+  assert fails (declare {http.proxies.mail = mail // {upstream.role = "proxy";};});
+  assert fails (declare {
+    http.routes.auth = {
+      target = "edge-auth";
+      domain = "mail";
+      path = "/login";
+      client = "app";
+    };
+  });
+  assert fails (declare {stream.proxies.relay = mail // {client = "native";};});
   assert proxy.upstreams == ["10.10.30.60:8443"] && proxy.port == 443;
   assert (route {}).upstreams == ["host.containers.internal:8443"] && (route {}).upstreamTlsName == webmail.hostName;
   assert (route {client = null;}).upstreams == proxy.upstreams;

@@ -1079,6 +1079,13 @@ lists contain only admitted callers' host addresses (`/32` or `/128`) or their
 co-located Podman subnets. `allowedClientIpv4CidrsFor` rejects any IPv6 source
 rather than silently dropping it. Neither lookup installs firewall rules.
 
+In `ingress.declarations`, set `client = "proxy";` on a service-backed HTTP
+proxy, route or TCP/UDP proxy to check admission to its named `port`. HTTP
+defaults to `"http"`. Your renderer must pass `client` to the nginx composer and
+map `service` and `port` to `serviceName` and `upstreamPortName`. The
+declaration doesn't store the resolved address. Don't combine `client` with an
+`edge-auth` target or an `upstream.role` override.
+
 To use an inference service from a particular client, resolve its private `http`
 listener through the same registry:
 

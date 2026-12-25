@@ -6,9 +6,9 @@
   inherit (validation.mk "invalid stack ingress declaration") mergeUniqueAttrs require requireOnly uniqueStrings;
   isNonEmptyString = value: builtins.isString value && value != "";
   isPath = value: isNonEmptyString value && builtins.match "/.*" value != null;
-  proxyFields = ["accessLog" "domain" "errorLog" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "rootRedirect" "service" "timeout" "upstream" "upstreamRedirects"];
-  routeFields = ["domain" "logout" "match" "path" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "service" "target" "timeout" "upstream" "upstreamRedirects"];
-  streamProxyFields = ["domain" "port" "protocol" "service"];
+  proxyFields = ["accessLog" "client" "domain" "errorLog" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "rootRedirect" "service" "timeout" "upstream" "upstreamRedirects"];
+  routeFields = ["client" "domain" "logout" "match" "path" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "service" "target" "timeout" "upstream" "upstreamRedirects"];
+  streamProxyFields = ["client" "domain" "port" "protocol" "service"];
   staticSiteFields = ["domain" "file" "files" "hostNames" "routes"];
   staticFileFields = ["content" "path"];
   staticRouteFields = ["domain" "path"];
@@ -39,6 +39,16 @@
       else {success = false;};
   in
     probe.success;
+  normalizeClient = label: declaration: port:
+    if !(declaration ? client)
+    then {}
+    else
+      assert require (validService declaration.client) "${label} references an unknown client";
+      assert require ((declaration.upstream.role or null) == null) "${label} cannot combine client and upstream.role";
+        builtins.deepSeq (serviceRegistry.clientEndpointForService {
+          inherit (declaration) client service;
+          portName = port;
+        }) {inherit (declaration) client;};
   normalizePolicy = kind: name: policy:
     assert require (builtins.isAttrs policy) "${kind} ${name} policy must be an attribute set";
     assert requireOnly policyFields policy "${kind} ${name} policy"; let
@@ -300,6 +310,7 @@
         {
           inherit domain policy port rootRedirect service;
         }
+        // normalizeClient "proxy ${name}" declaration port
         // builtins.intersectAttrs {
           accessLog = null;
           errorLog = null;
@@ -352,6 +363,7 @@
       assert require (target != "service" || validService service) "route ${name} references an unknown service";
       assert require (target != "service" || (isNonEmptyString port && validPort service port)) "route ${name} references an unknown service port";
       assert require (target != "edge-auth" || service == null) "route ${name} edge-auth target must not declare a service";
+      assert require (target != "edge-auth" || !(declaration ? client)) "route ${name} edge-auth target must not declare a client";
       assert require (target != "edge-auth" || !(declaration ? upstream)) "route ${name} edge-auth target must not declare an upstream";
       assert require (target != "edge-auth" || !(declaration ? port)) "route ${name} edge-auth target must not declare a service port";
       assert require (target != "edge-auth" || !(declaration ? match)) "route ${name} edge-auth target must not declare a custom match";
@@ -375,6 +387,7 @@
             then service
             else null;
         }
+        // normalizeClient "route ${name}" declaration port
         // (
           if declaration ? match
           then {match = normalizeMatch name declaration.match;}
@@ -421,9 +434,11 @@
       assert require (validService service) "stream proxy ${name} references an unknown service";
       assert require (validDomain domain) "stream proxy ${name} references an unknown domain group";
       assert require (isNonEmptyString port && validPort service port) "stream proxy ${name} references an unknown service port";
-      assert require (builtins.elem protocol ["tcp" "udp"]) "stream proxy ${name} protocol must be tcp or udp"; {
-        inherit domain port protocol service;
-      };
+      assert require (builtins.elem protocol ["tcp" "udp"]) "stream proxy ${name} protocol must be tcp or udp";
+        {
+          inherit domain port protocol service;
+        }
+        // normalizeClient "stream proxy ${name}" declaration port;
   normalizeFragment = fragment: let
     http = fragment.http or {};
     stream = fragment.stream or {};
