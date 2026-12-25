@@ -243,13 +243,12 @@
       inherit (split) contract;
       inherit serviceRegistry client service portName protocol;
     };
-  webAccess = protocol:
-    stackComponent.fabric.access.forListener {
-      inherit (split) contract;
-      inherit serviceRegistry protocol;
-      service = "web";
-      portName = "https";
-    };
+  webListener = protocol: {
+    inherit serviceRegistry protocol;
+    service = "web";
+    portName = "https";
+  };
+  webAccess = protocol: stackComponent.fabric.access.forListener (webListener protocol // {inherit (split) contract;});
   https = webAccess "tcp";
   caller = {
     identity = "probe";
@@ -340,6 +339,9 @@
   };
   attachments = policy.projectManagedFabrics router;
   routerPlan = policy.planManagedFabrics router;
+  planWeb = selected: protocol: policy.planListenerAccess (webListener protocol // {router = selected;});
+  webPlan = planWeb router "tcp";
+  withCold = pkgs.lib.recursiveUpdate router {routed.app-cold = "app";};
   coverage = policy.guestsForAccess {
     inherit (split) contract;
     inherit (fleet) assignments;
@@ -475,6 +477,10 @@ in
   assert https.missing == [] && https.clients.web.sameFabric;
   assert map (edge: edge.id) https.clients.standby.grants == ["self:app-cold"];
   assert (webAccess "udp").missing == ["standby"];
+  assert webPlan.web.status == "same-fabric";
+  assert webPlan.standby.status == "missing-attachment" && webPlan.standby.missingFabrics == ["app-cold"];
+  assert (planWeb withCold "tcp").standby.status == "projected";
+  assert (planWeb withCold "udp").standby.status == "missing-grant";
   assert map (edge: edge.logicalEdge) (trace "web" "standby" "ssh" "tcp").grants == ["whole"];
   assert !(builtins.tryEval (trace "standby" "standby" "ssh" "tcp")).success;
   assert checkedGrant "standby" "web" "https" "tcp"

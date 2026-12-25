@@ -249,11 +249,14 @@ checkout, not AZ.
   segments to a local bridge and project both families into existing firewall
   rules. The router plan retains every expanded grant in contract order,
   including same-fabric and unattached pairs. Concatenating its per-grant rules
-  gives the policy input. Force IPv6 parsing during validation so policy
-  assertions report malformed subnets and overlap checks skip them. Reject
-  unknown forwarding fields before rendering so a typo cannot widen a grant.
-  Check explicit addresses against `enabledFamilies` even for interface
-  selectors without a family. The physical owner still installs routes.
+  gives the policy input. `planListenerAccess` uses that router's contract for
+  admission traces and the same attachment check as the rules. A missing grant
+  takes precedence over missing attachments without hiding them. Force IPv6
+  parsing during validation so policy assertions report malformed subnets and
+  overlap checks skip them. Reject unknown forwarding fields before rendering so
+  a typo cannot widen a grant. Check explicit addresses against
+  `enabledFamilies` even for interface selectors without a family. The physical
+  owner still installs routes.
 - The [service registry](../../lib/stack/registry.nix) projects each listener's
   explicit callers by address family, deduplicated in policy order.
   `clientSourceCidrForService` uses the same source calculation before

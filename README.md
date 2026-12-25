@@ -1067,11 +1067,12 @@ To project a router policy, select the attached fabrics by ID. For example,
 ```nix
 let
   incus = ab.stack.fabric.incus {inherit lib;};
-  inputs = incus.projectManagedFabrics {
+  router = {
     inherit contract;
     defaultFabric = "app";
     routed.east = "app";
   };
+  inputs = incus.projectManagedFabrics router;
 in incus.mkManagedFabricPolicy inputs
 ```
 
@@ -1079,11 +1080,11 @@ Use `interfaces.<fabric> = "bridge-name"` for other local bridges. The
 projection starts with quarantine policies and emits cross-fabric grants between
 selected attachments for every enabled family.
 
-For a review, pass the same arguments to `incus.planManagedFabrics`.
-`plan.inputs` is the projection above. Each row in `plan.access` links an
-expanded `id` and its `logicalEdge` to concrete `sourceFabric` and
-`destinationFabric` IDs. The `status` is `projected` (see `forwardRules`),
-`same-fabric` (no crossing) or `missing-attachment` (see `missingFabrics`).
+For a review, use `plan = incus.planManagedFabrics router;`. `plan.inputs` is
+the projection above. Each row in `plan.access` links an expanded `id` and its
+`logicalEdge` to concrete `sourceFabric` and `destinationFabric` IDs. The
+`status` is `projected` (see `forwardRules`), `same-fabric` (no crossing) or
+`missing-attachment` (see `missingFabrics`).
 
 To see which guests a grant covers, use
 `incus.guestsForAccess { inherit contract; inherit (fleet) assignments; }` with
@@ -1114,7 +1115,24 @@ the caller crosses fabrics without a match.
 To review the whole listener, use `ab.stack.fabric.access.forListener` with the
 same arguments except `client`. Each admitted service has one trace under
 `clients`, even when callers share an address. `missing` lists the names with
-missing grants in sorted order. Neither lookup tests reachability.
+missing grants in sorted order.
+
+To check that listener against one router, replace `contract` with `router`:
+
+```nix
+incus.planListenerAccess {
+  inherit router serviceRegistry;
+  service = "search";
+  portName = "http";
+  protocol = "tcp";
+}
+```
+
+Read each caller's `status` and matching `grants`. For example, `web.status` can
+be `missing-attachment` even with a grant: check `web.missingFabrics` for the
+omitted fabric IDs. `missing-grant` takes precedence if both are missing.
+`same-fabric` needs no router rule. `projected` means the router plan includes
+the grant, not that traffic can pass.
 
 Each custom `forwardRules` entry takes `from`, `to` and at least one nonempty
 list of `tcpPorts` or `udpPorts`. Optional `source` and `destination` addresses

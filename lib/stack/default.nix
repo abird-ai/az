@@ -26,7 +26,11 @@ assert core.name == "ab-core"; let
   fabric = {
     inherit access;
     contract = mkFabricContract;
-    incus = {lib}: import ./fabric/incus.nix {inherit lib;};
+    incus = {lib}:
+      import ./fabric/incus.nix {
+        inherit lib;
+        inherit (access) forListener;
+      };
     mk = mkFabric;
     projection = import ./fabric/projection.nix {accessSelectors = access;};
   };

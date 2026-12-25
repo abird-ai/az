@@ -432,9 +432,12 @@ implementation. Continue with the next unblocked change.
 130. [x] Show fabric access for every admitted caller of one named listener.
          Identify missing cross-fabric grants without treating local calls as
          missing or claiming reachability.
-131. [ ] Show which listener calls a selected Incus router plan covers.
+131. [x] Show which listener calls a selected Incus router plan covers.
          Distinguish projected rules, missing attachments, absent grants and
          same-fabric calls without changing firewall inputs.
+132. [ ] Identify unpaired public DNS and HTTPS declarations by hostname and
+         owner. Distinguish one-sided declarations from different gateways
+         without rejecting intentional aliases or external DNS.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -601,9 +604,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       the missing east attachment when narrowed. Guest coverage distinguished
       the role's reservation from both guests covered by the subnet grant.
       Service traces matched role and subnet grants and rejected a denied
-      caller. Listener review found no TCP gaps and flagged only the remote
-      caller for UDP. The opt-in grant check agreed and preserved the admitted
-      endpoint. Offline fabric, binding, component and extraction evaluations
+      caller. Listener and grant checks agreed. Attaching the cold fabric
+      projected the TCP grant; UDP still lacked a grant and the local caller
+      needed none. Offline fabric, binding, component and extraction evaluations
       and Nix lint passed.
 - [x] Offline component and extraction evaluations passed. The Incus comparison
       distinguished a missing guest, a state change and extra declarations on

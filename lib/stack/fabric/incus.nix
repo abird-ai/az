@@ -1,4 +1,7 @@
-{lib}: let
+{
+  lib,
+  forListener,
+}: let
   allowToHostProfiles = {
     default = {
       dhcpv4 = true;
@@ -74,7 +77,7 @@
 
   # Select the fabrics attached to one router. Use concrete IDs, not project
   # names: a project can exist on more than one Incus controller.
-  managedFabrics = select: {
+  managedFabrics = {
     contract,
     defaultFabric,
     interfaces ? {},
@@ -87,8 +90,12 @@
       then "default"
       else id;
     subnets = id: contract.fabrics.${id}.prefixes;
-    planEdge = edge: let
-      inherit (edge) source destination;
+    # Grants and admitted service calls use the same two attachments.
+    pathFor = {
+      source,
+      destination,
+      ...
+    }: let
       sourceFabric = source.fabric;
       destinationFabric = destination.fabric;
       sameFabric = sourceFabric == destinationFabric;
@@ -102,23 +109,27 @@
         else if missingFabrics != []
         then "missing-attachment"
         else "projected";
+    in {inherit sourceFabric destinationFabric status missingFabrics;};
+    planEdge = edge: let
+      path = pathFor edge;
       forward = family:
         {
-          from = key sourceFabric;
-          to = key destinationFabric;
-          source = source.addresses.${family};
-          destination = destination.addresses.${family};
+          from = key path.sourceFabric;
+          to = key path.destinationFabric;
+          source = edge.source.addresses.${family};
+          destination = edge.destination.addresses.${family};
         }
         // builtins.intersectAttrs {
           tcpPorts = null;
           udpPorts = null;
         }
         edge;
-    in {
-      inherit (edge) id logicalEdge;
-      inherit sourceFabric destinationFabric status missingFabrics;
-      forwardRules = lib.optionals (status == "projected") (map forward contract.enabledFamilies);
-    };
+    in
+      path
+      // {
+        inherit (edge) id logicalEdge;
+        forwardRules = lib.optionals (path.status == "projected") (map forward contract.enabledFamilies);
+      };
     access = map planEdge contract.access;
     inputs = {
       inherit (contract) enabledFamilies;
@@ -146,8 +157,31 @@
   in
     assert lib.assertMsg (lib.unique (map key selected) == map key selected) "A managed fabric must have exactly one attachment";
     assert lib.assertMsg (lib.all (id: builtins.hasAttr id contract.fabrics && builtins.match "[a-zA-Z0-9][a-zA-Z0-9._-]*" id != null) selected) "Invalid managed fabric selection";
-    assert lib.assertMsg (lib.all (id: contract.fabrics.${id}.kind == "routed" && builtins.elem routed.${id} local) (builtins.attrNames routed)) "A routed fabric needs a local parent";
-      select {inherit inputs access;};
+    assert lib.assertMsg (lib.all (id: contract.fabrics.${id}.kind == "routed" && builtins.elem routed.${id} local) (builtins.attrNames routed)) "A routed fabric needs a local parent"; {
+      inherit pathFor;
+      plan = {inherit inputs access;};
+    };
+
+  planManagedFabrics = router: (managedFabrics router).plan;
+
+  planListenerAccess = {
+    router,
+    serviceRegistry,
+    service,
+    portName,
+    protocol,
+  }: let
+    fabrics = managedFabrics router;
+    listener = forListener {
+      inherit (router) contract;
+      inherit serviceRegistry service portName protocol;
+    };
+    planClient = _: trace:
+      fabrics.pathFor trace
+      // {inherit (trace) grants;}
+      // lib.optionalAttrs trace.missingGrant {status = "missing-grant";};
+  in
+    builtins.seq fabrics (builtins.mapAttrs planClient listener.clients);
 
   mkManagedFabricPolicy = {
     defaultFabric ? {},
@@ -1028,6 +1062,6 @@
   };
 in {
   inherit allowToHostProfiles fabricPolicyProfiles guestsForAccess mkManagedFabricPolicy;
-  planManagedFabrics = managedFabrics lib.id;
-  projectManagedFabrics = managedFabrics (plan: plan.inputs);
+  inherit planListenerAccess planManagedFabrics;
+  projectManagedFabrics = router: (planManagedFabrics router).inputs;
 }
