@@ -148,7 +148,7 @@ enum Inspection {
         /// Trace one declared export of a single producer instead of the whole target.
         #[arg(long, requires = "impact", value_name = "NAME")]
         from_output: Option<String>,
-        /// Show owned services and resources, Nix and Terraform selectors, outputs and readiness.
+        /// Show dependency waves, owned services and resources, selectors, outputs and readiness.
         #[arg(long, conflicts_with = "impact")]
         details: bool,
         #[command(flatten)]
@@ -251,6 +251,7 @@ impl<'a> Graph<'a> {
                 Ok(name)
             };
             let mut details = Details {
+                wave: node.wave,
                 names: BTreeMap::new(),
                 services: selector_ids(node.id, &target.services).collect(),
                 resources: selector_ids(node.id, &target.resources).collect(),
@@ -520,6 +521,7 @@ fn print_graph(graph: Graph<'_>) {
         }
         println!("  {}: {}", node.operation, node.authority.label());
         if let Some(details) = node.details {
+            println!("  wave: {}", details.wave);
             for (key, value) in details.names {
                 println!("  {key}: {value}");
             }
@@ -684,20 +686,21 @@ mod tests {
     #[test]
     fn details_show_only_selected_declarations_without_changing_authority() {
         let spec = scoped_spec();
-        let roots = ["production/www".into(), "production/docs".into()];
+        let roots = ["production/www", "production/docs", "production/worker"].map(str::to_owned);
         let mut graph = spec.graph(&roots, None, &[]).unwrap();
-        assert!(json!(graph.targets[2]).get("details").is_none());
+        let plain = json!(graph.targets[2]);
+        assert!(plain.get("details").is_none() && plain.get("wave").is_none());
         graph.add_details(&spec).unwrap();
         let nodes = json!(graph.targets);
         assert!(graph.inspection_only);
         assert_eq!(
             nodes[0]["details"],
-            json!({"engine": "tofu", "workspace": "default"})
+            json!({"wave": 1, "engine": "tofu", "workspace": "default"})
         );
         assert_eq!(
             nodes[1]["details"],
             json!({
-                "package": "site", "output": "doc", "declared_outputs": {"manual": "path"},
+                "wave": 1, "package": "site", "output": "doc", "declared_outputs": {"manual": "path"},
                 "resources": ["production/manual"], "services": ["production/reference"]
             })
         );
@@ -705,7 +708,7 @@ mod tests {
         assert_eq!(
             nodes[2]["details"],
             json!({
-                "engine": "terraform", "workspace": "prod", "provider": "edge",
+                "wave": 2, "engine": "terraform", "workspace": "prod", "provider": "edge",
                 "resources": ["platform/gateway"],
                 "declared_outputs": {"address": "string", "ready": "bool"},
                 "readiness_output": "ready"
@@ -713,8 +716,10 @@ mod tests {
         );
         assert_eq!(
             nodes[3]["details"],
-            json!({"configuration": "api", "services": ["production/status", "production/website"]})
+            json!({"wave": 3, "configuration": "api", "services": ["production/status", "production/website"]})
         );
+        // Worker requires only DNS, but orders after the selected www.
+        assert_eq!(nodes[4]["details"]["wave"], 4);
         assert!(
             Inspection::try_parse_from(["fleet", "graph", "--impact", "--details"])
                 .is_err_and(|e| e.kind() == clap::error::ErrorKind::ArgumentConflict)

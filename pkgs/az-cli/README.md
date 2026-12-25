@@ -563,6 +563,9 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   `details` shows its NixOS configuration, package and output (default `out`),
   or Terraform engine, workspace and optional provider label. AZ doesn't resolve
   derivations or read provider state. Use separately from `--impact`.
+- `details.wave` starts at 1 for targets with no selected predecessors. Each
+  other target follows its latest prerequisite by one wave, counting selected
+  `after` edges. Waves describe order, not parallel execution.
 - `details.services` and `details.resources` list all selectors owned by each
   selected target, including imported prerequisites. Reuse these names with
   `--service` or `--resource`. Empty lists are omitted.

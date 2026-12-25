@@ -14,13 +14,13 @@
   selection. `graph --details` shares scoped service and resource names with
   `bindings`. It shows declared output types and the Terraform readiness output
   name, not values. Keep these separate from the selected Nix package output.
-  Text and JSON share these fields. Inspection and execution share engine and
-  workspace defaults. `graph --why ID` follows hard dependencies within the
-  ordered selection to identify the roots that need that target.
-  `graph --impact` instead finds downstream consumers across the full
-  declaration. Neither grants authority. `--from-output` filters only the
-  producer's outgoing edges. Its readiness output gates all hard dependents;
-  other exports require a matching binding.
+  Text and JSON also show the one-based wave assigned by the ordering pass.
+  Inspection and execution share engine and workspace defaults. `graph --why ID`
+  follows hard dependencies within the ordered selection to identify the roots
+  that need that target. `graph --impact` instead finds downstream consumers
+  across the full declaration. Neither grants authority. `--from-output` filters
+  only the producer's outgoing edges. Its readiness output gates all hard
+  dependents; other exports require a matching binding.
 - Flake plans and the artifact driver share package output selection and store
   path validation. An explicit output must belong to the package derivation;
   build that exact output. The inventory check runs even for packages alone.

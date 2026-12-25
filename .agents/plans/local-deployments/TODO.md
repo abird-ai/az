@@ -227,8 +227,10 @@ implementation. Continue with the next unblocked change.
 60. [x] Identify a concrete dependency cycle when graph ordering fails.
         Distinguish the loop from downstream targets it blocks and account for
         ordering-only edges between selected targets.
-61. [ ] Show dependency waves in `graph --details` text and JSON using the
+61. [x] Show dependency waves in `graph --details` text and JSON using the
         existing selection order. Keep execution and default output unchanged.
+62. [ ] Let a gateway require an explicitly public website mount. Match a null
+        effective policy, not an omitted policy or missing route.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -264,14 +266,13 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       No build or live database access.
 - [x] Offline graph tests, CLI Clippy and workspace rustfmt passed. Synthetic
       Nix evaluation selected `out` and `doc`, rejecting a foreign derivation
-      and a mismatched output path. Graph details showed scoped services and
-      resources on selected owners, including imports. Selection explanations
-      traced shared prerequisites across typed host inputs and hard
-      dependencies, not ordering edges. A mixed `requires`/`after` cycle
-      excluded a blocked consumer. Output impact distinguished the host address
-      binding from the Terraform readiness gate. The Nix-only preview kept
-      imported Terraform nodes unplanned and the typed host reference intact. No
-      package build, CLI or provider invocation.
+      and a mismatched output path. Graph details showed scoped bindings and
+      dependency waves, including imports and selected `after` edges. Selection
+      explanations followed typed host inputs and other hard dependencies only.
+      A mixed `requires`/`after` cycle excluded a blocked consumer. Output
+      impact distinguished the host address binding from the Terraform readiness
+      gate. The Nix-only preview kept imported Terraform nodes unplanned and the
+      typed host reference intact. No package build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. Gateways
       saw all published mounts, none for a URL. Mount requirements matched exact
       keys, modes and inherited policies. Unrequested mounts could not weaken

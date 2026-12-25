@@ -131,6 +131,8 @@ impl Authority {
 #[derive(Serialize)]
 struct Node<'a> {
     id: &'a str,
+    #[serde(skip)]
+    wave: usize,
     #[serde(rename = "type")]
     kind: &'static str,
     selection: &'static str,
@@ -155,9 +157,10 @@ struct Node<'a> {
     artifact: Option<flake::ArtifactPlan<'a>>,
 }
 
-// Declarations only, never backend settings or observed values.
+// Selection and declarations only, never backend settings or observed values.
 #[derive(Serialize)]
 struct Details<'a> {
+    wave: usize,
     #[serde(flatten)]
     names: BTreeMap<&'static str, &'a str>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -287,13 +290,14 @@ impl DeploymentSpec {
         }
         let order = self.order(&selected)?;
         let mut targets = Vec::with_capacity(order.len());
-        for id in order {
+        for (id, wave) in order {
             let target = &self.targets[id];
             let rollback_of = rollback
                 .filter(|(host, _)| *host == id)
                 .map(|(_, run)| run.to_owned());
             targets.push(Node {
                 id,
+                wave,
                 kind: target.kind(),
                 operation: if rollback_of.is_some() {
                     "rollback"
@@ -439,7 +443,7 @@ impl DeploymentSpec {
         (local, selected)
     }
 
-    fn order<'a>(&'a self, selected: &BTreeSet<&'a str>) -> Result<Vec<&'a str>> {
+    fn order<'a>(&'a self, selected: &BTreeSet<&'a str>) -> Result<Vec<(&'a str, usize)>> {
         // Only now may ordering edges participate. Count each predecessor once,
         // even if it supplies several outputs and is also explicitly required.
         let predecessors = |id: &str| {
@@ -463,10 +467,12 @@ impl DeploymentSpec {
             }
         }
         let mut ordered = Vec::with_capacity(selected.len());
+        let mut wave = 0;
         // Keep a stable barrier between dependency waves, even with one worker.
         while !ready.is_empty() {
+            wave += 1;
             for id in std::mem::take(&mut ready) {
-                ordered.push(id);
+                ordered.push((id, wave));
                 for &dependent in dependents.get(id).into_iter().flatten() {
                     let count = remaining.get_mut(dependent).expect("registered dependent");
                     *count -= 1;
