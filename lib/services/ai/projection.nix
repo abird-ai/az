@@ -616,17 +616,23 @@ in rec {
     services,
     client ? null,
   }: let
-    api = port: baseUrl: {
-      inherit port baseUrl;
-      openAiBaseUrl = "${baseUrl}/v1";
-    };
-    resolve = {
+    resolve = listener @ {
       service,
       portName,
       scheme ? "http",
-    }:
+      modelIds ? [],
+    }: let
+      api = port: baseUrl:
+        {
+          inherit port baseUrl;
+          openAiBaseUrl = "${baseUrl}/v1";
+        }
+        // selectAttrs listener ["modelIds"];
+    in
       if !(builtins.elem scheme ["http" "https"])
       then throw "AI API ${service}.${portName}: expected http or https"
+      else if !(builtins.isList modelIds && builtins.all isNonEmptyString modelIds && duplicateValues modelIds == [])
+      then throw "AI API ${service}.${portName}: expected a list of unique nonempty model IDs"
       else if client == null
       then api (registry.portFor service portName) (registry.urlPrivateFor scheme service portName)
       else let

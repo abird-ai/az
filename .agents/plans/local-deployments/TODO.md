@@ -251,9 +251,12 @@ implementation. Continue with the next unblocked change.
 69. [x] Group each backend's native and OpenAI-compatible consumer URLs by exact
         model ID. Keep deployment order and expose only endpoints that declare
         the ID. Do not change inference selection or deployment policy.
-70. [ ] Carry optional client model IDs from AI service aliases into consumer
+70. [x] Carry optional client model IDs from AI service aliases into consumer
         URL groups. Preserve listener admission and unchanged records for
         aliases without model metadata.
+71. [ ] Show the memory charged to each direct guest in physical and nested
+        Incus budgets. Use assignment names and the same hard limits as the
+        totals. Keep stopped guests visible and avoid double charging children.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -311,11 +314,12 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       stream clients used admitted upstreams. Logout kept its public redirect.
       Registry and AI clients used the Podman host or bracketed IPv6. A denied
       caller could not obtain a private URL. Access to the default listener did
-      not authorize the GPU port. Consumer URLs kept HTTPS over IPv6 and grouped
-      only declared model IDs in endpoint order. Mixed host and Podman sources
-      split by family; IPv4-only lookup rejected the mix. Ingress declarations
-      retained the admitted client and rejected denied listeners, role overrides
-      and edge-auth targets with a client. No build or live traffic.
+      not authorize the GPU port or its model IDs. Consumer URLs kept HTTPS over
+      IPv6 and grouped the alias's declared model IDs in endpoint order. Mixed
+      host and Podman sources split by family; IPv4-only lookup rejected the
+      mix. Ingress declarations retained the admitted client and rejected denied
+      listeners, role overrides and edge-auth targets with a client. No build or
+      live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

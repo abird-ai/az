@@ -82,6 +82,7 @@
       service = "inference";
       portName = "gpu";
       scheme = "https";
+      modelIds = ["embed:v2" "chat"];
     };
   };
   api = registry: client: ai.mkApiForClient {inherit registry client;};
@@ -221,10 +222,11 @@ in
   };
   assert (api ipv6 "native").ollama.openAiBaseUrl == "http://[fd42::62]:11434/v1";
   assert (ai.mkApi ipv6).gpu == (api ipv6 "native").gpu;
+  assert (ai.mkApi ipv6).gpu.modelIds == ["embed:v2" "chat"];
   assert (ab.services.ai.projection.mkConsumers {
     ollamaEndpoints = [(api ipv6 "native").gpu];
-  }).ollama.openaiDefault
-  == "https://[fd42::62]:11436/v1";
+  }).ollama.openaiByModel.chat
+  == ["https://[fd42::62]:11436/v1"];
   assert ipv6.upstreamsFor "client" 11436 == ["[fd42::62]:11436"];
   assert ipv6.urlPrivateForClient "http" {
     client = "native";
@@ -234,7 +236,7 @@ in
   == "http://[fd42::62]:11436";
   assert fails (colocated.urlPrivateForClient "smtp" (smtpClient "denied"));
   assert fails (api base "denied").ollama;
-  assert fails (api base "app").gpu;
+  assert fails (api base "app").gpu.modelIds;
   assert (api base "native").gpu == (ai.mkApi base).gpu;
   assert (ai.mkApi base).gpu.openAiBaseUrl == "https://10.10.30.62:11436/v1";
   assert smtp.upstreams == ["10.10.30.60:10026"];

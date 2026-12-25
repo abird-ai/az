@@ -1125,7 +1125,12 @@ ab.services.ai.projection.mkServiceApis {
   registry = serviceRegistry;
   client = "search";
   services.ollama = "inference";
-  services.gpu = { service = "inference"; portName = "gpu"; scheme = "https"; };
+  services.gpu = {
+    service = "inference";
+    portName = "gpu";
+    scheme = "https";
+    modelIds = ["chat"];
+  };
 }
 ```
 
@@ -1144,16 +1149,16 @@ addresses to the registry: `upstreamFor` and `upstreamForService` add brackets
 when joining an IPv6 address to a port.
 
 Pass the result directly to `ab.services.ai.projection.mkConsumers`, for example
-`mkConsumers { ollamaEndpoints = [apis.ollama]; }`. An explicit `url` takes
-precedence over the service's `baseUrl`. Only host/port entries without a URL
-use `defaultHost` when the host is omitted.
+`mkConsumers { ollamaEndpoints = [apis.ollama apis.gpu]; }`. An explicit `url`
+takes precedence over the service's `baseUrl`. Only host/port entries without a
+URL use `defaultHost` when the host is omitted.
 
-Add `modelIds` to each endpoint to look up its URLs by exact client model ID.
-For example, with `ollamaEndpoints = [(apis.gpu // { modelIds = ["chat"]; })];`,
-`consumers.ollama.byModel.chat` lists native URLs and
-`consumers.ollama.openaiByModel.chat` lists their `/v1` equivalents. Both keep
-deployment order. An endpoint without model IDs stays in the full list but
-doesn't match any model.
+An alias can declare `modelIds`, an ordered list of unique, nonempty client
+model IDs. Here `consumers.ollama.byModel.chat` lists only the GPU URL and
+`consumers.ollama.openaiByModel.chat` its `/v1` equivalent. Both preserve
+endpoint order. The first endpoint stays in the full list but declares no
+models. These IDs describe the listener; they don't deploy models or grant
+access.
 
 ### Route a host-backed website
 
