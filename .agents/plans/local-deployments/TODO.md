@@ -108,9 +108,12 @@ implementation. Continue with the next unblocked change.
 22. [x] Keep route-only items behind the shared rollback barrier when other
         items need source activation. Match each item's evidence to its actual
         compensation and the evaluated projection. Preserve reverse wave order.
-23. [ ] Compose an inspection-only gateway route and DNS publication for the
+23. [x] Compose an inspection-only gateway route and DNS publication for the
         same public domain. Reuse the origin, claim and grant model; keep
         independent routes and DNS offers available.
+24. [ ] Support a NixOS gateway between a host-backed HTTPS origin and DNS. Keep
+        host dependencies explicit without inventing runtime inputs, Terraform
+        outputs or deployment authority.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -137,6 +140,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
+- [x] Offline `deployment-bindings` evaluation and Nix lint passed. A Terraform
+      gateway rejected a remapped DNS name; independent aliases still worked. No
+      CLI run or DNS lookup.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

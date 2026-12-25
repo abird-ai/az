@@ -988,33 +988,48 @@ the host only checks the cross-stack producer; it cannot apply it. See the
 ### Route a host-backed website
 
 In the owning stack, use the
-[website resolver](lib/services/websites/README.md#routing-and-access) and the
-same public domain on both sides. These are fields on an existing NixOS proxy
-and Terraform edge target in `production`:
+[website resolver](lib/services/websites/README.md#routing-and-access) and one
+public domain. These fields extend a NixOS proxy and Terraform edge and DNS
+targets in `production`. The edge exports a string `hostname` and a boolean
+readiness output.
 
 ```nix
-{
+let
+  inherit (ab.stack.deployment) websiteOrigin httpsGateway publicCname;
+  domain = publicDomains.docs;
+  gateway = httpsGateway {
+    inherit domain;
+    origin = "manual";
+    provider = "hosts";
+    output = "hostname";
+    grants."production/dns" = { identity = "dns"; policy = "public"; };
+  };
+in {
   proxy.provider = "hosts";
-  proxy.provides.manual = ab.stack.deployment.websiteOrigin {
-    domain = publicDomains.docs;
+  proxy.provides.manual = websiteOrigin {
+    inherit domain;
     origin = websites.publishedOrigins.manual;
     grants."production/edge" = { identity = "edge"; policy = "tls"; };
   };
-  edge.bindings.manual = ab.stack.deployment.httpsRoute {
-    domain = publicDomains.docs;
-    origin = "manual";
-    provider = "hosts";
+  edge.provider = "gateway";
+  edge.bindings.manual = gateway.route;
+  edge.provides.docs = gateway.hostname;
+  dns.bindings.docs = publicCname {
+    inherit domain;
+    edge = "docs";
+    provider = "gateway";
   };
 }
 ```
 
-The offer requires the exact canonical HTTPS host on the default port. Its
-`requiredClaim` rules out a missing or remapped route. Only `route` is offered:
-forwarding HTTP does not authorize API operations, model use or tool calls.
+The proxy grants only `route` for its canonical HTTPS origin, not application
+access. The edge separately grants `publish` for that hostname in the declared
+zone. The fold rejects a missing or remapped claim. For independent aliases, use
+`httpsRoute` and a separate `public-hostname` offer instead.
 
-For DNS, `ab.stack.deployment.publicCname` requires a name below its zone. Two
-zones cannot claim the same public alias, even if one is a child of the other.
-The fold checks declarations, not live delegation or record ownership.
+A public CNAME must be below its zone. Two zones cannot claim the same alias,
+even if one is a child of the other. These checks are inspection-only; they do
+not verify live delegation or record ownership.
 
 </details>
 

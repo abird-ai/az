@@ -6,7 +6,31 @@
     assert require (isDnsName (domain.name or null)) "expected a public domain";
       toLower domain.name;
   httpsClaim = domain: "https:${hostname domain}/";
+  cname = domain: let
+    name = hostname domain;
+    zone = toLower domain.dns.zone;
+    suffix = builtins.replaceStrings ["."] ["[.]"] zone;
+  in
+    assert require (isDnsName zone && builtins.match ".+[.]${suffix}" name != null) "CNAME must be below its zone"; {
+      kind = "public-hostname";
+      claim = "dns:public:${zone}:${name}:CNAME";
+    };
+
+  # A whole-host HTTPS route, not a stream or an arbitrary rewrite.
+  httpsRoute = {
+    domain,
+    origin,
+    provider,
+  }: {
+    resource = origin;
+    provider = provider;
+    kind = "https-origin";
+    operation = "route";
+    claim = httpsClaim domain;
+  };
 in {
+  inherit httpsRoute;
+
   incusMemoryPlan = import ./incus-memory.nix {inherit validation;};
 
   # Mirror the native for_each keys, not the values (assets, policy, credentials).
@@ -74,17 +98,23 @@ in {
       operations.route = grants;
     };
 
-  # A whole-host HTTPS route, not a stream or an arbitrary rewrite.
-  httpsRoute = {
+  # The edge consumes a route grant and offers a separate DNS grant.
+  httpsGateway = {
     domain,
     origin,
     provider,
-  }: {
-    resource = origin;
-    provider = provider;
-    kind = "https-origin";
-    operation = "route";
-    claim = httpsClaim domain;
+    output,
+    grants,
+  }: let
+    alias = cname domain;
+  in {
+    route = httpsRoute {inherit domain origin provider;};
+    hostname = {
+      inherit output;
+      inherit (alias) kind;
+      requiredClaim = alias.claim;
+      operations.publish = grants;
+    };
   };
 
   # Public CNAME only. An address or private listener is not a public hostname.
@@ -92,16 +122,11 @@ in {
     domain,
     edge,
     provider,
-  }: let
-    name = hostname domain;
-    zone = toLower domain.dns.zone;
-    suffix = builtins.replaceStrings ["."] ["[.]"] zone;
-  in
-    assert require (isDnsName zone && builtins.match ".+[.]${suffix}" name != null) "CNAME must be below its zone"; {
+  }:
+    cname domain
+    // {
       resource = edge;
       provider = provider;
-      kind = "public-hostname";
       operation = "publish";
-      claim = "dns:public:${zone}:${name}:CNAME";
     };
 }

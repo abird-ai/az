@@ -3,7 +3,7 @@
   cli,
   pkgs,
 }: let
-  inherit (ab.stack.deployment) cloudflareState httpsRoute publicCname websiteOrigin;
+  inherit (ab.stack.deployment) cloudflareState httpsGateway httpsRoute publicCname websiteOrigin;
   project = directory: provider: {
     type = "terraform";
     directory = "tf/${directory}";
@@ -78,6 +78,10 @@
         };
       };
     };
+  publishGrants."production/dns" = {
+    identity = "dns";
+    policy = "public";
+  };
   routes = domain: {
     edge =
       project "edge" "gateway"
@@ -91,10 +95,7 @@
         provides.gateway = {
           kind = "public-hostname";
           output = "hostname";
-          operations.publish."production/dns" = {
-            identity = "dns";
-            policy = "public";
-          };
+          operations.publish = publishGrants;
         };
       };
     dns =
@@ -308,13 +309,17 @@
       };
     };
   };
+  gateway = httpsGateway {
+    inherit domain;
+    origin = "manual";
+    provider = "hosts";
+    output = "hostname";
+    grants = publishGrants;
+  };
   viaProxy = override {
     proxy = proxy;
-    edge.bindings.site = httpsRoute {
-      domain = domain;
-      origin = "manual";
-      provider = "hosts";
-    };
+    edge.bindings.site = gateway.route;
+    edge.provides.gateway = gateway.hostname;
   };
   hostGraph = (fold viaProxy platform).deployment;
   changeRoute = fields: pkgs.lib.recursiveUpdate viaProxy {targets.edge.bindings.site = fields;};
@@ -464,6 +469,7 @@ in
   assert rejects (override {edge.provides.gateway.kind = "private-address";}) platform;
   assert rejects (override {website.provides.origin.kind = "tcp";}) platform;
   assert rejects (changeRoute {claim = "https:other.example.test/";}) platform;
+  assert rejects (pkgs.lib.recursiveUpdate viaProxy {targets.dns.bindings.www = alias "example.test" "other.example.test";}) platform;
   assert rejects (changeRoute {claim = null;}) platform;
   assert rejects (pkgs.lib.recursiveUpdate viaProxy {targets.proxy.provides.manual.output = "origin";}) platform;
   assert rejects (changeRoute {operation = "authorize";}) platform;

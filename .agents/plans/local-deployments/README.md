@@ -91,8 +91,9 @@ library, package names and consumer checkout contract stable.
   was observed, not live values, provider output or a reusable approval.
 - Explain which hard prerequisites block a cold plan. An ordering edge isn't a
   readiness check. Don't plan a consumer against missing or stale inputs.
-- Keep a public CNAME exclusive across parent and delegated zone declarations.
-  Preserve the declared zone for inspection. Do not infer live DNS authority.
+- Keep a public CNAME exclusive across parent and delegated zones. Pair HTTPS
+  and DNS claims only for a same-domain gateway; preserve explicit aliases. Do
+  not infer live DNS authority.
 - Test cutover and rollback on an isolated agent with synthetic units and real
   temporary data. Cache job outcomes, not authorization. Keep the failed
   provider isolated during recovery. Confirm the service state, not just the

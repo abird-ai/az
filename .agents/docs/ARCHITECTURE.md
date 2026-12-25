@@ -118,6 +118,9 @@ checkout, not AZ.
   reachability. Keep the complete export inspection-only when required.
   [Flake assembly](../../lib/flake/fleet.nix) rejects a downgraded export. State
   addresses stay in `config.deploymentStateOwners`, not CLI inputs.
+  [HTTPS gateways](../../README.md#route-a-host-backed-website) pair a route
+  binding and a hostname offer for one domain. Origin and DNS grants stay
+  independent. Both use the fold's existing claim checks.
   `ab.stack.deployment.cloudflareState` projects Worker and R2 module keys
   without exporting provider values.
 
