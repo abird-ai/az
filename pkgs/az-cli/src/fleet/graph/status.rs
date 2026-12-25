@@ -1,13 +1,13 @@
 //! Offline projection of `az --json fleet status`. Saved facts can explain a
 //! difference or a blocker, never authorize a switch or recover an attempt.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use super::{Graph, Node, manifest::DeploymentSpec};
+use super::{Graph, manifest::DeploymentSpec};
 use crate::fleet::deploy::{GenerationChange, SystemGeneration};
 use crate::fleet::inventory::DeployMode;
 use crate::fleet::plan::{Recovery, Transition, installed_blocker};
@@ -129,14 +129,6 @@ fn read_status(path: &Path) -> Result<BTreeMap<String, (String, Reading)>> {
     Ok(rows)
 }
 
-impl Node<'_> {
-    pub(super) fn blocks_saved_plan(&self) -> bool {
-        self.nixos.as_ref().is_some_and(|system| {
-            system.transition.blocks() && system.comparison.as_ref().is_some_and(|c| c.required)
-        })
-    }
-}
-
 impl<'a> Graph<'a> {
     pub fn compare_status(&mut self, spec: &'a DeploymentSpec, path: &Path) -> Result<()> {
         ensure!(
@@ -153,6 +145,7 @@ impl<'a> Graph<'a> {
         spec: &'a DeploymentSpec,
         mut rows: BTreeMap<String, (String, Reading)>,
     ) -> Result<()> {
+        let mut blocking_hosts = BTreeSet::new();
         for node in &mut self.targets {
             if node.unplanned || node.artifact.is_some() {
                 continue;
@@ -224,9 +217,13 @@ impl<'a> Graph<'a> {
                     Transition::Unavailable
                 });
             }
+            if required && system.transition.blocks() {
+                blocking_hosts.insert(id);
+            }
             system.comparison = Some(comparison);
         }
-        self.trace_blockers(spec, Node::blocks_saved_plan);
+        self.trace_blockers(spec, |node| blocking_hosts.contains(node.id));
+        self.blocking_hosts = blocking_hosts;
         Ok(())
     }
 }
@@ -275,21 +272,23 @@ fn saved_blocker_crosses_packages_and_unplanned_roots_without_replacing_host_fac
     }
 
     // Only web was observed. Its generation still matches, but db is unavailable.
-    let web = |current: &str, profile: Option<&str>, missing_dispatcher: bool| {
+    let observed = |id: &str, current: &str, profile: Option<&str>, missing_dispatcher: bool| {
         let reading = serde_json::from_value(json!({"transition":"observed","observed":{
             "current":current, "profile":profile, "polling":false,
             "missing_dispatcher":missing_dispatcher, "attempt":null
         }}))
         .unwrap();
-        ("web".into(), ("web".into(), reading))
+        (id.to_owned(), (id.to_owned(), reading))
     };
     graph
         .compare_rows(
             &spec,
-            BTreeMap::from([web(generation, Some(generation), false)]),
+            BTreeMap::from([observed("web", generation, Some(generation), false)]),
         )
         .unwrap();
-    let nodes = json!(graph.targets);
+    let plan = json!(graph);
+    assert_eq!(plan["blocking_hosts"], json!(["db"]));
+    let nodes = &plan["targets"];
     assert_eq!(
         nodes[0]["nixos"]["comparison"]["unavailable_reason"],
         "missing_host"
@@ -313,18 +312,28 @@ fn saved_blocker_crosses_packages_and_unplanned_roots_without_replacing_host_fac
         (old, generation, "persistent"),
         (old, "/nix/store/c-nixos-system-web", "neither"),
     ] {
-        let row = web(current, Some(profile), false);
-        graph.compare_rows(&spec, BTreeMap::from([row])).unwrap();
-        let system = json!(graph.targets[4].nixos);
+        let db = observed("db", generation, Some(generation), false);
+        let web = observed("web", current, Some(profile), false);
+        graph
+            .compare_rows(&spec, BTreeMap::from([db, web]))
+            .unwrap();
+        let plan = json!(graph);
+        assert!(plan.get("blocking_hosts").is_none());
+        let system = &plan["targets"][4]["nixos"];
         assert_eq!(system["comparison"]["change"], "profile_drift");
         assert_eq!(system["comparison"]["desired_matches"], expected);
     }
 
     let db = ("db".into(), ("db".into(), Reading::Unavailable));
     graph
-        .compare_rows(&spec, BTreeMap::from([db, web(generation, None, true)]))
+        .compare_rows(
+            &spec,
+            BTreeMap::from([db, observed("web", generation, None, true)]),
+        )
         .unwrap();
-    let nodes = json!(graph.targets);
+    let plan = json!(graph);
+    assert_eq!(plan["blocking_hosts"], json!(["db", "web"]));
+    let nodes = &plan["targets"];
     assert_eq!(
         nodes[0]["nixos"]["comparison"]["unavailable_reason"],
         "host_unavailable"

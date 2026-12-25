@@ -529,10 +529,11 @@ fn show_impact(impact: Impact<'_>) -> Result<()> {
 }
 
 fn show_graph(graph: Graph<'_>) -> Result<()> {
-    let blocked = graph.targets.iter().any(|node| {
-        node.blocks_saved_plan()
-            || matches!(node.outcome, Some(Outcome::NeedsGrant | Outcome::NotReady))
-    });
+    let blocked = !graph.blocking_hosts.is_empty()
+        || graph
+            .targets
+            .iter()
+            .any(|node| matches!(node.outcome, Some(Outcome::NeedsGrant | Outcome::NotReady)));
     if json_output() {
         if blocked {
             return Err(BlockedPlan(json!(graph)).into());
@@ -552,6 +553,9 @@ fn print_graph(graph: Graph<'_>) {
     }
     if graph.nix_only {
         println!("Nix-only preview; no execution readiness assessed");
+    }
+    for id in graph.blocking_hosts {
+        println!("Blocking required host: {id}");
     }
     for node in graph.targets {
         println!("{}  {}  {}", node.id, node.kind, node.selection);

@@ -40,10 +40,10 @@
   only NixOS systems. On profile drift, `desired_matches` identifies the
   matching generation, if any. Missing rows, unavailable observations and
   missing profiles have distinct reasons derived from saved facts, not report
-  diagnostics. Installed blockers retain precedence for the transition. The same
-  required-host blockers determine exit status and propagate through hard
-  dependencies, including packages and unplanned Terraform nodes. An unplanned
-  node isn't itself a blocker.
+  diagnostics. Installed blockers retain precedence for the transition.
+  `blocking_hosts` lists only required hosts whose own transition blocks. Use
+  that set for exit status and to propagate `waiting_for` through hard
+  dependencies, including packages and unplanned Terraform nodes.
 - [Local execution](../../pkgs/az-cli/src/fleet/graph/execution.rs) rechecks
   hard ancestors in graph order before use and before committing a change. A
   driver error preserves earlier outcomes and traces known blockers through hard

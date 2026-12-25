@@ -743,11 +743,12 @@ az --json fleet plan --flake . --stack production --nix-only --status-file ../st
   targets return nonzero with the per-target report. The plan determines which
   targets are required, not the saved file. No report proves readiness or
   authorizes activation or recovery.
-- Follow `waiting_for` through direct dependencies to a blocked required system,
-  even through a package or an unplanned Terraform target. A host can match its
-  desired generation and still depend on a blocked system. An unplanned target
-  alone, ordering (`after`) and ordinary generation differences don't block
-  dependents.
+- Start with `result.blocking_hosts` for required hosts whose own status blocks
+  the plan. The list is omitted when empty. If `web` matches its desired system
+  but depends on an unavailable `db`, only `db` appears here.
+- Follow each target's `waiting_for` links to trace that dependency, even
+  through a package or an unplanned Terraform target. An unplanned target alone,
+  ordering (`after`) and ordinary generation differences don't block dependents.
 
 ### Run a local deployment
 

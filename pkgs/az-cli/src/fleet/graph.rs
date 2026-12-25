@@ -35,6 +35,8 @@ struct Graph<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     nix_only: bool,
     roots: BTreeSet<&'a str>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    blocking_hosts: BTreeSet<&'a str>,
     targets: Vec<Node<'a>>,
 }
 
@@ -449,6 +451,7 @@ impl DeploymentSpec {
             inspection_only: self.inspection_only,
             nix_only: false,
             roots,
+            blocking_hosts: BTreeSet::new(),
             targets,
         })
     }

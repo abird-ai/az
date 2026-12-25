@@ -352,9 +352,12 @@ implementation. Continue with the next unblocked change.
 103. [x] Name both targets when a manifest or flake projection declares two
          owners for a state, service or resource. Keep state identities private
          and service and resource names scoped.
-104. [ ] Summarize the required hosts blocking a saved-status plan in text and
+104. [x] Summarize the required hosts blocking a saved-status plan in text and
          JSON. Distinguish their own blockers from downstream targets waiting on
          dependencies. Preserve per-target comparisons and exit behavior.
+105. [ ] Provide an IPv6-safe S3 endpoint URL on resolved bucket bindings.
+         Derive it from the granted scheme, host and port. Keep bucket, prefix
+         and credentials out of the URL and the graph.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -399,12 +402,12 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       imports, excluding independent roots from the latter. An unused export
       showed no imports or responsible roots. Nix-only previews showed readiness
       declarations and waves on request, kept host references unresolved and
-      rejected NixOS exports. A saved host blocker crossed a package and an
-      unplanned Terraform root without replacing the consumer's generation
-      facts. Saved comparisons distinguished missing rows, unavailable hosts and
-      missing profiles without masking a missing dispatcher. Drift reported
-      whether the running system, the persistent profile or neither matched the
-      desired generation. No package build, CLI or provider invocation.
+      rejected NixOS exports. Only directly blocking hosts appeared in the
+      summary. Dependencies carried the blocker through a package and unplanned
+      Terraform root. Profile drift alone cleared the list and showed which
+      generation matched. Missing rows, unavailable hosts and missing profiles
+      stayed distinct without masking a missing dispatcher. No package build,
+      CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
       matching bucket grant requirement preserved the graph; either a different
       identity or policy failed. Routing and DNS rejected mismatched grants
