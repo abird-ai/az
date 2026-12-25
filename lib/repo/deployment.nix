@@ -49,13 +49,33 @@
     builtins.listToAttrs (concatMap stateOwnersFor
       (builtins.filter (entry: entry.target ? stateAddresses) targets));
 
+  # Eight hex groups, or one :: replacing at least one group.
+  ipv6Host = host: let
+    split = separator: value: builtins.filter builtins.isString (builtins.split separator value);
+    sides = split "::" host;
+    groups = concatMap (side:
+      if side == ""
+      then []
+      else split ":" side)
+    sides;
+  in
+    builtins.isString host
+    && !builtins.hasContext host
+    && builtins.stringLength host <= 39
+    && (
+      if builtins.length sides == 1
+      then builtins.length groups == 8
+      else builtins.length sides == 2 && builtins.length groups < 8
+    )
+    && builtins.all (group: builtins.match "[0-9A-Fa-f]{1,4}" group != null) groups;
   # The endpoint visible to this caller, not a public origin or credentials.
   validEndpoint = context: endpoint: let
+    host = endpoint.host or null;
     port = endpoint.port or null;
   in
     require (builtins.isAttrs endpoint) "${context}: expected a service endpoint"
     && requireOnly ["host" "port"] endpoint context
-    && require (label (endpoint.host or null) && builtins.isInt port && port >= 1 && port <= 65535) "${context}: expected a service host and port";
+    && require ((label host || ipv6Host host) && builtins.isInt port && port >= 1 && port <= 65535) "${context}: expected a service host and port";
   # The allocator owns SQL admission. Only its four client fields cross hosts.
   validPostgres = context: settings: let
     identifier = value: builtins.isString value && !builtins.hasContext value && builtins.match "[a-z_][a-z0-9_]{0,62}" value != null;

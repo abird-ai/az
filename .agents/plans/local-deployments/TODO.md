@@ -200,9 +200,12 @@ implementation. Continue with the next unblocked change.
 51. [x] Bracket IPv6 hosts in registry upstreams and private URLs, including
         role lookups and services without a named client. Keep bare addresses
         unchanged for DNS, policy and placement.
-52. [ ] Accept bare IPv6 addresses in inspection-only service endpoint grants.
+52. [x] Accept bare IPv6 addresses in inspection-only service endpoint grants.
         Preserve separate host and port fields and reject URLs, prefixes and
         malformed addresses without relaxing other deployment labels.
+53. [ ] Show the service and resource selectors owned by each selected target in
+        `graph --details`. Use the same scoped names as `bindings` in text and
+        JSON without changing selection or authority.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -245,7 +248,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       passed. A gateway accepted an inherited mount policy and rejected missing,
       public and differently matched mounts. A protected mount did not satisfy
       whole-site access. A private listener required a connect grant and an
-      endpoint. Only the dependency reached v1; SSH settings stayed intact.
+      endpoint. Bare IPv6 survived the fold; a bracketed host-port pair, a
+      prefix and malformed compression failed. Only the dependency reached v1;
+      SSH settings stayed intact.
 - [x] Offline service-client, AI projection, extraction and component-boundary
       evaluation and Nix lint passed. Website, HTTP and stream clients used
       admitted upstreams. Logout kept its public redirect. AI clients used the

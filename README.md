@@ -1069,9 +1069,10 @@ proxy.bindings.search = {
 
 The registry admits the calling service; the grant names its deployment target.
 Inspect `config.deploymentBindings."production/proxy".search.endpoint` for
-`host` and `port`. The inspection-only graph adds `production/api` to the
-proxy's prerequisites, not its runtime inputs or SSH connection. This neither
-opens a port nor grants a public route.
+`host` and `port`. An IPv6 host is a bare address, for example
+`{ host = "fd42::20"; port = 8443; }`, not a URL or subnet. The inspection-only
+graph adds `production/api` to the proxy's prerequisites, not its runtime inputs
+or SSH connection. This neither opens a port nor grants a public route.
 
 For the listener's source addresses, use
 `serviceRegistry.allowedClientCidrsFor "search" "http"`. Its `ipv4` and `ipv6`

@@ -401,6 +401,8 @@
     endpoint = manualEndpoint config.stacks.production.serviceRegistry "edge";
   };
   private = fold (privateSite {"production/edge" = connect;}) {};
+  privateAt = host: privateSite {"production/edge" = pkgs.lib.recursiveUpdate connect {endpoint.host = host;};};
+  privateV6 = fold (privateAt "fd42::20") {};
   routed = fold (viaListener "edge") platform;
   hostGraph = (fold viaProxy platform).deployment;
   changeRoute = fields: pkgs.lib.recursiveUpdate viaProxy {targets.edge.bindings.site = fields;};
@@ -651,6 +653,9 @@ in
   assert private.deployment.inspectionOnly;
   assert private.deployment.stacks.production.targets.edge == builtins.removeAttrs chain.edge ["resources"];
   assert private.deploymentBindings."production/edge".manual.endpoint == connect.endpoint;
+  assert privateV6.deployment == private.deployment;
+  assert privateV6.deploymentBindings."production/edge".manual.endpoint == connect.endpoint // {host = "fd42::20";};
+  assert builtins.all (host: rejects (privateAt host) {}) ["fd42::1::20" "[fd42::20]:8443" "fd42::/64"];
   assert rejects (privateSite {}) {};
   assert rejects (privateSite {"production/edge" = builtins.removeAttrs connect ["endpoint"];}) {};
   assert "s3:${archive.scheme}://${archive.endpoint.host}:${toString archive.endpoint.port}/${archive.bucket}/${archive.prefix}"
