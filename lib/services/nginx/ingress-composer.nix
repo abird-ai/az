@@ -258,7 +258,42 @@ rec {
           useUpstreamReferrer = referrer == "upstream";
         };
 
+    literalPrefix = prefix:
+      builtins.match "/[A-Za-z0-9_./-]+" prefix
+      != null
+      && lib.all (part: !(builtins.elem part ["" "." ".."])) (lib.splitString "/" (lib.removePrefix "/" prefix));
+
     # Closed arguments: never discard a declared match, upstream or policy override.
+    mkDeclaredServiceProxy = {
+      accessLog ? true,
+      client ? null,
+      domain,
+      edgeAuthClient ? null,
+      errorLog ? true,
+      policy,
+      port,
+      rootRedirect,
+      service,
+    }: let
+      args =
+        {
+          inherit client;
+          serviceName = service;
+          hostGroup = domain;
+          portName = port;
+        }
+        // declaredHttpPolicy edgeAuthClient policy;
+    in
+      assert registry.domains.${domain} != [] || throw "A declared service proxy needs at least one hostname";
+      assert rootRedirect
+      == null
+      || (rootRedirect ? path
+        && !(rootRedirect ? to)
+        && literalPrefix (lib.removeSuffix "/" rootRedirect.path)
+        && builtins.elem rootRedirect.status [301 302 303 307 308])
+      || throw "Expected a literal non-root redirect on the same host";
+        mkServiceProxy (withExtra args {inherit accessLog errorLog rootRedirect;});
+
     mkDeclaredServiceRoute = {
       client ? null,
       domain,
@@ -271,13 +306,11 @@ rec {
       target,
     }: let
       prefix = lib.removeSuffix "/" path;
-      segments = lib.splitString "/" (lib.removePrefix "/" prefix);
     in
       assert target == "service" && logout == null || throw "Expected a service route without a logout chain";
       assert builtins.length registry.domains.${domain} == 1 || throw "A declared service route needs one hostname";
-      assert (builtins.match "/[A-Za-z0-9_./-]+" prefix != null && lib.all (part: !(builtins.elem part ["" "." ".."])) segments)
-      || throw "Expected a literal non-root service route path";
-      assert policy.auth != "edge" || builtins.head segments != "oauth2" || throw "The renderer owns the OAuth2 callback path";
+      assert literalPrefix prefix || throw "Expected a literal non-root service route path";
+      assert policy.auth != "edge" || (prefix != "/oauth2" && !lib.hasPrefix "/oauth2/" prefix) || throw "The renderer owns the OAuth2 callback path";
         mkServiceRoute ({
             inherit client;
             serviceName = service;
@@ -588,6 +621,7 @@ rec {
         mergeServiceAttr
         mkIngressModel
         mkCspServiceProxy
+        mkDeclaredServiceProxy
         mkDeclaredServiceRoute
         mkEdgeAuth
         mkEdgeProtectedHttpsGateway

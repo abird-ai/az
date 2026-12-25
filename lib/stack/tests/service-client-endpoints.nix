@@ -315,7 +315,26 @@
   mailProxy = composer.mkProtectedAliasProxy {alias = declared.http.proxies.mail;};
   inherit (declared.http) routes;
   declaredInbox = composer.mkDeclaredServiceRoute routes.inbox;
-  inboxConfig = nginx.renderServers {nginxRoutes.inbox = declaredInbox;};
+  declaredMail = path:
+    composer.mkDeclaredServiceProxy
+    (declare {
+      http.proxies.mail =
+        protectedMail
+        // {
+          inherit (routes.inbox) policy;
+          accessLog = false;
+          errorLog = false;
+          rootRedirect = {
+            inherit path;
+            status = 308;
+          };
+        };
+    }).http.proxies.mail;
+  inboxProxy = declaredMail "/inbox/";
+  inboxConfig = nginx.renderServers {
+    proxyVhosts.mail = inboxProxy;
+    nginxRoutes.inbox = declaredInbox;
+  };
   publicInbox =
     composer.mkDeclaredServiceRoute
     (declare {
@@ -525,7 +544,10 @@ in
   assert declaredInbox.useUpstreamCsp && declaredInbox.useUpstreamReferrer && declaredInbox.rateLimit == nginx.rateLimitProfiles.web;
   assert pkgs.lib.hasInfix "location ^~ /inbox/" inboxConfig && pkgs.lib.hasInfix "server 10.10.30.60:8443;" inboxConfig;
   assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" inboxConfig && pkgs.lib.hasInfix "proxy_pass http://[fd42::62]:4180;" inboxConfig;
-  assert pkgs.lib.hasInfix "no-cache, private" inboxConfig;
+  assert pkgs.lib.hasInfix "no-cache, private" inboxConfig && inboxProxy.responseHeaders == declaredInbox.responseHeaders;
+  assert pkgs.lib.hasInfix "return 308 /inbox/$is_args$args;" inboxConfig;
+  assert pkgs.lib.hasInfix "access_log off;" inboxConfig && pkgs.lib.hasInfix "error_log /dev/null;" inboxConfig;
+  assert fails (declaredMail "//outside.example.test");
   assert publicInbox.upstreams == declaredInbox.upstreams && !(publicInbox ? authRequest);
   assert fails (composer.mkDeclaredServiceRoute (routes.inbox // {logout = {};}));
   assert fails ((composer.withEdgeAuthClient "app").mkDeclaredServiceRoute routes.inbox);
