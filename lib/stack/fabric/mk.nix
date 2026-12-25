@@ -4,7 +4,10 @@
   addressBases,
   definitions,
   registryFor,
-  preferredServiceFamily ? "ipv4",
+  preferredServiceFamily ?
+    if addressBases ? ipv4
+    then "ipv4"
+    else "ipv6",
 }: let
   unique = values:
     builtins.foldl' (

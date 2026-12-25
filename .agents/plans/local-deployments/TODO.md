@@ -260,9 +260,11 @@ implementation. Continue with the next unblocked change.
 72. [x] Default an Incus fleet host to IPv6 when its attached fabric endpoint
         has only IPv6. Preserve explicit family choices, dual-stack IPv4
         defaults and raw machine settings.
-73. [ ] Infer the service family for IPv6-only stacks, including config-family
+73. [x] Infer the service family for IPv6-only stacks, including config-family
         assembly. Keep IPv4 for dual-stack defaults and reject unavailable
         explicit preferences.
+74. [ ] Render IPv6 default hosts correctly in nginx instance proxies and
+        dynamic routes. Keep explicit upstream lists unchanged.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -382,9 +384,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       and external stack and runtime passed. The same guest declaration followed
       a role from the base fabric to another manager. A mirrored attachment
       required an explicit target and a shared IPv4 address failed even with a
-      different IPv6 address. Offline fabric, component and extraction
-      evaluation passed with IPv6-only inventory and rejected an explicit IPv4
-      target.
+      different IPv6 address. Offline fabric, component, deployment binding and
+      extraction evaluations passed. IPv6-only stacks selected IPv6 for both
+      services and inventory and rejected explicit IPv4 choices.
 - [x] Memory budgets: component boundaries, stack assembly, deployment bindings
       and external stack and repo passed. The physical budget listed both
       stopped guests by assignment name. Only the nested budget charged the

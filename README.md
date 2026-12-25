@@ -970,6 +970,12 @@ name, not Incus instance name. `plan.physicalHosts.metal.guestBytes.web` counts
 the inner reserve. These are declared charges, not live usage or placement
 decisions.
 
+Service addresses are independent of the inventory family. `ab.stack.fabric.mk`
+defaults to IPv4 when `addressBases.ipv4` is present and IPv6 otherwise. To
+prefer IPv6 on a dual-stack network, set `preferredServiceFamily = "ipv6"` under
+`defaults.fabric` in `ab.stack.config.family` or directly on
+`ab.stack.fabric.mk`. The selected family must be enabled.
+
 In a stack network, `segments.east = { subnetId = 3; roles = ["frontend"]; };`
 moves the role to that concrete fabric in the declarations. Role selectors
 follow the member, keeping its address ID. Omit `roles` to reserve a subnet

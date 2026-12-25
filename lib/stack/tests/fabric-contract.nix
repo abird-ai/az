@@ -212,11 +212,8 @@
   };
   split = mkFabricStack splitArgs;
   splitApp = (split.endpointGroupsFor splitDefinition).live.roles.app;
-  v6Only = mkFabricStack (splitArgs
-    // {
-      addressBases = {inherit (splitArgs.addressBases) ipv6;};
-      preferredServiceFamily = "ipv6";
-    });
+  v6Args = splitArgs // {addressBases = {inherit (splitArgs.addressBases) ipv6;};};
+  v6Only = mkFabricStack v6Args;
   splitDependency = endpoint:
     split.resolveDependencyEndpoint {
       name = "app";
@@ -378,6 +375,8 @@ in
     };
   })).success;
   assert splitApp.address == "10.20.3.20" && fleet.hosts.app.target == splitApp.address;
+  assert (v6Only.endpointGroupsFor splitDefinition).live.roles.app.address == splitApp.addresses.ipv6;
+  assert !(builtins.tryEval (mkFabricStack (v6Args // {preferredServiceFamily = "ipv4";})).contract).success;
   assert v6Host {} == splitApp.addresses.ipv6;
   assert !(builtins.tryEval (v6Host {family = "ipv4";})).success;
   assert fleet.managers.parent.prod.instances.app.network.ipv6

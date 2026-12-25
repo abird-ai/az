@@ -227,12 +227,11 @@
   secretNamespace = secrets.namespace or org;
   secretDirectory = secrets.directory or null;
   secretLabelRoot = secrets.labelRoot or null;
-  fabricStack = mkFabric {
-    definitions = validatedStackDefinitions;
-    inherit registryFor;
-    addressBases = validatedDefaults.fabric.addressBases;
-    preferredServiceFamily = validatedDefaults.fabric.preferredServiceFamily or "ipv4";
-  };
+  fabricStack = mkFabric (validatedDefaults.fabric
+    // {
+      definitions = validatedStackDefinitions;
+      inherit registryFor;
+    });
   fabric = fabricStack.contract;
   trustedCidrs = fabricStack.trustedPrefixes ++ (validatedDefaults.trustedCidrs or []);
   splitHorizonRole = validatedDefaults.splitHorizonRole or "proxy";
