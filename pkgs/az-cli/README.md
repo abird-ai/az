@@ -775,9 +775,11 @@ az fleet deploy --manifest az.toml --target production/site --allow build:produc
   `readiness = "ready"` with `outputs.ready = "bool"` to require a true value.
   Never use ordinary outputs for secrets.
 - `output` selects what to build; `outputs` names the paths consumers can use.
-  For example, `output = "doc"` with `outputs.path = "path"` builds `^doc` and
-  exports its absolute store path as `path`. All exports must be `path` and
-  refer to that same output. Use separate targets for different outputs.
+  If you omit `output`, the package itself must select `out`. AZ checks that the
+  path belongs to the selected output of that derivation. For example,
+  `output = "doc"` with `outputs.path = "path"` builds `^doc` and exports its
+  absolute store path as `path`. All exports must be `path` and refer to that
+  same output. Use separate targets for different outputs.
 - A waiting target lists its unavailable direct prerequisites in `waiting_for`.
   Follow those IDs to the missing input, readiness check or grant. Ordering-only
   edges never block on readiness. AZ rechecks hard prerequisites, including

@@ -236,9 +236,12 @@ implementation. Continue with the next unblocked change.
 64. [x] Compare saved NixOS generations in mixed `--nix-only` flake previews.
         Keep Terraform unplanned and trace missing host observations across
         dependencies without contacting hosts or providers.
-65. [ ] Check that the default package path belongs to the derivation's `out`
+65. [x] Check that the default package path belongs to the derivation's `out`
         output just as for named outputs. Keep the plan and build selection
         consistent when a package overrides `outPath`.
+66. [ ] Reject unsupported NixOS exports in flake plans, including mixed
+        previews. Share the driver's host I/O rules without narrowing graph
+        inspection or resolving runtime addresses.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -273,15 +276,16 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       preserved SSH settings and rejected a missing grant or extra client field.
       No build or live database access.
 - [x] Offline graph tests, CLI Clippy and workspace rustfmt passed. Synthetic
-      Nix evaluation selected `out` and `doc`, rejecting a foreign derivation
-      and a mismatched output path. Graph details showed scoped bindings and
-      dependency waves, including imports and selected `after` edges. Selection
-      explanations followed typed host inputs and other hard dependencies only.
-      A mixed `requires`/`after` cycle excluded a blocked consumer. Output
-      impact distinguished the host address binding from the Terraform readiness
-      gate. In a Nix-only preview a saved host blocker crossed a package and an
-      unplanned Terraform root without replacing the consumer's generation
-      facts. No package build, CLI or provider invocation.
+      Nix evaluation accepted single and multi-output defaults and named `doc`,
+      rejecting a foreign derivation and a default path switched to `doc`. Graph
+      details showed scoped bindings and dependency waves, including imports and
+      selected `after` edges. Selection explanations followed typed host inputs
+      and other hard dependencies only. A mixed `requires`/`after` cycle
+      excluded a blocked consumer. Output impact distinguished the host address
+      binding from the Terraform readiness gate. In a Nix-only preview a saved
+      host blocker crossed a package and an unplanned Terraform root without
+      replacing the consumer's generation facts. No package build, CLI or
+      provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. Gateways
       saw all published mounts, none for a URL. Mount requirements matched exact
       keys, modes and effective policies. A public mount requirement rejected a

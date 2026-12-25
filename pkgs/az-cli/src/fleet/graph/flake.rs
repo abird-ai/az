@@ -106,14 +106,14 @@ impl ArtifactPlan<'_> {
 
 // An attribute named like an output could be a different derivation or path.
 const READ_PACKAGE: &str = r#"
-output: p:
+requested: p:
 let
-  selected = if output == null then p else builtins.getAttr output p;
+  output = if requested == null then "out" else requested;
+  selected = if requested == null then p else builtins.getAttr output p;
   context = builtins.getContext selected.outPath;
 in
 assert p.type == "derivation";
-assert if output == null then p.outputName == "out" else
-  builtins.elem output p.outputs
+assert builtins.elem output (p.outputs or [ "out" ])
   && selected.type == "derivation" && selected.outputName == output
   && selected.drvPath == p.drvPath
   && builtins.attrNames context == [ p.drvPath ]
