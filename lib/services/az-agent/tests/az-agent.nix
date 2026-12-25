@@ -478,6 +478,18 @@
     };
   };
   config = evalConfig.config;
+  controllerLocks =
+    (evalConfig.extendModules {
+      modules = [
+        {
+          services.abird.az-agent.nixbotDeploy = {
+            enable = true;
+            repository = "z";
+            hostLocalLockPath = "/run/controller/deploy.lock";
+          };
+        }
+      ];
+    }).config.systemd.services.az-agent-jobs.serviceConfig.ExecCondition;
   # Exercise every declared resource path family via the existing option
   # assertion, without constructing another system or backup fixture.
   retiredState = "/var/lib/abird-host-agent";
@@ -572,6 +584,8 @@ in
   assert config.systemd.paths.az-agent-jobs.pathConfig.PathChanged == "/var/lib/az/agent/jobs-wakeup";
   assert config.systemd.services.az-agent-jobs.unitConfig.ConditionPathExists == "/var/lib/az/agent/jobs-wakeup";
   assert config.systemd.services.az-agent-jobs.wantedBy == ["multi-user.target"];
+  assert lib.any (lib.hasInfix " -n /dev/shm/nixbot-host-local.lock.d ") controllerLocks;
+  assert lib.any (lib.hasInfix " -n /run/controller/deploy.lock ") controllerLocks;
   assert config.systemd.services.az-agent-jobs.serviceConfig.Restart == "on-failure";
   assert lib.hasInfix "_reconcile jobs" config.systemd.services.az-agent-jobs.serviceConfig.ExecStart;
   assert config.systemd.services.az-agent-jobs.serviceConfig.TimeoutStartSec == "infinity";

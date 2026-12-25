@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  options,
   pkgs,
   specialArgs,
   ...
@@ -183,6 +184,12 @@
       ${hostResourceId} = hostResource;
     };
   nixbotDeployEnabled = cfg.nixbotDeploy.enable;
+  # Managed launchers and remote activation always use the standard lock.
+  # An extra controller lock must not replace that exclusion.
+  nixbotLocks = lib.optionals nixbotDeployEnabled (lib.unique [
+    options.services.abird.az-agent.nixbotDeploy.hostLocalLockPath.default
+    cfg.nixbotDeploy.hostLocalLockPath
+  ]);
   nixbotRepository = config.services.nixbot.repos.${cfg.nixbotDeploy.repository};
   nixbotIdentityFiles = config.services.nixbot.sshClient.identityFiles;
   opensshEd25519HostKeys = builtins.filter (key: key.type == "ed25519") config.services.openssh.hostKeys;
@@ -287,7 +294,7 @@
       if !nixbotDeployEnabled
       then null
       else {
-        program = "${config.services.nixbot.package}/bin/nixbot";
+        program = nixbotRepository.managedProgram;
         runuser_program = runuserProgram;
         env_program = "${pkgs.coreutils}/bin/env";
         user = config.services.nixbot.user.name;
@@ -771,8 +778,8 @@ in {
         message = "services.abird.az-agent.nixbotDeploy requires a Nixbot SSH client identity.";
       }
       {
-        assertion = !nixbotDeployEnabled || (lib.hasPrefix "/" cfg.nixbotDeploy.hostLocalLockPath && cfg.nixbotDeploy.hostLocalLockPath != "/");
-        message = "services.abird.az-agent.nixbotDeploy.hostLocalLockPath must be a concrete absolute path.";
+        assertion = lib.all paths.isRuntimePath nixbotLocks;
+        message = "services.abird.az-agent.nixbotDeploy.hostLocalLockPath must be a canonical runtime path.";
       }
       {
         assertion = lib.all (resource: lib.all (argv: argv != [] && lib.hasPrefix "/" (builtins.head argv)) (builtins.attrValues resource.operations)) declaredResources;
@@ -910,7 +917,7 @@ in {
           "d /run/az/agent 0700 root root -"
           "d /run/az/agent/broker 0700 root root -"
         ]
-        ++ lib.optional nixbotDeployEnabled "d ${cfg.nixbotDeploy.hostLocalLockPath} 0755 ${config.services.nixbot.user.name} ${config.services.nixbot.user.group} -";
+        ++ map (path: "d ${path} 0755 ${config.services.nixbot.user.name} ${config.services.nixbot.user.group} -") nixbotLocks;
 
       services = lib.mkMerge (
         [
@@ -938,7 +945,7 @@ in {
               unitConfig.ConditionPathExists = "${cfg.stateDirectory}/jobs-wakeup";
               serviceConfig = {
                 Type = "oneshot";
-                ExecCondition = lib.optional nixbotDeployEnabled "${lib.getExe' pkgs.util-linux "flock"} -n ${cfg.nixbotDeploy.hostLocalLockPath} ${lib.getExe' pkgs.coreutils "true"}";
+                ExecCondition = map (path: "${lib.getExe' pkgs.util-linux "flock"} -n ${path} ${lib.getExe' pkgs.coreutils "true"}") nixbotLocks;
                 ExecStart = "${configuredPackage}/bin/az-agent _reconcile jobs";
                 Restart = "on-failure";
                 RestartSec = "5s";

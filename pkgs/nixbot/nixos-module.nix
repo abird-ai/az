@@ -37,6 +37,7 @@
 
   repoEnvironment = repo:
     {
+      NIXBOT_EXECUTOR_KIND = "managed";
       NIXBOT_REPO_URL = repo.url;
       NIXBOT_REPO_PATH = repo.path;
       NIXBOT_REPO_KNOWN_HOSTS_FILE = repo.knownHostsFile;
@@ -45,16 +46,13 @@
       NIXBOT_REPO_SSH_KEY_PATHS = lib.concatStringsSep ":" repo.sshIdentityFiles;
     };
 
-  mkForcedCommand = name: repo: let
-    repoSshKeyPaths = lib.concatStringsSep ":" repo.sshIdentityFiles;
-  in
-    toString (pkgs.writeShellScript "nixbot-${name}-forced-command" ''
-      export NIXBOT_REPO_URL=${lib.escapeShellArg repo.url}
-      export NIXBOT_REPO_PATH=${lib.escapeShellArg repo.path}
-      export NIXBOT_REPO_KNOWN_HOSTS_FILE=${lib.escapeShellArg repo.knownHostsFile}
-      ${lib.optionalString (repo.sshIdentityFiles != []) ''
-        export NIXBOT_REPO_SSH_KEY_PATHS=${lib.escapeShellArg repoSshKeyPaths}
-      ''}
+  # SSH, repository sync and durable controller jobs must select the same mirror
+  # and persistent host-key database, regardless of the caller's environment.
+  managedProgram = name: repo:
+    toString (pkgs.writeShellScript "nixbot-${name}-managed" ''
+      unset NIXBOT_REPO_ROOT NIXBOT_REPO_WORKTREE_ROOT NIXBOT_REEXECED_FROM_REPO NIXBOT_REPO_SSH_KEY_PATHS
+      unset NIXBOT_HOST_LOCAL_LOCK_PATH
+      ${lib.concatMapAttrsStringSep "\n" (key: value: "export ${key}=${lib.escapeShellArg value}") (repoEnvironment repo)}
       exec ${cfg.package}/bin/nixbot "$@"
     '');
 
@@ -99,6 +97,13 @@
 
       syncOnBoot = mkBoolOption false "Refresh this managed repository mirror after network readiness on every boot and deployment.";
 
+      managedProgram = mkOption {
+        type = types.str;
+        readOnly = true;
+        default = managedProgram name config;
+        description = "Repository-bound launcher for managed Nixbot callers.";
+      };
+
       knownHostsFile = mkOption {
         type = types.str;
         readOnly = true;
@@ -133,7 +138,7 @@
             else "/var/lib/${repo.sshUser}";
         };
       script = ''
-        exec ${cfg.package}/bin/nixbot repo sync
+        exec ${lib.escapeShellArg repo.managedProgram} repo sync
       '';
       serviceConfig = {
         Type = "oneshot";
@@ -145,7 +150,7 @@
 
   repoEntries =
     lib.mapAttrsToList (name: repo: let
-      command = mkForcedCommand name repo;
+      command = repo.managedProgram;
     in {
       inherit name repo command;
       user = repo.sshUser;

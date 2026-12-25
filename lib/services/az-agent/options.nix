@@ -557,9 +557,9 @@
         type = lib.types.str;
         default = "/dev/shm/nixbot-host-local.lock.d";
         description = ''
-          Nixbot host-local action lock. Durable job recovery defers while a
-          controller activation holds this lock, avoiding nested deploy
-          deadlocks.
+          Defer durable jobs while this controller action lock is held.
+          A custom path is checked in addition to the standard activation
+          lock; it never redirects locks on managed deployment targets.
         '';
       };
     };
