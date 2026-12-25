@@ -26,16 +26,7 @@
         requestsPerMinuteBurst = null;
       };
   };
-  mkTimeout = value:
-    if builtins.isAttrs value
-    then {
-      proxyReadTimeout = value.read;
-      proxySendTimeout = value.send;
-    }
-    else {
-      proxyReadTimeout = value;
-      proxySendTimeout = value;
-    };
+  inherit (ingressComposerLib) mkTimeout;
   mkTimeouts = values: builtins.mapAttrs (_: mkTimeout) values;
   redirectStatusType = lib.types.enum [
     301

@@ -1607,11 +1607,18 @@ policy, including rate limits. Set `policy.csp` or `policy.referrer` to
 `"upstream"` to let the application supply that header. With edge auth,
 `policy.authCache = "no-cache";` requests revalidation. nginx already serves
 `/oauth2/`; don't add a callback route. Use the lower-level composer for custom
-matches, upstream overrides, logout chains or timeouts.
+matches, upstream overrides or logout chains.
 
 To stream uploads on a proxy or route, set `requestBody.buffering = "stream";`.
 Set `response.buffering = "stream";` independently for streamed responses. Omit
-either to keep nginx's default in that direction.
+either to keep nginx's default in that direction. Set
+`responseHeaderBufferSize = "8k";` for larger upstream headers, even when
+streaming the response body.
+
+Set `timeout = "inbox";` to use a registry profile such as
+`limits.timeouts.inbox = { read = "90s"; send = "10s"; };`. A single duration
+such as `"30s"` sets both timeouts. These limit the gap between successive reads
+or writes, not the total request time.
 
 Set `requestBody.maxSize = "upload";` to use a named limit, for example
 `limits.httpReqBodyLimits.upload = "16m";` in the registry. nginx checks the

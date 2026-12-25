@@ -17,9 +17,18 @@
         weight = 0;
       };
     };
-    limits.httpReqBodyLimits = {
-      message = "2m";
-      upload = "16m";
+    limits = {
+      httpReqBodyLimits = {
+        message = "2m";
+        upload = "16m";
+      };
+      timeouts = {
+        mail = "30s";
+        inbox = {
+          read = "90s";
+          send = "10s";
+        };
+      };
     };
     dnsRouteDomains = [];
     domains = ab.stack.registry.mkDomains {
@@ -155,6 +164,8 @@
     path = "/inbox";
     requestBody.maxSize = "upload";
     response.buffering = "stream";
+    responseHeaderBufferSize = "8k";
+    timeout = "inbox";
     policy.authCache = "no-cache";
     policy.referrer = "upstream";
   };
@@ -329,6 +340,7 @@
             maxSize = "message";
             buffering = "stream";
           };
+          timeout = "mail";
           accessLog = false;
           errorLog = false;
           rootRedirect = {
@@ -556,6 +568,10 @@ in
   assert pkgs.lib.hasInfix "client_max_body_size 2m;" inboxConfig && pkgs.lib.hasInfix "client_max_body_size 16m;" inboxConfig;
   assert pkgs.lib.hasInfix "proxy_request_buffering off;" inboxConfig && pkgs.lib.hasInfix "proxy_buffering off;" inboxConfig;
   assert !(inboxProxy ? proxyBuffering) && !(declaredInbox ? proxyRequestBuffering);
+  assert inboxProxy.proxyReadTimeout == "30s" && inboxProxy.proxySendTimeout == "30s";
+  assert pkgs.lib.hasInfix "proxy_read_timeout 90s;" inboxConfig && pkgs.lib.hasInfix "proxy_send_timeout 10s;" inboxConfig;
+  assert pkgs.lib.hasInfix "proxy_buffer_size 8k;" inboxConfig;
+  assert fails (composer.mkDeclaredServiceRoute (routes.inbox // {responseHeaderBufferSize = "$host";}));
   assert pkgs.lib.hasInfix "return 308 /inbox/$is_args$args;" inboxConfig;
   assert pkgs.lib.hasInfix "access_log off;" inboxConfig && pkgs.lib.hasInfix "error_log /dev/null;" inboxConfig;
   assert fails (declaredMail "//outside.example.test");

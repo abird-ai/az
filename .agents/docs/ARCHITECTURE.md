@@ -303,11 +303,12 @@ checkout, not AZ.
   callback routes require separate composition. `mkDeclaredServiceProxy` covers
   the domain group; `mkDeclaredServiceRoute` covers one literal prefix on one
   host. Both use the same mapping for auth, rates, headers and independent
-  request/response buffering. Resolve named body sizes before rendering. OAuth2
-  inherits the request limit unless explicitly configured; all users of a
-  callback must agree on its limit. The proxy adds logging switches and an
-  optional same-host redirect for `/` without replacing auth cache headers.
-  Unsupported overrides fail rather than dropping policy.
+  request/response buffering. Header buffer size is independent of body
+  streaming. Resolve named body limits and read/send timeouts to literals before
+  rendering. OAuth2 inherits the request limit unless explicitly configured; all
+  users of a callback must agree on its limit. The proxy adds logging switches
+  and an optional same-host redirect for `/` without replacing auth cache
+  headers. Unsupported overrides fail rather than dropping policy.
   [`ingress.clientCalls`](../../lib/stack/ingress-model.nix) projects explicit
   application, stream and auth calls from normalized declarations. Incus
   `planCallAccess` and `forwardRulesForCalls` resolve the same distinct calls

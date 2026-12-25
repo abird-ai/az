@@ -1,4 +1,15 @@
 rec {
+  mkTimeout = value:
+    if builtins.isAttrs value
+    then {
+      proxyReadTimeout = value.read;
+      proxySendTimeout = value.send;
+    }
+    else {
+      proxyReadTimeout = value;
+      proxySendTimeout = value;
+    };
+
   mkIngressComposer = options @ {
     lib,
     rateLimitProfiles,
@@ -237,6 +248,18 @@ rec {
       && builtins.match "[0-9]+[kKmMgG]?" size != null
       || throw "Expected a literal nginx body size for ${profile}"; size;
 
+    declaredTimeout = profile: let
+      value = registry.limits.timeouts.${profile} or null;
+      valid = duration: builtins.isString duration && builtins.match "[0-9]+(ms|[smhdw])?" duration != null;
+    in
+      assert (
+        if builtins.isAttrs value
+        then builtins.attrNames value == ["read" "send"] && valid value.read && valid value.send
+        else valid value
+      )
+      || throw "Expected a literal nginx duration or read/send pair for ${profile}";
+        mkTimeout value;
+
     declaredHttpPolicy = caller: uploadLimit: {
       auth,
       authBodyLimit ? null,
@@ -285,23 +308,34 @@ rec {
       port,
       requestBody ? {},
       response ? {},
+      responseHeaderBufferSize ? null,
       service,
+      timeout ? null,
     }: let
       clientMaxBodySize =
         if (requestBody.maxSize or null) == null
         then null
         else bodyLimit requestBody.maxSize;
-      streaming =
+      buffering =
         optional ((requestBody.buffering or null) == "stream") {proxyRequestBuffering = false;}
-        // optional ((response.buffering or null) == "stream") {proxyBuffering = false;};
+        // optional ((response.buffering or null) == "stream") {proxyBuffering = false;}
+        // optional (responseHeaderBufferSize != null) {proxyBufferSize = responseHeaderBufferSize;};
     in
-      withExtra (declaredHttpPolicy edgeAuthClient clientMaxBodySize policy) streaming
-      // {
-        inherit client clientMaxBodySize;
-        serviceName = service;
-        hostGroup = domain;
-        portName = port;
-      };
+      assert responseHeaderBufferSize
+      == null
+      || (builtins.isString responseHeaderBufferSize && builtins.match "[1-9][0-9]*[kKmM]?" responseHeaderBufferSize != null)
+      || throw "Expected a positive literal nginx response header buffer size";
+        withExtra (declaredHttpPolicy edgeAuthClient clientMaxBodySize policy) buffering
+        // {
+          inherit client clientMaxBodySize;
+          timeout =
+            if timeout == null
+            then null
+            else declaredTimeout timeout;
+          serviceName = service;
+          hostGroup = domain;
+          portName = port;
+        };
 
     mkDeclaredServiceProxy = proxy @ {
       accessLog ? true,
