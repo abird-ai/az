@@ -226,6 +226,67 @@ rec {
       assert builtins.isString client && client != "";
         mkIngressComposer (options // {edgeAuthClient = client;});
 
+    declaredEdgeClient = client:
+      assert edgeAuthClient == null || edgeAuthClient == client || throw "Conflicting edge authentication clients";
+        withEdgeAuthClient client;
+
+    declaredHttpPolicy = caller: {
+      auth,
+      authCache ? null,
+      csp,
+      rateLimit,
+      referrer ? null,
+    }: let
+      makeAuth =
+        if caller == null
+        then mkEdgeAuth
+        else (declaredEdgeClient caller).mkEdgeAuth;
+    in
+      assert builtins.elem auth [null "edge"] || throw "Unsupported declared HTTP authentication";
+      assert auth == "edge" || (caller == null && authCache == null) || throw "An OAuth2 caller or cache policy requires edge authentication";
+        withEdgeAuthCachePolicy {
+          authRequest =
+            if auth == "edge"
+            then makeAuth null
+            else null;
+          edgeAuthCachePolicy =
+            if authCache == null
+            then "default"
+            else authCache;
+          rateLimit = rateLimitProfiles.${rateLimit};
+          useUpstreamCsp = csp == "upstream";
+          useUpstreamReferrer = referrer == "upstream";
+        };
+
+    # Closed arguments: never discard a declared match, upstream or policy override.
+    mkDeclaredServiceRoute = {
+      client ? null,
+      domain,
+      edgeAuthClient ? null,
+      logout,
+      path,
+      policy,
+      port,
+      service,
+      target,
+    }: let
+      prefix = lib.removeSuffix "/" path;
+      segments = lib.splitString "/" (lib.removePrefix "/" prefix);
+    in
+      assert target == "service" && logout == null || throw "Expected a service route without a logout chain";
+      assert builtins.length registry.domains.${domain} == 1 || throw "A declared service route needs one hostname";
+      assert (builtins.match "/[A-Za-z0-9_./-]+" prefix != null && lib.all (part: !(builtins.elem part ["" "." ".."])) segments)
+      || throw "Expected a literal non-root service route path";
+      assert policy.auth != "edge" || builtins.head segments != "oauth2" || throw "The renderer owns the OAuth2 callback path";
+        mkServiceRoute ({
+            inherit client;
+            serviceName = service;
+            hostGroup = domain;
+            portName = port;
+            path = prefix;
+          }
+          // declaredHttpPolicy edgeAuthClient policy);
+
     # Only the fixed protectedServices profile, not arbitrary HTTP declarations.
     mkProtectedAliasProxy = {
       alias,
@@ -237,7 +298,7 @@ rec {
       profile = without alias ["service" "domain" "port" "client" "edgeAuthClient"];
       protectedProxy =
         if alias ? edgeAuthClient
-        then (withEdgeAuthClient alias.edgeAuthClient).mkEdgeProtectedProxy
+        then (declaredEdgeClient alias.edgeAuthClient).mkEdgeProtectedProxy
         else mkEdgeProtectedProxy;
       proxy = protectedProxy {
         serviceName = alias.service;
@@ -279,7 +340,6 @@ rec {
         })
       || throw "Expected a normalized protected service alias";
       assert registry.domains.${alias.domain} == [hostName] || throw "A protected alias needs one hostname";
-      assert edgeAuthClient == null || !(alias ? edgeAuthClient) || edgeAuthClient == alias.edgeAuthClient || throw "Conflicting edge authentication clients";
       assert !tls || validCa upstreamCaCertificate || throw "A protected alias needs an absolute upstream CA bundle path";
         builtins.deepSeq authRequest (proxy // {inherit authRequest;});
 
@@ -528,6 +588,7 @@ rec {
         mergeServiceAttr
         mkIngressModel
         mkCspServiceProxy
+        mkDeclaredServiceRoute
         mkEdgeAuth
         mkEdgeProtectedHttpsGateway
         mkEdgeProtectedProxy

@@ -297,6 +297,10 @@ checkout, not AZ.
   named client's service listener during normalization. Protected proxies and
   routes also accept an independent `edgeAuthClient` for `oauth2-proxy.http`.
   Callback routes take only that caller, not an application `client`.
+  `mkDeclaredServiceRoute` projects one literal prefix on one host through
+  `mkServiceRoute`. It maps the declared rate, security headers and auth cache
+  policy, leaving OAuth2 callbacks to nginx. Unsupported overrides fail rather
+  than silently reverting to the basic profile.
   [`ingress.clientCalls`](../../lib/stack/ingress-model.nix) projects explicit
   application, stream and auth calls from normalized declarations. Incus
   `planCallAccess` and `forwardRulesForCalls` resolve the same distinct calls

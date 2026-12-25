@@ -1567,6 +1567,27 @@ the callback route (`target = "edge-auth";`). The renderer passes this name to
 `composer.withEdgeAuthClient`, not to the application's `client`. Omit it to
 keep the local OAuth2 proxy.
 
+To serve a declared HTTP path, pass the normalized service route to the
+composer. For example, with `routes.inbox` on the mail host at `/inbox`:
+
+```nix
+let
+  nginx = ab.services.nginx;
+  composer = nginx.ingressComposerFor stack.serviceRegistry;
+  routes = stack.ingress.declarations.http.routes;
+in nginx.renderServers {
+  nginxRoutes.inbox = composer.mkDeclaredServiceRoute routes.inbox;
+}
+```
+
+This serves `/inbox` and `/inbox/…` without stripping the prefix. Use a domain
+group with one host and a literal non-root path. The route uses its named
+service port and rate-limit profile. Set `policy.csp` or `policy.referrer` to
+`"upstream"` to let the application supply that header. With edge auth,
+`policy.authCache = "no-cache";` requests revalidation. nginx already serves
+`/oauth2/`; don't add a callback route. Use the lower-level composer for custom
+matches, upstream overrides, logout chains, body limits or timeouts.
+
 For edge-authenticated aliases on one placement, use relative labels:
 
 ```nix

@@ -174,7 +174,11 @@
       };
       routes = {
         inherit auth;
-        inbox = protectedMail // {path = "/inbox";};
+        inbox = pkgs.lib.recursiveUpdate protectedMail {
+          path = "/inbox";
+          policy.authCache = "no-cache";
+          policy.referrer = "upstream";
+        };
       };
     };
     stream.proxies = let
@@ -310,6 +314,13 @@
   composer = ingressComposerFor ipv6;
   mailProxy = composer.mkProtectedAliasProxy {alias = declared.http.proxies.mail;};
   inherit (declared.http) routes;
+  declaredInbox = composer.mkDeclaredServiceRoute routes.inbox;
+  inboxConfig = nginx.renderServers {nginxRoutes.inbox = declaredInbox;};
+  publicInbox =
+    composer.mkDeclaredServiceRoute
+    (declare {
+      http.routes.inbox = mail // {path = "/inbox";};
+    }).http.routes.inbox;
   edge = composer.withEdgeAuthClient routes.inbox.edgeAuthClient;
   inbox = {
     inherit (routes.inbox) client path;
@@ -511,6 +522,13 @@ in
   assert (composer.mkEdgeAuth null).upstream == "host.containers.internal:4180";
   assert protected.upstreams == proxy.upstreams && protected.authRequest.clientMaxBodySize == "2m";
   assert protected.authRequest.upstream == "[fd42::62]:4180";
+  assert declaredInbox.useUpstreamCsp && declaredInbox.useUpstreamReferrer && declaredInbox.rateLimit == nginx.rateLimitProfiles.web;
+  assert pkgs.lib.hasInfix "location ^~ /inbox/" inboxConfig && pkgs.lib.hasInfix "server 10.10.30.60:8443;" inboxConfig;
+  assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" inboxConfig && pkgs.lib.hasInfix "proxy_pass http://[fd42::62]:4180;" inboxConfig;
+  assert pkgs.lib.hasInfix "no-cache, private" inboxConfig;
+  assert publicInbox.upstreams == declaredInbox.upstreams && !(publicInbox ? authRequest);
+  assert fails (composer.mkDeclaredServiceRoute (routes.inbox // {logout = {};}));
+  assert fails ((composer.withEdgeAuthClient "app").mkDeclaredServiceRoute routes.inbox);
   assert ((composer.withEdgeAuthClient routes.auth.edgeAuthClient).mkOauth2ProxyRoute callback).upstreams == [protected.authRequest.upstream];
   assert fails ((composer.withEdgeAuthClient "app").mkEdgeAuth null);
   assert fails (edge.mkEdgeProtectedRoute (inbox // {timeout.authRequest = null;}));

@@ -530,9 +530,12 @@ implementation. Continue with the next unblocked change.
 163. [x] Require sign-in on an individual declared static mount. Admit the
          OAuth2 caller, project its service call and keep the callback on the
          serving host. Never weaken or override site-wide protection.
-164. [ ] Compose a normalized HTTP service route directly with nginx. Keep
+164. [x] Compose a normalized HTTP service route directly with nginx. Keep
          application and OAuth2 callers independent, apply the route policy and
          reject unsupported overrides rather than dropping them.
+165. [ ] Compose declared whole-host service proxies with the same HTTP policy
+         as path routes. Preserve logging switches and same-host root redirects.
+         Keep the fixed protected-alias profile separate.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -643,17 +646,19 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       keeping upstream 10026. UDP defaulted to 10026. Dedicated TCP skipped
       preread; shared SNI used one fallback and rejected two. Protected aliases
       rendered their own Host and verified TLS name; the HTTP alias used a
-      separate OAuth2 caller. A 308 redirect kept the query on the public mail
-      URL and rejected a variable path. Both splitters kept the help root off
-      the mail host and its `/help/` alias off the help host, sharing one
-      read-only mount. Both required sign-in through the admitted IPv6 listener
-      with their own callback host. Mount-only sign-in kept the root and a
-      sibling public and projected one OAuth2 call. Denied callers, shared
-      site/route policies and duplicate authenticated mounts failed. SPA
-      fallbacks used `/start.html` and `/help/start.html`, with 404 configured
-      for asset misses. The package retained its read-only volume and Nix
-      context. Mixed sources, host paths and variable indexes failed. Both
-      `/help.v1/` and `/help_v1/` survived the split. No build or live traffic.
+      separate OAuth2 caller. Public and protected inbox routes shared the
+      application listener. Only the latter rendered IPv6 OAuth2 and private
+      cache headers. A 308 redirect kept the query on the public mail URL and
+      rejected a variable path. Both splitters kept the help root off the mail
+      host and its `/help/` alias off the help host, sharing one read-only
+      mount. Both required sign-in through the admitted IPv6 listener with their
+      own callback host. Mount-only sign-in kept the root and a sibling public
+      and projected one OAuth2 call. Denied callers, shared site/route policies
+      and duplicate authenticated mounts failed. SPA fallbacks used
+      `/start.html` and `/help/start.html`, with 404 configured for asset
+      misses. The package retained its read-only volume and Nix context. Mixed
+      sources, host paths and variable indexes failed. Both `/help.v1/` and
+      `/help_v1/` survived the split. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave
