@@ -591,6 +591,10 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   the affected bindings by consumer and input name. The trace follows `requires`
   and typed inputs transitively, never `after`. It accepts no `--allow` and does
   not select those consumers for deployment.
+- Impact lists each affected target's service and resource names. Here
+  `selectors["production/site"]` contains `services: ["production/website"]` and
+  `resources: ["production/worker"]`. Only downstream targets with selectors
+  appear in this map. Empty lists and an empty map are omitted.
 - To trace one export within the selection, use
   `az fleet graph --why platform/dns --from-output zone`. A producer doesn't
   consume its own output. If no selected root needs the export, `roots` is

@@ -19,10 +19,11 @@
   assigned by the ordering pass. Inspection and execution share engine and
   workspace defaults. `graph --why ID` follows hard dependencies within the
   ordered selection to identify the roots that need that target.
-  `graph --impact` finds downstream consumers across the full declaration. Both
-  show typed inputs on those paths, never values or grants. Both use the same
-  `--from-output` filter for reads from one producer, not downstream links. A
-  readiness output gates every hard dependent, even one without a matching
+  `graph --impact` finds downstream consumers across the full declaration and
+  shows their scoped selectors using the same projection as `--details`. Both
+  traces show typed inputs on those paths, never values or grants. Both use the
+  same `--from-output` filter for reads from one producer, not downstream links.
+  A readiness output gates every hard dependent, even one without a matching
   input. Selecting the producer itself does not count as consuming an output.
 - Flake plans and the artifact driver share package output selection and store
   path validation. Both implicit `out` and named outputs must carry the selected

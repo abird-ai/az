@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -8,7 +8,7 @@ use serde_json::json;
 use super::execution::{self, Mode, Outcome};
 use super::flake::{Flake, Source};
 use super::manifest::{DeploymentSpec, Implementation};
-use super::{Details, Graph, Impact, InputLinks, SelectionReason};
+use super::{Details, Graph, Impact, InputLinks, SelectionReason, Selectors, selector_ids};
 use crate::fleet::deploy::{GenerationChange, SystemGeneration};
 use crate::fleet::plan::{BlockedPlan, Transition};
 use crate::progress::json_output;
@@ -47,14 +47,6 @@ struct Binding<'a> {
     target: &'a str,
     provider: Option<&'a str>,
     operation: &'static str,
-}
-
-fn selector_ids(target: &str, labels: &BTreeSet<String>) -> impl Iterator<Item = String> {
-    let scope = super::scope(target);
-    labels.iter().map(move |label| match scope {
-        Some(scope) => format!("{scope}/{label}"),
-        None => label.clone(),
-    })
 }
 
 impl DeploymentSpec {
@@ -256,8 +248,7 @@ impl<'a> Graph<'a> {
             let mut details = Details {
                 wave: node.wave,
                 names: BTreeMap::new(),
-                services: selector_ids(node.id, &target.services).collect(),
-                resources: selector_ids(node.id, &target.resources).collect(),
+                selectors: target.selectors(node.id),
                 declared_outputs: &target.outputs,
                 readiness_output: None,
             };
@@ -457,6 +448,15 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
     report(result)
 }
 
+fn print_selectors(selectors: &Selectors) {
+    for service in &selectors.services {
+        println!("  service: {service}");
+    }
+    for resource in &selectors.resources {
+        println!("  resource: {resource}");
+    }
+}
+
 fn print_inputs(links: &InputLinks<'_>, id: &str) {
     if let Some(inputs) = links.get(id) {
         for (name, input) in inputs {
@@ -510,6 +510,9 @@ fn show_impact(impact: Impact<'_>) -> Result<()> {
             "{id}  via {}",
             via.into_iter().collect::<Vec<_>>().join(", ")
         );
+        if let Some(selectors) = impact.selectors.get(id) {
+            print_selectors(selectors);
+        }
         print_inputs(&impact.inputs, id);
     }
     Ok(())
@@ -552,12 +555,7 @@ fn print_graph(graph: Graph<'_>) {
             for (key, value) in details.names {
                 println!("  {key}: {value}");
             }
-            for service in details.services {
-                println!("  service: {service}");
-            }
-            for resource in details.resources {
-                println!("  resource: {resource}");
-            }
+            print_selectors(&details.selectors);
             for (name, kind) in details.declared_outputs {
                 println!("  declares: {name} ({kind})");
             }
@@ -904,6 +902,13 @@ mod tests {
         let graph = spec.graph(&[], None, &[]).unwrap();
         let impact = spec.impact(graph.roots, None).unwrap();
         assert!(impact.inspection_only);
+        assert_eq!(
+            json!(impact)["selectors"],
+            json!({
+                "platform/edge": {"resources": ["platform/gateway"]},
+                "production/www": {"services": ["production/status", "production/website"]}
+            })
+        );
         let downstream = json!(impact.inputs);
         assert_eq!(
             downstream["production/www"]["connection.host"]["output"],
@@ -927,14 +932,16 @@ mod tests {
             })
         );
         // The worker needs the edge to be ready but doesn't use its address.
-        spec.targets
-            .get_mut("production/worker")
-            .unwrap()
-            .requires
-            .insert("platform/edge".into());
+        let worker = spec.targets.get_mut("production/worker").unwrap();
+        worker.requires.insert("platform/edge".into());
+        worker.resources.insert("job".into());
         let roots = spec.graph(&targets, None, &[]).unwrap().roots;
         let address = spec.impact(roots.clone(), Some("address")).unwrap();
         assert_eq!(json!(address)["from_output"], "address");
+        assert_eq!(
+            address.selectors.keys().copied().collect::<Vec<_>>(),
+            ["production/www"]
+        );
         assert_eq!(json!(address.inputs), downstream);
         assert_eq!(
             json!(address.consumers),
@@ -942,6 +949,10 @@ mod tests {
         );
         let ready = spec.impact(roots.clone(), Some("ready")).unwrap();
         assert!(ready.consumers.contains_key("production/worker"));
+        assert_eq!(
+            ready.selectors["production/worker"].resources,
+            ["production/job"]
+        );
         assert!(json!(ready).get("inputs").is_none());
         assert!(spec.impact(roots, Some("unknown")).is_err());
 

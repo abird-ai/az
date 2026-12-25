@@ -151,6 +151,8 @@ struct Impact<'a> {
     // Consumer -> direct predecessors on a path from a root.
     consumers: BTreeMap<&'a str, BTreeSet<&'a str>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    selectors: BTreeMap<&'a str, Selectors>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     inputs: InputLinks<'a>,
 }
 
@@ -207,14 +209,29 @@ struct Details<'a> {
     wave: usize,
     #[serde(flatten)]
     names: BTreeMap<&'static str, &'a str>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    services: Vec<String>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    resources: Vec<String>,
+    #[serde(flatten)]
+    selectors: Selectors,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     declared_outputs: &'a BTreeMap<String, OutputType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     readiness_output: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct Selectors {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    services: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    resources: Vec<String>,
+}
+
+impl manifest::Target {
+    fn selectors(&self, id: &str) -> Selectors {
+        Selectors {
+            services: selector_ids(id, &self.services).collect(),
+            resources: selector_ids(id, &self.resources).collect(),
+        }
+    }
 }
 
 type InputLinks<'a> = BTreeMap<&'a str, BTreeMap<&'a str, Input<'a>>>;
@@ -229,6 +246,14 @@ struct Input<'a> {
 
 fn scope(id: &str) -> Option<&str> {
     id.split_once('/').map(|(scope, _)| scope)
+}
+
+fn selector_ids(target: &str, labels: &BTreeSet<String>) -> impl Iterator<Item = String> {
+    let scope = scope(target);
+    labels.iter().map(move |label| match scope {
+        Some(scope) => format!("{scope}/{label}"),
+        None => label.clone(),
+    })
 }
 
 fn skipped(host: &Host) -> bool {
@@ -457,8 +482,13 @@ impl DeploymentSpec {
             }
         }
         let mut inputs = InputLinks::new();
+        let mut selectors = BTreeMap::new();
         for (&id, via) in &consumers {
-            for (key, input) in self.typed_inputs(&self.targets[id]) {
+            let target = &self.targets[id];
+            if !target.services.is_empty() || !target.resources.is_empty() {
+                selectors.insert(id, target.selectors(id));
+            }
+            for (key, input) in self.typed_inputs(target) {
                 if via.contains(input.from) && filter.is_none_or(|f| f.includes(input)) {
                     inputs.entry(id).or_default().insert(key, input);
                 }
@@ -469,6 +499,7 @@ impl DeploymentSpec {
             roots,
             from_output,
             consumers,
+            selectors,
             inputs,
         })
     }

@@ -292,9 +292,12 @@ implementation. Continue with the next unblocked change.
 83. [x] Let S3 consumers require a transport scheme on their own grant. Reject
         mismatches without rewriting endpoints or changing existing private HTTP
         declarations.
-84. [ ] Show affected service and resource selectors in `graph --impact`. Use
+84. [x] Show affected service and resource selectors in `graph --impact`. Use
         the downstream targets' scopes and honor output filters without
         selecting consumers for deployment.
+85. [ ] Explain unavailable generation comparisons in saved-status plans.
+        Distinguish a missing host row, a reported unavailable host and a
+        missing persistent profile without echoing report diagnostics.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -335,13 +338,13 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       selected `after` edges. Selection explanations named the source of
       `connection.host` and omitted inputs for a self-selected root. A mixed
       `requires`/`after` cycle excluded a blocked consumer. Both traces
-      distinguished the host address input from a readiness gate. Output-scoped
-      explanations excluded producer self-selection and unselected consumers.
-      Nix-only previews showed readiness declarations and waves on request, kept
-      host references unresolved and rejected NixOS exports. A saved host
-      blocker crossed a package and an unplanned Terraform root without
-      replacing the consumer's generation facts. No package build, CLI or
-      provider invocation.
+      distinguished the host address input from a readiness gate. Impact showed
+      scoped selectors only for affected consumers. Output-scoped explanations
+      excluded producer self-selection and unselected consumers. Nix-only
+      previews showed readiness declarations and waves on request, kept host
+      references unresolved and rejected NixOS exports. A saved host blocker
+      crossed a package and an unplanned Terraform root without replacing the
+      consumer's generation facts. No package build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. Gateways
       saw all published mounts, none for a URL. A public root requirement
       accepted a protected mount but rejected a bare URL or protected root.
