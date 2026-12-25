@@ -553,14 +553,14 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   stack. Here only `production/site` is a root. The platform stack declares no
   roots, so DNS remains a check-only import. If no stack declares roots, AZ
   stops rather than selecting project defaults or all targets. Use this
-  graph-only option with `--why` or `--impact` too, but not with another root
-  selector or `--allow`.
+  graph-only option with `--why`, `--impact` or `--dot` too, but not with
+  another root selector or `--allow`.
 - `az fleet graph --provider edge --impact` traces consumers of every target
   declaring `provider = "edge"` across all stacks, even targets without service
   or resource bindings. Here the only matching root is `production/site`. Repeat
-  `--provider` to combine labels. Each must match exactly. Use with `--details`,
-  `--why` or `--impact`, not other root selectors or `--allow`. This is a
-  graph-only label lookup, not a provider query or execution grant.
+  `--provider` to combine labels. Each must match exactly. Don't mix provider
+  labels with other root selectors or `--allow`. This is a graph-only label
+  lookup, not a provider query or execution grant.
 - Repeat or combine `--service` and `--resource` with exact scoped names. Every
   name must match its kind. Don't mix these with `--target`, `--stack` or
   `--host`. Here `--service production/website --resource production/worker`
@@ -572,6 +572,12 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   already selected targets. Each appears once, in dependency waves with ID
   tie-breaking. Imports and their dependencies are `check_only` unless also
   selected through their own scope. No view grants write access.
+- `az fleet graph --all-stacks --dot` writes Graphviz DOT to stdout. Filled
+  boxes are roots; dashed boxes are check-only imports. Arrows point from
+  consumers to prerequisites. Solid arrows mean `requires` or an input; dashed
+  arrows mean `after` alone. AZ doesn't invoke Graphviz or export connection
+  values. Use any graph selector, but not `--json`, `--details`, `--why`,
+  `--impact` or `--allow`.
 - If ordering fails, AZ lists all blocked targets and shows one closed cycle.
   Each arrow points to a prerequisite, including a selected `after` target.
 - Use `graph --details` before choosing grants. Each selected target's JSON

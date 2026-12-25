@@ -507,9 +507,12 @@ implementation. Continue with the next unblocked change.
 155. [x] Show which selected roots need each prerequisite in graph and flake
          plan details. Follow hard dependencies across stacks, not ordering
          edges. Keep this separate from the full downstream impact trace.
-156. [ ] Export the selected graph as Graphviz DOT for dependency review.
+156. [x] Export the selected graph as Graphviz DOT for dependency review.
          Distinguish roots, imports, hard dependencies and ordering-only links
          without exporting connection values or invoking a renderer.
+157. [ ] Serve declared static files under existing domain paths without a
+         separate root hostname. Keep optional sign-in and the read-only mount
+         on those paths without publishing a standalone site.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -557,7 +560,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       foreign or switched paths. Provider selection included unbound targets
       across stacks and rejected unknown labels and grants. All-stack inspection
       traced a shared prerequisite to both roots and rejected an empty union
-      despite project defaults. No package build, CLI or provider invocation.
+      despite project defaults. DOT distinguished imports and ordering links,
+      and emitted one edge for a prerequisite also listed in `after`. No package
+      build, CLI, Graphviz or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
       matching bucket grant requirement preserved the graph; either a different
       identity or policy failed. Routing and DNS rejected mismatched grants

@@ -1,4 +1,5 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -167,6 +168,9 @@ enum Inspection {
         /// Inspect every target with this exact provider label across stacks. Repeat for more labels.
         #[arg(long, value_name = "LABEL", conflicts_with_all = ["allow", "stack", "target", "resource", "service"])]
         provider: Vec<String>,
+        /// Write the selected dependency graph as Graphviz DOT instead of text or JSON.
+        #[arg(long, conflicts_with_all = ["why", "impact", "details", "allow"])]
+        dot: bool,
         /// Explain which roots selected this exact target and through which dependencies.
         #[arg(long, value_name = "ID", group = "trace", conflicts_with_all = ["allow", "impact", "details"])]
         why: Option<String>,
@@ -273,6 +277,36 @@ impl Execution {
 }
 
 impl<'a> Graph<'a> {
+    fn write_dot(&self, spec: &DeploymentSpec, mut out: impl io::Write) -> io::Result<()> {
+        writeln!(out, "digraph deployment {{")?;
+        writeln!(out, "  rankdir=LR;")?;
+        writeln!(out, "  node [shape=box];")?;
+        for node in &self.targets {
+            let id = node.id;
+            let style = match node.selection {
+                "root" => r#"style="rounded,filled", fillcolor=lightblue"#,
+                "check_only" => r#"style="rounded,dashed""#,
+                _ => "style=rounded",
+            };
+            // All sources normalize scoped IDs. DOT's \N uses the quoted ID as the label.
+            writeln!(
+                out,
+                r#"  {id:?} [label="\N\n{} ({})", {style}];"#,
+                node.kind, node.selection
+            )?;
+            let hard: BTreeSet<_> = spec.targets[id].hard_edges().map(String::as_str).collect();
+            for dep in &hard {
+                writeln!(out, "  {id:?} -> {dep:?};")?;
+            }
+            for dep in &node.after {
+                if !hard.contains(dep) {
+                    writeln!(out, r#"  {id:?} -> {dep:?} [style=dashed, label="after"];"#)?;
+                }
+            }
+        }
+        writeln!(out, "}}")
+    }
+
     fn add_details(&mut self, spec: &'a DeploymentSpec) -> Result<()> {
         let mut check_only = DependencyLinks::new();
         let mut required_by_roots = DependencyLinks::new();
@@ -454,11 +488,15 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
             mut roots,
             all_stacks,
             provider,
+            dot,
             why,
             impact,
             from_output,
             details,
         } => {
+            if dot && json_output() {
+                bail!("--dot cannot be combined with --json");
+            }
             let spec = input.load(nix)?;
             if all_stacks {
                 roots.target = spec.all_stack_roots()?;
@@ -468,6 +506,11 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
                 roots.resolve(&spec)?;
             }
             let mut graph = spec.graph(&roots.target, roots.stack.as_deref(), &roots.allow)?;
+            if dot {
+                return graph
+                    .write_dot(&spec, io::stdout().lock())
+                    .context("write graph as DOT");
+            }
             let outputs = from_output.iter().map(String::as_str).collect();
             if let Some(id) = why {
                 return show_reason(graph.why(&spec, &id, outputs)?);
@@ -950,6 +993,16 @@ mod tests {
             .extend(["platform/dns", "production/docs"].map(str::to_owned));
         let roots = ["production/www", "production/docs", "production/worker"].map(str::to_owned);
         let mut graph = spec.graph(&roots, None, &[]).unwrap();
+        let mut dot = Vec::new();
+        graph.write_dot(&spec, &mut dot).unwrap();
+        let dot = String::from_utf8(dot).unwrap();
+        assert!(dot.contains("nixos (root)") && dot.contains("terraform (check_only)"));
+        assert!(dot.contains(r#""production/www" -> "platform/edge";"#));
+        assert!(dot.contains(r#""platform/edge" -> "production/docs" [style=dashed"#));
+        assert_eq!(
+            dot.matches(r#""platform/edge" -> "platform/dns""#).count(),
+            1
+        );
         let plain = json!(graph.targets[2]);
         assert!(plain.get("details").is_none() && plain.get("wave").is_none());
         graph.add_details(&spec).unwrap();

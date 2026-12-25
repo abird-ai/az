@@ -16,6 +16,9 @@
   empty union before project or inventory defaults can apply. `graph --provider`
   matches exact labels on targets, not through bindings. Both are
   inspection-only selectors. Reject unknown labels, mixed selectors and grants.
+  `graph --dot` writes only selected IDs, target kinds, selection roles and
+  dependency edges. Hard edges supersede duplicate ordering links. No external
+  renderer or execution data.
 - `graph --details` and `plan --flake DIR --details` share the same projection,
   including unplanned roots in mixed previews. Both use the scoped service and
   resource names from `bindings` and show declared output types and the
