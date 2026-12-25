@@ -1489,10 +1489,21 @@ assets still return 404. Root fallback skips reserved paths such as `/api` and
 `/oauth2`.
 
 The site adds no access policy by default. To require sign-in on the root and
-every mount, set `edgeAuthClient = "edge";` on `help`. The registry must admit
-`edge` to `oauth2-proxy.http`. Each host keeps its own HTTPS callback. The site
-adds only the authentication call to `ingress.clientCalls`, not a backend
-service.
+every mount, set `edgeAuthClient = "edge";` on `help`. To protect only `/help/`
+on the mail hosts, put it on that route **instead**:
+
+```nix
+routes = [{ domain = "mail"; path = "/help"; edgeAuthClient = "edge"; }];
+```
+
+**A protected URL doesn't protect files served through public aliases.** In this
+example the same files remain public at `help.example.test`. Use site-wide
+sign-in to cover every URL. Don't combine site and route callers or repeat a
+host and path when using route sign-in.
+
+The registry must admit `edge` to `oauth2-proxy.http`. Each host keeps its own
+HTTPS callback. The site adds only the authentication call to
+`ingress.clientCalls`, not a backend service.
 
 Pass the same sites to the renderer and the read-only volume override:
 
@@ -1510,8 +1521,8 @@ in {
 To render mail separately, select the mail hosts with
 `ab.stack.ingress.splitByServerNames` or `nginx.splitByServerNames` before
 rendering. Only the `/help/` mount goes to `matched`. The help root stays in
-`rest`. Both use the same directory and access policy. A site's root hostnames
-always move together.
+`rest`. Both use the same directory. Each mount keeps its sign-in policy. A
+site's root hostnames always move together.
 
 For TCP and UDP, pass the normalized declarations to the package-bound nginx
 library:

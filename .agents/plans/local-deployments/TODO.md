@@ -527,9 +527,12 @@ implementation. Continue with the next unblocked change.
 162. [x] Export `graph --why` and `--impact` traces as DOT. Show only the
          relevant hard links, including links between selected producers.
          Respect output filters without changing text or JSON traces.
-163. [ ] Require sign-in on an individual declared static mount. Admit the
+163. [x] Require sign-in on an individual declared static mount. Admit the
          OAuth2 caller, project its service call and keep the callback on the
          serving host. Never weaken or override site-wide protection.
+164. [ ] Compose a normalized HTTP service route directly with nginx. Keep
+         application and OAuth2 callers independent, apply the route policy and
+         reject unsupported overrides rather than dropping them.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -644,11 +647,13 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       URL and rejected a variable path. Both splitters kept the help root off
       the mail host and its `/help/` alias off the help host, sharing one
       read-only mount. Both required sign-in through the admitted IPv6 listener
-      with their own callback host. Root and package-backed mount rendered SPA
-      fallbacks to `/start.html` and `/help/start.html`, with 404 for missing
-      assets. The mount retained the read-only volume and Nix context. Mixed
-      sources, host paths and variable indexes failed. Both `/help.v1/` and
-      `/help_v1/` survived the split. No build or live traffic.
+      with their own callback host. Mount-only sign-in kept the root and a
+      sibling public and projected one OAuth2 call. Denied callers, shared
+      site/route policies and duplicate authenticated mounts failed. SPA
+      fallbacks used `/start.html` and `/help/start.html`, with 404 configured
+      for asset misses. The package retained its read-only volume and Nix
+      context. Mixed sources, host paths and variable indexes failed. Both
+      `/help.v1/` and `/help_v1/` survived the split. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

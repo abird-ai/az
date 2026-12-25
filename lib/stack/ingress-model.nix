@@ -41,7 +41,8 @@
   # Only normalized declarations with explicit callers imply service calls.
   clientCalls = declarations: let
     http = builtins.attrValues declarations.http.proxies ++ builtins.attrValues declarations.http.routes;
-    authSources = http ++ builtins.attrValues (declarations.http.staticSites or {});
+    sites = builtins.attrValues (declarations.http.staticSites or {});
+    authSources = http ++ sites ++ builtins.concatMap (site: site.routes or []) sites;
     upstream = entry: {
       inherit (entry) client service;
       portName = entry.port;

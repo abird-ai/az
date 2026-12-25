@@ -205,6 +205,25 @@
   mountedSites = nginx.staticSitesFromDeclarations ipv6 mounted.http.staticSites;
   mountedConfig = nginx.renderServers {staticSites = mountedSites;};
   staticCalls = ab.stack.ingress.clientCalls mounted;
+  helpWithLogin = client: {
+    inherit (declared.http.staticSites.help) file hostNames;
+    routes = [
+      {
+        domain = "mail";
+        path = "/help";
+        edgeAuthClient = client;
+      }
+      {
+        domain = "legacy";
+        path = "/help";
+      }
+    ];
+  };
+  selective = declare {http.staticSites.help = helpWithLogin "native";};
+  selectiveSplit = ab.stack.ingress.splitByServerNames base.domains.mail {
+    http.staticSites = nginx.staticSitesFromDeclarations ipv6 selective.http.staticSites;
+  };
+  loginConfig = nginx.renderer.http {ingress = selectiveSplit.matched;};
   split = ab.stack.ingress.splitByServerNames base.domains.mail {
     http = {
       inherit staticSites;
@@ -427,6 +446,18 @@ in
     }
   ];
   assert fails (declare {http.staticSites.help = declared.http.staticSites.help // {edgeAuthClient = "denied";};});
+  assert ab.stack.ingress.clientCalls selective == staticCalls;
+  assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" loginConfig && pkgs.lib.hasInfix "proxy_set_header Host mail.example.test;" loginConfig;
+  assert !(pkgs.lib.hasInfix "auth_request /oauth2/auth;" (nginx.renderer.http {ingress = selectiveSplit.rest;}));
+  assert fails (declare {http.staticSites.help = helpWithLogin "denied";});
+  assert fails (declare {http.staticSites.help = helpWithLogin "native" // {edgeAuthClient = "native";};});
+  assert fails (nginx.staticSitesFromDeclarations ipv6 {
+    help =
+      selective.http.staticSites.help
+      // {
+        routes = declared.http.staticSites.help.routes ++ selective.http.staticSites.help.routes;
+      };
+  });
   assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" httpConfig && pkgs.lib.hasInfix "proxy_set_header Host help.example.test;" httpConfig;
   assert mountedConfig == nginx.renderServers {staticSites = helpSplit.rest.staticSites;};
   assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" mountedConfig;

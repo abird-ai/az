@@ -12,7 +12,7 @@
   streamProxyFields = ["client" "domain" "listenPort" "port" "portOnly" "protocol" "service"];
   staticSiteFields = ["domain" "edgeAuthClient" "file" "files" "hostNames" "index" "root" "routes" "singlePageApp"];
   staticFileFields = ["content" "path"];
-  staticRouteFields = ["domain" "path"];
+  staticRouteFields = ["domain" "edgeAuthClient" "path"];
   httpRedirectFields = ["domain" "status" "to"];
   httpRedirectTargetFields = ["path" "service"];
   policyFields = ["auth" "authBodyLimit" "authCache" "csp" "rateLimit" "referrer"];
@@ -257,13 +257,14 @@
     assert require (builtins.isString (file.content or null)) "static site ${name} file content must be a string"; {
       inherit (file) content path;
     };
-  normalizeStaticRoute = name: route:
+  normalizeStaticRoute = name: site: route:
     assert require (builtins.isAttrs route) "static site ${name} route must be an attribute set";
     assert requireOnly staticRouteFields route "static site ${name} route";
     assert require (validDomain (route.domain or null)) "static site ${name} route references an unknown domain group";
-    assert require (isPath (route.path or null) && route.path != "/") "static site ${name} route path must be a non-root absolute path"; {
-      inherit (route) domain path;
-    };
+    assert require (isPath (route.path or null) && route.path != "/") "static site ${name} route path must be a non-root absolute path";
+    assert require (!(site ? edgeAuthClient && route ? edgeAuthClient)) "static site ${name} cannot combine site and route edgeAuthClient";
+      {inherit (route) domain path;}
+      // normalizeEdgeAuthClient "static site ${name} route" route true;
   normalizeStaticSource = name: declaration: let
     sources = builtins.filter (field: builtins.hasAttr field declaration) ["root" "file" "files"];
   in
@@ -312,7 +313,7 @@
         )
         // (
           if declaration ? routes
-          then {routes = map (normalizeStaticRoute name) routes;}
+          then {routes = map (normalizeStaticRoute name declaration) routes;}
           else {}
         )
         // normalizeEdgeAuthClient "static site ${name}" declaration true;
