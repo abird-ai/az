@@ -282,6 +282,11 @@
         else {}
       )
       // (
+        if hostRoute && source.siteRoutes != {}
+        then {inherit (source) siteRoutes;}
+        else {}
+      )
+      // (
         if source.listener || (hostRoute && grant ? endpoint)
         then {inherit (grant) endpoint;}
         else if grant ? postgres

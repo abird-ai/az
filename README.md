@@ -1188,9 +1188,12 @@ gateway or route. The published mount must have that exact key, match mode
 prefix doesn't count. A URL string still works as `websiteOrigin.origin` when
 neither check is requested.
 
-For a protected site, `config.deploymentBindings."production/edge".manual`
-reports `sitePolicy` separately from the route grant's `policy`. This checks
-declarations, not live authentication.
+Inspect `config.deploymentBindings."production/edge".manual` for the whole-site
+`sitePolicy` (when protected) and the route grant's separate `policy`. If the
+origin publishes mounts, `siteRoutes` lists every path with its `match` and
+effective `policy`, not just those in `requiredRoutes`. A null mount policy
+means public. A URL alone supplies no mount information. These declarations
+don't verify live authentication.
 
 The edge separately grants `publish` for that hostname in the declared zone. The
 fold rejects a missing or remapped claim. For independent aliases, use

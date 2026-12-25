@@ -149,8 +149,9 @@ checkout, not AZ.
   gateway's `requiredPolicy` matches only the origin's whole-site policy.
   `requiredRoutes` compares published mount keys, modes and effective policies
   without resolving URLs. Neither check uses the route grant's `policy`.
-  `ab.stack.deployment.cloudflareState` projects Worker and R2 module keys
-  without exporting provider values.
+  Resolved bindings retain all published mounts in `siteRoutes` when nonempty,
+  not backend or identity configuration. `ab.stack.deployment.cloudflareState`
+  projects Worker and R2 module keys without exporting provider values.
 
 ### Host identity
 

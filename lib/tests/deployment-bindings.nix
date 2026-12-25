@@ -305,6 +305,7 @@
             sites.manual = {
               access.policy = "staff";
               routes."/search".backend = "search";
+              routes."/lookup".backend = "search";
               origin = "https://www.example.test";
               root = pkgs.emptyDirectory;
             };
@@ -358,7 +359,8 @@
           };
         };
     };
-  hostChain = (fold viaHost platform).deployment;
+  urlOnly = fold viaHost platform;
+  hostChain = urlOnly.deployment;
   chain = hostChain.stacks.production.targets;
   staffRoute = origin:
     pkgs.lib.recursiveUpdate viaHost {
@@ -658,6 +660,8 @@ in
   assert !(builtins.tryEval (protected (manualHosts // {client = "backup";})).guide).success;
   assert !(builtins.tryEval (protected (manualHosts // {policy.auth = null;}))).success;
   assert routed.deployment == hostChain;
+  assert !(urlOnly.deploymentBindings."production/edge".site ? siteRoutes);
+  assert routed.deploymentBindings."production/edge".site.siteRoutes == manual.routes;
   assert routed.deploymentBindings."production/edge".site.sitePolicy == "staff";
   assert routed.deploymentBindings."production/edge".site.policy == "tls";
   assert rejects (staffRoute (manual // {policy = null;})) platform;

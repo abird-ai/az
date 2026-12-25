@@ -215,9 +215,12 @@ implementation. Continue with the next unblocked change.
 56. [x] Let an S3 binding request a narrower key prefix within its grant. Match
         complete path segments and keep the granted prefix when omitted. No
         provider changes, credentials or migration.
-57. [ ] Show the published mount paths, match modes and effective policies on
+57. [x] Show the published mount paths, match modes and effective policies on
         resolved website route bindings. Keep them separate from the whole-site
         policy and routing grant, with no backend details or changes to v1.
+58. [ ] Reject host origins whose effective mount policies contradict a
+        protected whole-site policy, even on mounts the gateway did not name.
+        Keep protected mounts on public sites valid.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -261,10 +264,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       intact. No package build, CLI or provider invocation.
 - [x] Offline `extraction` and `deployment-bindings` evaluation and Nix lint
       passed. A gateway accepted an inherited mount policy and rejected missing,
-      public and differently matched mounts. A protected mount did not satisfy
-      whole-site access. A private listener required a connect grant and an
-      endpoint. Bare IPv6 survived the fold; a bracketed host-port pair, a
-      prefix and malformed compression failed. Only the dependency reached v1;
+      public and differently matched mounts. Inspection showed unrequested
+      mounts too, but no mount map for a URL-only origin. A protected mount did
+      not satisfy whole-site access. A private listener required a connect grant
+      and an endpoint. Bare IPv6 survived the fold; a bracketed host-port pair,
+      a prefix and malformed compression failed. Only the dependency reached v1;
       SSH settings stayed intact. Protected aliases shared an admitted listener
       and rejected a denied caller and policy override. Lists kept `http`.
 - [x] Offline service-client, AI projection, extraction and component-boundary
