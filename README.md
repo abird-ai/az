@@ -1027,6 +1027,12 @@ access. The edge separately grants `publish` for that hostname in the declared
 zone. The fold rejects a missing or remapped claim. For independent aliases, use
 `httpsRoute` and a separate `public-hostname` offer instead.
 
+For a **NixOS edge** in front of the NixOS proxy, omit `output` from
+`httpsGateway`. Keep the same bindings and grants. The edge requires the proxy
+and DNS requires the edge. Neither dependency adds a runtime input or changes
+the host connection. A Terraform edge still needs its string output and
+readiness check.
+
 A public CNAME must be below its zone. Two zones cannot claim the same alias,
 even if one is a child of the other. These checks are inspection-only; they do
 not verify live delegation or record ownership.

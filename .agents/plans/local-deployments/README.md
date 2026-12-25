@@ -92,8 +92,9 @@ library, package names and consumer checkout contract stable.
 - Explain which hard prerequisites block a cold plan. An ordering edge isn't a
   readiness check. Don't plan a consumer against missing or stale inputs.
 - Keep a public CNAME exclusive across parent and delegated zones. Pair HTTPS
-  and DNS claims only for a same-domain gateway; preserve explicit aliases. Do
-  not infer live DNS authority.
+  and DNS claims only for a same-domain gateway; preserve explicit aliases. Host
+  gateways use activation dependencies, not synthetic Terraform outputs. Do not
+  infer live DNS authority.
 - Test cutover and rollback on an isolated agent with synthetic units and real
   temporary data. Cache job outcomes, not authorization. Keep the failed
   provider isolated during recovery. Confirm the service state, not just the

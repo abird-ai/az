@@ -309,18 +309,38 @@
       };
     };
   };
-  gateway = httpsGateway {
+  gateway = {
     inherit domain;
     origin = "manual";
     provider = "hosts";
-    output = "hostname";
     grants = publishGrants;
   };
+  terraformGateway = httpsGateway (gateway // {output = "hostname";});
   viaProxy = override {
     proxy = proxy;
-    edge.bindings.site = gateway.route;
-    edge.provides.gateway = gateway.hostname;
+    edge.bindings.site = terraformGateway.route;
+    edge.provides.gateway = terraformGateway.hostname;
   };
+  # Move only the gateway. The proxy, grants and DNS consumer stay unchanged.
+  hostGateway = httpsGateway gateway;
+  viaHost =
+    viaProxy
+    // {
+      targets =
+        viaProxy.targets
+        // {
+          edge = {
+            type = "nixos";
+            configuration = "edge";
+            connection.host = "edge";
+            provider = "gateway";
+            bindings.site = hostGateway.route;
+            provides.gateway = hostGateway.hostname;
+          };
+        };
+    };
+  hostChain = (fold viaHost platform).deployment;
+  chain = hostChain.stacks.production.targets;
   hostGraph = (fold viaProxy platform).deployment;
   changeRoute = fields: pkgs.lib.recursiveUpdate viaProxy {targets.edge.bindings.site = fields;};
   # The backup consumer needs the registry's authorized endpoint and the
@@ -498,6 +518,10 @@ in
   assert rejects (override {worker = pkgs.lib.recursiveUpdate (worker "compute") {bindings."connection.host".kind = "bucket";};})
   (pkgs.lib.recursiveUpdate machines {machine.provides.worker.kind = "bucket";});
   assert !(hostGraph.stacks.production.targets.edge ? inputs);
+  assert hostChain.inspectionOnly && chain.edge.connection == viaHost.targets.edge.connection;
+  assert chain.edge.requires == ["production/proxy"] && !(chain.edge ? inputs);
+  assert chain.dns.requires == ["production/edge"] && !(chain.dns ? inputs);
+  assert rejects (pkgs.lib.recursiveUpdate viaHost {targets.proxy.provides.manual.requiredClaim = null;}) platform;
   assert "s3:${archive.scheme}://${archive.endpoint.host}:${toString archive.endpoint.port}/${archive.bucket}/${archive.prefix}"
   == "s3:http://10.10.1.40:3900/controller-backups/controller-prod";
   assert archived.deployment.stacks.production.targets.proxy.connection == proxy.connection;

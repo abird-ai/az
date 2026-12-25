@@ -128,7 +128,7 @@
         && label (owner.target.readiness or null)
         && owner.target.outputs.${owner.target.readiness} or null == "bool"
       )) "${id}: expected a Terraform string output and boolean readiness"; {
-      inherit native operations output provider requiredClaim s3;
+      inherit host native operations output provider requiredClaim s3;
       kind = declaration.kind;
       owner =
         if managed
@@ -169,6 +169,16 @@
     grant = source.operations.${operation}.${consumer} or null;
     objectStore = (source.s3 or null) != null;
     host = target.type or null == "nixos";
+    # A host route adds an activation dependency, never a runtime input.
+    hostRoute = let
+      name = builtins.match "https:([a-z0-9.-]+)/" source.requiredClaim;
+    in
+      source.host
+      && kind == "https-origin"
+      && operation == "route"
+      && source.requiredClaim != null
+      && name != null
+      && validation.isDnsName (builtins.head name);
   in
     assert require (builtins.isAttrs binding) "${context}: expected a binding";
     assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs"] binding context;
@@ -187,7 +197,7 @@
       require (host && kind == "host-address" && operation == "resolve" && source.output != null) "${context}: expected a managed connection.host address"
       && require (!(target.connection or {} ? host)) "${context}: binding shadows a connection host"
     else
-      require (!host || objectStore) "${context}: unsupported NixOS binding"
+      require (!host || objectStore || hostRoute) "${context}: unsupported NixOS binding"
       && require (!(target.inputs or {} ? ${input})) "${context}: binding shadows an input";
       {
         inherit kind operation;

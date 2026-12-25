@@ -120,7 +120,8 @@ checkout, not AZ.
   addresses stay in `config.deploymentStateOwners`, not CLI inputs.
   [HTTPS gateways](../../README.md#route-a-host-backed-website) pair a route
   binding and a hostname offer for one domain. Origin and DNS grants stay
-  independent. Both use the fold's existing claim checks.
+  independent. A NixOS gateway accepts only a granted, canonical HTTPS route
+  from another NixOS owner. Both host dependencies use `requires`, not inputs.
   `ab.stack.deployment.cloudflareState` projects Worker and R2 module keys
   without exporting provider values.
 

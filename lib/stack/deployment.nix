@@ -103,18 +103,23 @@ in {
     domain,
     origin,
     provider,
-    output,
+    output ? null,
     grants,
   }: let
     alias = cname domain;
   in {
     route = httpsRoute {inherit domain origin provider;};
-    hostname = {
-      inherit output;
-      inherit (alias) kind;
-      requiredClaim = alias.claim;
-      operations.publish = grants;
-    };
+    hostname =
+      {
+        inherit (alias) kind;
+        requiredClaim = alias.claim;
+        operations.publish = grants;
+      }
+      // (
+        if output == null
+        then {}
+        else {inherit output;}
+      );
   };
 
   # Public CNAME only. An address or private listener is not a public hostname.
