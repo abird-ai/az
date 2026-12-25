@@ -30,7 +30,7 @@
 in {
   inherit (schema) options siteOptions routeOptions backendOptions;
   inherit aliasesFor resolve connectionsModule;
-  backendForClient = import ../support/backend-for-client.nix;
+  inherit (import ../support/backend-for-client.nix) backendForBinding backendForClient;
   instances = instances // {module = import ./instance-module.nix {inherit lib instances connectionsModule;};};
   module = import ./module.nix {inherit lib resolve schema support requestPolicy;};
   requestBindings = requestPolicy.bindings;

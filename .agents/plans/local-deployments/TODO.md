@@ -378,9 +378,12 @@ implementation. Continue with the next unblocked change.
 112. [x] Distinguish explicit `requires` links from typed inputs in
          `graph --why` and `--impact`. Show both reasons when they share a link
          and respect output filters and readiness gates.
-113. [ ] Let website backends use a resolved private listener binding without
+113. [x] Let website backends use a resolved private listener binding without
          repeating registry selection. Retain the publisher's HTTP and access
          settings. A public route grant is not a private connection grant.
+114. [ ] Show which declared grants have no matching direct binding. Group by
+         resource and operation, naming only consumers. Do not infer live use,
+         change grants or add grant data to the execution graph.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -441,18 +444,20 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       policies. A public mount requirement rejected a protected mount.
       Unrequested mounts could not weaken site protection. A gateway requiring a
       listener rejected a route grant without one. Private grants kept bare IPv6
-      outside v1 and preserved SSH. S3 URLs used the granted IPv4 or bracketed
-      IPv6 endpoint. Requiring the offered bucket and region preserved the graph
-      and narrower prefix; either mismatch failed. Protected aliases kept the
-      admitted port and used their own domains for HTTPS. Invalid protocols,
-      addresses, missing grants and policy overrides failed. State and address
-      resolved the Worker and R2 resource names without changing the graph or
-      reading live state. Conflicts named the targets or resources. Repeating an
-      address within one resource failed; reuse in a different state passed.
-      Direct consumers included the external zone binding and all DNS aliases,
-      not an unused website grant. Claim lookup identified the edge route and
-      the delegated zone's DNS binding. Graph-only reads named both bindings on
-      exact claim and cross-zone CNAME conflicts.
+      outside v1 and preserved SSH. A website backend used the bound IPv6
+      listener, retained origin and policy, and rejected a public route grant.
+      S3 URLs used the granted IPv4 or bracketed IPv6 endpoint. Requiring the
+      offered bucket and region preserved the graph and narrower prefix; either
+      mismatch failed. Protected aliases kept the admitted port and used their
+      own domains for HTTPS. Invalid protocols, addresses, missing grants and
+      policy overrides failed. State and address resolved the Worker and R2
+      resource names without changing the graph or reading live state. Conflicts
+      named the targets or resources. Repeating an address within one resource
+      failed; reuse in a different state passed. Direct consumers included the
+      external zone binding and all DNS aliases, not an unused website grant.
+      Claim lookup identified the edge route and the delegated zone's DNS
+      binding. Graph-only reads named both bindings on exact claim and
+      cross-zone CNAME conflicts.
 - [x] Offline service-client, AI projection, inference and module, extraction
       and component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. Logout kept its public redirect.

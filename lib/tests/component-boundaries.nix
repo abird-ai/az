@@ -965,7 +965,7 @@ in
   assert servicesAb.services.analytics.adapters.umami.compose == services.analytics.umami.compose;
   assert servicesAb.services.analytics.adapters.umami.launcher == services.analytics.umami.launcher;
   assert builtins.attrNames servicesAb.services.analytics == ["adapters" "checks" "dashboardIndex" "endpoint" "instancesModule" "maintenance" "namedEndpoints" "options" "resolveEvents" "resolveImports" "resolveInstances" "resolveWebsiteAttachments"];
-  assert builtins.attrNames servicesAb.services.websites == ["aliasesFor" "backendForClient" "backendOptions" "connectionsModule" "instances" "module" "options" "requestBindings" "resolve" "routeOptions" "siteOptions"];
+  assert builtins.attrNames servicesAb.services.websites == ["aliasesFor" "backendForBinding" "backendForClient" "backendOptions" "connectionsModule" "instances" "module" "options" "requestBindings" "resolve" "routeOptions" "siteOptions"];
   assert builtins.attrNames servicesAb.services.websites.instances == ["mk" "module" "options" "resolve" "select" "serve"];
   assert builtins.attrNames servicesAb.services.uauth == ["check" "module"];
   assert !(servicesAb.services.nginx ? hosting);

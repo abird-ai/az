@@ -444,6 +444,17 @@
   private = fold (privateSite {"production/edge" = connect;}) {};
   privateAt = host: privateSite {"production/edge" = pkgs.lib.recursiveUpdate connect {endpoint.host = host;};};
   privateV6 = fold (privateAt "fd42::20") {};
+  ownerBackend =
+    hosted.providers.backends.search
+    // {
+      inherit (manual) origin;
+      requiredPolicy = manual.policy;
+    };
+  boundBackend = binding:
+    websites.backendForBinding {
+      inherit binding;
+      backend = ownerBackend;
+    };
   routed = fold (viaListener "edge") platform;
   hostGraph = (fold viaProxy platform).deployment;
   changeRoute = fields: pkgs.lib.recursiveUpdate viaProxy {targets.edge.bindings.site = fields;};
@@ -771,6 +782,8 @@ in
   assert private.deploymentBindings."production/edge".manual.endpoint == connect.endpoint;
   assert privateV6.deployment == private.deployment;
   assert privateV6.deploymentBindings."production/edge".manual.endpoint == connect.endpoint // {host = "fd42::20";};
+  assert boundBackend privateV6.deploymentBindings."production/edge".manual == ownerBackend // {upstreams = ["[fd42::20]:8443"];};
+  assert !(builtins.tryEval (boundBackend routed.deploymentBindings."production/edge".site)).success;
   assert builtins.all (host: rejects (privateAt host) {}) ["fd42::1::20" "[fd42::20]:8443" "fd42::/64"];
   assert rejects (privateSite {}) {};
   assert rejects (privateSite {"production/edge" = builtins.removeAttrs connect ["endpoint"];}) {};

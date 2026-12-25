@@ -80,7 +80,7 @@ rec {
         inherit clientMaxBodySize;
       };
 
-    backendForClient = import ../support/backend-for-client.nix;
+    inherit (import ../support/backend-for-client.nix) backendForClient;
     # Resolve after all overrides so none can replace an admitted endpoint.
     withServiceUpstreams = {
       client,

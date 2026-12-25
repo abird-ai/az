@@ -1169,6 +1169,11 @@ Inspect `config.deploymentBindings."production/proxy".search.endpoint` for
 graph adds `production/api` to the proxy's prerequisites, not its runtime inputs
 or SSH connection. This neither opens a port nor grants a public route.
 
+To use that endpoint for a website, pass the whole resolved binding and the
+publisher's HTTP record to
+[`websites.backendForBinding`](lib/services/websites/README.md#routing-and-access).
+This keeps the publisher's access policy without another registry lookup.
+
 Pass the same `{ client, service, portName }` arguments to
 `serviceRegistry.upstreamForClient args` for `host:port` or
 `serviceRegistry.urlPrivateForClient "http" args` for a URL. Both check the
