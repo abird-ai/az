@@ -438,9 +438,12 @@ implementation. Continue with the next unblocked change.
 132. [x] Identify unpaired public DNS and HTTPS declarations by hostname and
          owner. Distinguish one-sided declarations from different gateways
          without rejecting intentional aliases or external DNS.
-133. [ ] Show which saved NixOS generation differences affect each selected root
+133. [x] Show which saved NixOS generation differences affect each selected root
          in flake previews. Distinguish changes from profile drift and keep both
          separate from blockers and execution authority.
+134. [ ] Compare PostgreSQL listener admission with provisioned database roles
+         by caller. Preserve service names across shared addresses without
+         changing client grants, HBA or server policy.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -481,11 +484,12 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       dependencies and readiness gates. Impact preserved the combined view
       across overlapping roots. Explanations identified check-only imports.
       Nix-only previews kept host references unresolved and rejected NixOS
-      exports. Saved status distinguished drift from missing observations. Cold
-      plans and stopped runs traced blockers through dependencies, not ordering
-      or unrelated skipped work. Synthetic Nix evaluation accepted default and
-      named outputs but rejected foreign or switched paths. No package build,
-      CLI or provider invocation.
+      exports. Saved status attributed a database change and local profile drift
+      to the web root without blocking it or including an ordering-only root.
+      Cold plans and stopped runs traced blockers through dependencies, not
+      ordering or unrelated skipped work. Synthetic Nix evaluation accepted
+      default and named outputs but rejected foreign or switched paths. No
+      package build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
       matching bucket grant requirement preserved the graph; either a different
       identity or policy failed. Routing and DNS rejected mismatched grants

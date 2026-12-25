@@ -225,7 +225,39 @@ impl<'a> Graph<'a> {
         self.trace_blockers(spec, |node| blocking_hosts.contains(node.id));
         self.blocking_hosts = blocking_hosts;
         self.summarize_blockers();
+        self.summarize_changes(spec);
         Ok(())
+    }
+
+    fn summarize_changes(&mut self, spec: &DeploymentSpec) {
+        self.root_changes.clear();
+        // Walk consumers first. Pass roots through every hard edge, not just waits.
+        let mut affected = BTreeMap::<&str, BTreeSet<&str>>::new();
+        for node in self.targets.iter().rev() {
+            let mut roots = affected.remove(node.id).unwrap_or_default();
+            if self.roots.contains(node.id) {
+                roots.insert(node.id);
+            }
+            for dep in spec.targets[node.id].hard_edges() {
+                affected.entry(dep).or_default().extend(&roots);
+            }
+            if let Some(comparison) = node
+                .nixos
+                .as_ref()
+                .and_then(|plan| plan.comparison.as_ref())
+                && matches!(
+                    comparison.change,
+                    GenerationChange::ChangeRequired | GenerationChange::ProfileDrift
+                )
+            {
+                for root in roots {
+                    self.root_changes
+                        .entry(root)
+                        .or_default()
+                        .insert(node.id, comparison.change);
+                }
+            }
+        }
     }
 }
 
@@ -314,7 +346,7 @@ fn saved_blocker_crosses_packages_and_unplanned_roots_without_replacing_host_fac
         (old, generation, "persistent"),
         (old, "/nix/store/c-nixos-system-web", "neither"),
     ] {
-        let db = observed("db", generation, Some(generation), false);
+        let db = observed("db", old, Some(old), false);
         let web = observed("web", current, Some(profile), false);
         graph
             .compare_rows(&spec, BTreeMap::from([db, web]))
@@ -322,6 +354,12 @@ fn saved_blocker_crosses_packages_and_unplanned_roots_without_replacing_host_fac
         let plan = json!(graph);
         assert!(plan.get("blocking_hosts").is_none());
         assert!(plan.get("blocked_roots").is_none());
+        assert_eq!(
+            plan["root_changes"],
+            json!({
+                "web": {"db": "change_required", "web": "profile_drift"}
+            })
+        );
         let system = &plan["targets"][4]["nixos"];
         assert_eq!(system["comparison"]["change"], "profile_drift");
         assert_eq!(system["comparison"]["desired_matches"], expected);
@@ -335,6 +373,7 @@ fn saved_blocker_crosses_packages_and_unplanned_roots_without_replacing_host_fac
         )
         .unwrap();
     let plan = json!(graph);
+    assert!(plan.get("root_changes").is_none());
     assert_eq!(plan["blocking_hosts"], json!(["db", "web"]));
     assert_eq!(plan["blocked_roots"], json!({"web": ["db", "web"]}));
     let nodes = &plan["targets"];

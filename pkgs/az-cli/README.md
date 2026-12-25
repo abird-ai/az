@@ -752,6 +752,12 @@ az --json fleet plan --flake . --stack production --nix-only --status-file ../st
 - Only `unavailable` includes `comparison.unavailable_reason`: `missing_host`
   (no row for this ID), `host_unavailable` (the report couldn't observe it) or
   `missing_profile` (the running generation is known).
+- `result.root_changes` shows generation differences on each selected root and
+  its hard prerequisites. For example,
+  `{"web": {"db": "change_required", "web": "profile_drift"}}` includes both the
+  database and the web host. Packages and unplanned Terraform targets can link
+  them. Ordering alone doesn't count. Unchanged or unavailable hosts and empty
+  maps are omitted. Differences alone don't block a plan.
 - A missing dispatcher, polling predecessor or unsettled activation blocks
   independently of path equality. Missing observations or blockers on required
   targets return nonzero with the per-target report. The plan determines which

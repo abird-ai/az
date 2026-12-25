@@ -14,6 +14,7 @@ use serde::Serialize;
 pub use commands::dispatch;
 use manifest::{DeploymentSpec, Implementation, OutputType};
 
+use super::deploy::GenerationChange;
 use super::inventory::{DeployMode, Host};
 use super::preparation::select_inventory;
 use super::selection::validate_dependency_policies;
@@ -39,6 +40,8 @@ struct Graph<'a> {
     blocking_hosts: BTreeSet<&'a str>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     blocked_roots: DependencyLinks<'a>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    root_changes: BTreeMap<&'a str, BTreeMap<&'a str, GenerationChange>>,
     targets: Vec<Node<'a>>,
 }
 
@@ -489,6 +492,7 @@ impl DeploymentSpec {
             roots,
             blocking_hosts: BTreeSet::new(),
             blocked_roots: DependencyLinks::new(),
+            root_changes: BTreeMap::new(),
             targets,
         })
     }

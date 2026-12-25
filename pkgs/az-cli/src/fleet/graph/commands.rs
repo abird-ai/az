@@ -577,6 +577,15 @@ fn show_graph(graph: Graph<'_>) -> Result<()> {
     Ok(())
 }
 
+fn change_label(change: GenerationChange) -> &'static str {
+    match change {
+        GenerationChange::Unchanged => "unchanged",
+        GenerationChange::ChangeRequired => "change required",
+        GenerationChange::ProfileDrift => "profile drift",
+        GenerationChange::Unavailable => "unavailable",
+    }
+}
+
 fn print_graph(graph: Graph<'_>) {
     if graph.inspection_only {
         println!("Inspection only; no execution authority");
@@ -592,6 +601,12 @@ fn print_graph(graph: Graph<'_>) {
             "Root {root} blocked by: {}",
             hosts.into_iter().collect::<Vec<_>>().join(", ")
         );
+    }
+    for (root, changes) in graph.root_changes {
+        println!("Root {root} generation differences (saved status):");
+        for (host, change) in changes {
+            println!("  {host}: {}", change_label(change));
+        }
     }
     for node in graph.targets {
         println!("{}  {}  {}", node.id, node.kind, node.selection);
@@ -649,12 +664,7 @@ fn print_graph(graph: Graph<'_>) {
             println!("  derivation: {}", system.drv_path.as_str());
             println!("  desired: {}", system.system_path.as_str());
             if let Some(comparison) = system.comparison {
-                let change = match comparison.change {
-                    GenerationChange::Unchanged => "unchanged",
-                    GenerationChange::ChangeRequired => "change required",
-                    GenerationChange::ProfileDrift => "profile drift",
-                    GenerationChange::Unavailable => "unavailable",
-                };
+                let change = change_label(comparison.change);
                 let current = comparison
                     .current
                     .as_ref()
