@@ -1361,7 +1361,20 @@ Podman subnet. Sharing a source with an admitted caller doesn't grant access.
 `serviceRegistry.allowedClientCidrsFor "search" "http"` groups all admitted
 sources into deduplicated `ipv4` and `ipv6` lists in policy order.
 `allowedClientIpv4CidrsFor` rejects any IPv6 source rather than silently
-dropping it. These lookups don't install firewall rules.
+dropping it.
+
+For listener firewall inputs limited to named calls, reuse the router's call
+list with the same registry:
+
+```nix
+sources = stack.serviceRegistry.clientSourcesForCalls calls;
+search = sources.search.http.tcp;
+```
+
+Each `service.portName.protocol` entry contains the private `port` and unique
+`ipv4` and `ipv6` source CIDRs in first-use order. Only requested listeners and
+protocols appear. Every caller must be admitted, even when two callers share a
+source. These lookups don't install rules or verify reachability.
 
 In `ingress.declarations`, set `client = "proxy";` on a service-backed HTTP
 proxy, route or TCP/UDP proxy to check admission to its named `port`. HTTP

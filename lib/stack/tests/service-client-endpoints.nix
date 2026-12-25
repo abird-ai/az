@@ -168,6 +168,9 @@
         };
     };
   };
+  calls = ab.stack.ingress.clientCalls declared;
+  smtpCall = client: smtpClient client // {protocol = "tcp";};
+  sources = mixedSources.clientSourcesForCalls (calls ++ [(smtpCall "native")]);
   declaredStreams = nginx.streamProxiesFromDeclarations colocated declared.stream.proxies;
   streamConfig = nginx.renderStreamProxies declaredStreams;
   dedicated = nginx.renderStreamProxies {inherit (declaredStreams) unnamed;};
@@ -358,13 +361,21 @@ in
   assert declared.http.proxies.mail.edgeAuthClient == routes.inbox.edgeAuthClient;
   assert mailProxy.upstreamProtocol == "http" && mailProxy.useUpstreamCsp && mailProxy.upstreams == proxy.upstreams;
   assert mailProxy.authRequest.upstream == "[fd42::62]:4180" && mailProxy.authRequest.publicOrigin == "https://mail.example.test";
-  assert map (call: [call.client call.service call.portName call.protocol]) (pkgs.lib.unique (ab.stack.ingress.clientCalls declared))
+  assert map (call: [call.client call.service call.portName call.protocol]) (pkgs.lib.unique calls)
   == [
     ["app" "mail" "web" "tcp"]
     ["app" "mail" "smtp" "udp"]
     ["app" "mail" "smtp" "tcp"]
     ["native" "oauth2-proxy" "http" "tcp"]
   ];
+  assert sources.mail.smtp.tcp == mixedSources.allowedClientCidrsFor "mail" "smtp" // {port = 10026;};
+  assert sources.mail.smtp.udp
+  == {
+    port = 10026;
+    ipv4 = [];
+    ipv6 = ["fd42::/64"];
+  };
+  assert fails (base.clientSourcesForCalls (calls ++ [(smtpCall "denied")]));
   assert fails (declare {http.proxies.mail = mail // {upstream.role = "proxy";};});
   assert fails (declare {http.routes.auth = auth // {client = "app";};});
   assert fails (declare {http.proxies.mail = mail // {edgeAuthClient = "native";};});

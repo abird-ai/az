@@ -477,9 +477,12 @@ implementation. Continue with the next unblocked change.
 145. [x] Trace several changed outputs of one producer together in graph `--why`
          and `--impact`. Keep direct input matches distinct from readiness gates
          and downstream hard dependencies.
-146. [ ] Derive listener-side firewall sources from named calls. Group the
+146. [x] Derive listener-side firewall sources from named calls. Group the
          admitted callers' source CIDRs by private listener, protocol and
          address family without including unrelated services.
+147. [ ] Compose deployment listener grants and named network calls from the
+         same explicit callers. Keep admission and optional fabric checks shared
+         without passing deployment identities into routing.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -575,7 +578,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       groups kept HTTPS over IPv6 and endpoint order. Catalog selection used the
       named listener's HTTPS URL and admitted model alias. Consumers kept
       `/prefix/` natively and derived `/prefix/v1` for OpenAI. Mixed host and
-      Podman sources split by family; IPv4-only lookup rejected the mix. Ingress
+      Podman sources split by family; IPv4-only lookup rejected the mix. Named
+      calls kept native TCP out of UDP on the same private port. Ingress
       declarations kept application and OAuth callers separate. They rejected
       denied listeners, role overrides, unused auth callers and callback routes
       with an application client. TCP listened and mapped on 587 with SNI,

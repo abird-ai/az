@@ -267,16 +267,18 @@ checkout, not AZ.
   routes.
 - The [service registry](../../lib/stack/registry.nix) projects each listener's
   explicit callers by address family, deduplicated in policy order.
-  `clientSourceCidrForService` uses the same source calculation before
-  deduplication and shares admission with `clientEndpointForService`. For a
-  co-located Podman caller, the endpoint uses the Podman host and the source is
-  the caller's subnet. Shared placement alone grants no access. Role upstreams
-  follow the active group; service upstreams and private URLs follow the service
-  placement. `upstreamForClient` and `urlPrivateForClient` render the endpoint
-  admitted by `clientEndpointForService`. Only the rendered host-port pair
-  brackets IPv6. `ab.stack.deployment.listenerGrants` calls that lookup per
-  deployment target, replacing each explicit `client` with its `endpoint`. The
-  fold still validates identity, policy and operation-specific fields.
+  `clientSourcesForCalls` checks named callers before grouping by service,
+  private listener and protocol. It deduplicates sources in call order instead.
+  Both views share the source calculation with `clientSourceCidrForService`. For
+  a co-located Podman caller, the endpoint uses the Podman host and the source
+  is the caller's subnet. Shared placement alone grants no access. Role
+  upstreams follow the active group; service upstreams and private URLs follow
+  the service placement. `upstreamForClient` and `urlPrivateForClient` render
+  the endpoint admitted by `clientEndpointForService`. Only the rendered
+  host-port pair brackets IPv6. `ab.stack.deployment.listenerGrants` calls that
+  lookup per deployment target, replacing each explicit `client` with its
+  `endpoint`. The fold still validates identity, policy and operation-specific
+  fields.
 - [Ingress declarations](../../lib/stack/ingress-declarations.nix) resolve a
   named client's service listener during normalization. Protected proxies and
   routes also accept an independent `edgeAuthClient` for `oauth2-proxy.http`.

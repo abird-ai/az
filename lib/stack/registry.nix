@@ -482,6 +482,7 @@ in rec {
     clientCidrs = {
       service,
       portName,
+      clients ? serviceRegistry.allowedClientsFor service portName,
       ipv4Only ? false,
     }:
       builtins.foldl' (cidrs: client: let
@@ -492,7 +493,7 @@ in rec {
         else if builtins.elem cidr cidrs
         then cidrs
         else cidrs ++ [cidr]) []
-      (serviceRegistry.allowedClientsFor service portName);
+      clients;
     serviceRegistry = {
       roles = roles;
       endpointGroups = endpointGroups;
@@ -571,6 +572,28 @@ in rec {
         };
       clientSourceCidrForService = args:
         assert requireClient args; sourceCidr args.client args.service;
+      clientSourcesForCalls = let
+        # Check every caller before grouping by listener or merging addresses.
+        checkedService = {
+          client,
+          service,
+          portName,
+          protocol,
+        }:
+          assert requireClient {inherit client service portName;};
+          assert require (builtins.elem protocol ["tcp" "udp"]) "call to ${service}.${portName} requires tcp or udp"; service;
+        group = key: project: calls: builtins.mapAttrs project (builtins.groupBy key calls);
+        sources = service: portName: _: calls: let
+          cidrs = clientCidrs {
+            inherit service portName;
+            clients = builtins.catAttrs "client" calls;
+          };
+        in
+          cidrsByFamily cidrs // {port = serviceRegistry.portFor service portName;};
+      in
+        group checkedService (service:
+          group (call: call.portName) (portName:
+            group (call: call.protocol) (sources service portName)));
       allowedClientCidrsFor = service: portName: let
         cidrs = clientCidrs {inherit service portName;};
       in
