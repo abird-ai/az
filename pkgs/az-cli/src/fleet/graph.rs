@@ -86,6 +86,8 @@ struct SelectionReason<'a> {
     target: &'a str,
     #[serde(flatten, serialize_with = "serialize_outputs")]
     from_outputs: BTreeSet<&'a str>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    by_output: DependencyLinks<'a>,
     roots: BTreeSet<&'a str>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     check_only: BTreeSet<&'a str>,
@@ -142,7 +144,7 @@ impl<'a> Graph<'a> {
         if !dependencies.is_empty() && target.authority == Authority::Imported {
             check_only.insert(target.id);
         }
-        let roots = self
+        let roots: BTreeSet<_> = self
             .roots
             .iter()
             .copied()
@@ -150,14 +152,39 @@ impl<'a> Graph<'a> {
                 (root == target.id && filter.is_none()) || dependencies.contains_key(root)
             })
             .collect();
+        let readiness_outputs = spec.traced_readiness(&dependencies, filter);
+        let mut by_output = DependencyLinks::new();
+        if from_outputs.len() > 1 {
+            for &name in &from_outputs {
+                by_output.entry(name).or_default();
+            }
+            if !inputs.is_empty() {
+                self.visit_with_roots(spec, |node, needed_by| {
+                    let Some(reads) = inputs.get(node.id) else {
+                        return;
+                    };
+                    for input in reads.values().filter(|input| input.from == target.id) {
+                        by_output
+                            .entry(input.output)
+                            .or_default()
+                            .extend(&needed_by);
+                    }
+                });
+            }
+            // An included readiness gate applies to every root on the combined trace.
+            if let Some(&gate) = readiness_outputs.get(target.id) {
+                by_output.insert(gate, roots.clone());
+            }
+        }
         Ok(SelectionReason {
             inspection_only: true,
             target: target.id,
             roots,
             check_only,
             requires: spec.traced_requires(&dependencies, filter),
-            readiness_outputs: spec.traced_readiness(&dependencies, filter),
+            readiness_outputs,
             from_outputs,
+            by_output,
             dependencies,
             inputs,
         })

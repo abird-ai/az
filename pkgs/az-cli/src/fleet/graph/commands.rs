@@ -744,13 +744,17 @@ fn show_reason(reason: SelectionReason<'_>) -> Result<()> {
     println!("Why {} is selected (inspection only)", reason.target);
     for name in &reason.from_outputs {
         println!("From output: {name}");
-    }
-    if reason.roots.is_empty() && !reason.from_outputs.is_empty() {
-        if reason.from_outputs.len() == 1 {
-            println!("No selected roots depend on this output");
-        } else {
-            println!("No selected roots depend on these outputs");
+        if let Some(roots) = reason.by_output.get(name) {
+            if roots.is_empty() {
+                println!("  No selected roots");
+            }
+            for root in roots {
+                println!("  needed by: {root}");
+            }
         }
+    }
+    if reason.roots.is_empty() && reason.from_outputs.len() == 1 {
+        println!("No selected roots depend on this output");
     }
     for root in reason.roots {
         println!("Root: {root}");
@@ -1364,6 +1368,7 @@ mod tests {
         let names = from_output.iter().map(String::as_str).collect();
         let both = graph.why(&spec, "platform/edge", names).unwrap();
         assert_eq!(json!(both)["from_outputs"], json!(["address", "ready"]));
+        assert_eq!(both.by_output["address"], selected.roots);
         assert_eq!(both.readiness_outputs["platform/edge"], "ready");
         assert_eq!(json!(both.inputs), json!(selected.inputs));
         assert!(
@@ -1518,6 +1523,13 @@ mod tests {
         let ready = why("ready");
         assert_eq!(json!(ready.roots), json!(["production/worker"]));
         assert!(json!(ready).get("check_only").is_none());
+        let both = graph
+            .why(&spec, "platform/edge", ["address", "ready"].into())
+            .unwrap();
+        assert_eq!(
+            json!(both)["by_output"],
+            json!({"address": [], "ready": ["production/worker"]})
+        );
 
         // Without the explicit edge root, worker imports it but never reads its address.
         let worker = spec.graph(&selected[1..], None, &[]).unwrap();

@@ -581,9 +581,12 @@ implementation. Continue with the next unblocked change.
 180. [x] Break down `graph --impact` by output when comparing several changed
          exports. Show each export's downstream targets alongside the combined
          trace, distinguishing typed reads from readiness gates.
-181. [ ] Show which selected roots need each export in a multi-output
+181. [x] Show which selected roots need each export in a multi-output
          `graph --why` trace. Keep unused exports visible and exclude
          ordering-only paths and the producer itself.
+182. [ ] Trace planned network calls back to the ingress declarations that need
+         them. Include every matching application and edge-auth caller path
+         without copying configuration into the plan.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -619,25 +622,27 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       owners without state identities. Details showed scoped imports and tied
       wave setters (`hard` vs `after`), not earlier prerequisites. Cycle reports
       excluded blocked consumers. In a combined impact trace, both the site and
-      worker depended on readiness but only the site read the address. Impact
-      counted the downstream producer as an affected project root and reported
-      the worker's stack root for readiness alone. Details attributed shared
-      prerequisites to both roots and listed imports separately. Neither
-      followed ordering links or counted a root as its own prerequisite.
-      Nix-only previews kept host references unresolved and rejected NixOS
-      exports. Saved status attributed a database change and local profile drift
-      to the web root without blocking it or including an ordering-only root.
-      Cold plans and stopped runs traced blockers through dependencies, not
-      ordering or unrelated skipped work. Synthetic Nix evaluation accepted
-      default and named outputs but rejected foreign or switched paths. Provider
-      and category selection included unbound targets across stacks once, even
-      for overlapping categories. Unknown labels, mixed selectors and grants
-      failed. All-stack inspection traced a shared prerequisite to both roots
-      and rejected an empty union despite project defaults. DOT distinguished
-      imports and ordering links, grouping bindings, requirements and gates on
-      one arrow per pair. Traces kept overlapping and isolated producers and
-      omitted unrelated reasons for address-only and readiness-only filters. No
-      package build, CLI, Graphviz or provider invocation.
+      worker depended on readiness but only the site read the address. With just
+      the worker and producer selected, `--why` listed the worker for readiness
+      and no roots for address. Impact counted the downstream producer as an
+      affected project root and reported the worker's stack root for readiness
+      alone. Details attributed shared prerequisites to both roots and listed
+      imports separately. Neither followed ordering links or counted a root as
+      its own prerequisite. Nix-only previews kept host references unresolved
+      and rejected NixOS exports. Saved status attributed a database change and
+      local profile drift to the web root without blocking it or including an
+      ordering-only root. Cold plans and stopped runs traced blockers through
+      dependencies, not ordering or unrelated skipped work. Synthetic Nix
+      evaluation accepted default and named outputs but rejected foreign or
+      switched paths. Provider and category selection included unbound targets
+      across stacks once, even for overlapping categories. Unknown labels, mixed
+      selectors and grants failed. All-stack inspection traced a shared
+      prerequisite to both roots and rejected an empty union despite project
+      defaults. DOT distinguished imports and ordering links, grouping bindings,
+      requirements and gates on one arrow per pair. Traces kept overlapping and
+      isolated producers and omitted unrelated reasons for address-only and
+      readiness-only filters. No package build, CLI, Graphviz or provider
+      invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
       matching bucket grant requirement preserved the graph; either a different
       identity or policy failed. Routing and DNS rejected mismatched grants
