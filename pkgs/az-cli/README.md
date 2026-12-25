@@ -672,6 +672,11 @@ source, `plan` still uses the managed host workflow and can contact hosts.
   `unplanned: true`; their inputs and any NixOS `connection.host` references
   remain unresolved. In both modes, NixOS targets cannot declare outputs or
   accept inputs other than `connection.host`. Package inputs must be pinned.
+- Add `--details` to see the same dependency waves, selectors and declarations
+  as `graph --details` alongside the desired Nix paths. For example,
+  `az fleet plan --flake . --stack production --nix-only --details` shows the
+  workspace and readiness requirement of each unplanned Terraform root without
+  querying it. You can combine `--details` with `--status-file`.
 - The preview requires at least one selected system or package and rejects
   `--allow`. Success means the desired Nix paths resolved, not that deployment
   is ready. Use `graph` for inspection-only exports.

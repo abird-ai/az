@@ -169,6 +169,9 @@ enum Inspection {
         /// Preview desired systems and packages, leaving Terraform and runtime addresses unresolved.
         #[arg(long, requires = "flake", conflicts_with_all = ["manifest", "allow"])]
         nix_only: bool,
+        /// Include graph details alongside desired Nix paths, even for unplanned dependencies.
+        #[arg(long, requires = "flake", conflicts_with_all = ["manifest", "allow"])]
+        details: bool,
         #[command(flatten)]
         roots: Roots,
     },
@@ -308,7 +311,7 @@ pub fn dispatch(arguments: &[String], nix: &Path) -> Option<Result<()>> {
     let local_action = matches!(first.as_str(), "plan" | "run" | "deploy" | "status")
         && arguments.iter().take_while(|arg| *arg != "--").any(|arg| {
             matches!(arg.split('=').next(), Some("--flake" | "--manifest"))
-                || (first == "plan" && arg == "--nix-only")
+                || (first == "plan" && matches!(arg.as_str(), "--nix-only" | "--details"))
         });
     (local_action || matches!(verb.as_str(), "targets" | "stacks" | "graph" | "bindings"))
         .then(|| run(arguments, nix))
@@ -419,6 +422,7 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
             host,
             status_file,
             nix_only,
+            details,
             mut roots,
         } => {
             let Some(flake) = &input.flake else {
@@ -441,6 +445,9 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
                 &roots.allow,
                 nix_only,
             )?;
+            if details {
+                graph.add_details(&source.spec)?;
+            }
             if let Some(path) = status_file {
                 graph.compare_status(&source.spec, &path)?;
             }
@@ -520,6 +527,7 @@ fn print_graph(graph: Graph<'_>) {
             println!("  unplanned (Terraform)");
         }
         println!("  {}: {}", node.operation, node.authority.label());
+        let show_nix_names = node.details.is_none();
         if let Some(details) = node.details {
             println!("  wave: {}", details.wave);
             for (key, value) in details.names {
@@ -555,15 +563,19 @@ fn print_graph(graph: Graph<'_>) {
             println!("  {detail}");
         }
         if let Some(artifact) = node.artifact {
-            println!("  package: {}", artifact.package);
-            if let Some(output) = artifact.output {
-                println!("  output: {output}");
+            if show_nix_names {
+                println!("  package: {}", artifact.package);
+                if let Some(output) = artifact.output {
+                    println!("  output: {output}");
+                }
             }
             println!("  derivation: {}", artifact.drv_path.as_str());
             println!("  desired: {}", artifact.output_path.as_str());
         }
         if let Some(system) = node.nixos {
-            println!("  configuration: {}", system.configuration);
+            if show_nix_names {
+                println!("  configuration: {}", system.configuration);
+            }
             println!("  derivation: {}", system.drv_path.as_str());
             println!("  desired: {}", system.system_path.as_str());
             if let Some(comparison) = system.comparison {
@@ -735,6 +747,7 @@ mod tests {
         let mut graph = spec.graph(&roots, None, &[]).unwrap();
         assert!(graph.nix_targets(&spec, false).is_err());
         graph.nix_targets(&spec, true).unwrap();
+        graph.add_details(&spec).unwrap();
         let preview = json!(graph);
         assert_eq!(preview["nix_only"], true);
         let nodes = &preview["targets"];
@@ -742,6 +755,8 @@ mod tests {
         assert_eq!(nodes[1]["id"], "production/docs");
         assert_eq!(nodes[2]["unplanned"], true);
         assert_eq!(nodes[2]["authority"], "imported");
+        assert_eq!(nodes[2]["details"]["readiness_output"], "ready");
+        assert_eq!(nodes[3]["details"]["wave"], 3);
         assert!(nodes[2].get("outcome").is_none());
         assert_eq!(
             nodes[3]["inputs"]["connection.host"],
@@ -757,13 +772,22 @@ mod tests {
         let mut graph = spec.graph(&roots, None, &[]).unwrap();
         assert!(graph.nix_targets(&spec, true).is_err());
 
+        assert!(
+            Inspection::try_parse_from(["fleet", "plan", "--details", "--manifest=az.toml"])
+                .is_err()
+        );
         let args = ["fleet", "plan", "--nix-only"];
         assert!(
             Inspection::try_parse_from(args.into_iter().chain(["--manifest=az.toml"])).is_err()
         );
         let preview = args.into_iter().chain(["--flake=."]);
         assert!(
-            Inspection::try_parse_from(preview.clone().chain(["--status-file=saved.json"])).is_ok()
+            Inspection::try_parse_from(
+                preview
+                    .clone()
+                    .chain(["--details", "--status-file=saved.json"])
+            )
+            .is_ok()
         );
         assert!(
             Inspection::try_parse_from(preview.chain(["--allow=activate:web"]))

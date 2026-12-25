@@ -268,9 +268,12 @@ implementation. Continue with the next unblocked change.
 75. [x] Let nginx resolve the OAuth2 proxy for a named edge client, separately
         from the protected application's client. Keep the local host default and
         reject overrides of an admitted authentication endpoint.
-76. [ ] Show graph details alongside desired Nix paths on request in flake
+76. [x] Show graph details alongside desired Nix paths on request in flake
         plans. Include unplanned Terraform roots in mixed previews without
         changing selection, status comparison or execution authority.
+77. [ ] Explain which typed inputs select a dependency in `graph --why`. Show
+        only links on the selected paths, including runtime host references,
+        without resolving values or changing selection.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -311,11 +314,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       selected `after` edges. Selection explanations followed typed host inputs
       and other hard dependencies only. A mixed `requires`/`after` cycle
       excluded a blocked consumer. Output impact distinguished the host address
-      binding from the Terraform readiness gate. Nix-only previews retained
-      runtime host addresses as references and rejected NixOS exports. A saved
-      host blocker crossed a package and an unplanned Terraform root without
-      replacing the consumer's generation facts. No package build, CLI or
-      provider invocation.
+      binding from the Terraform readiness gate. Nix-only previews showed
+      readiness declarations and waves on request, kept host references
+      unresolved and rejected NixOS exports. A saved host blocker crossed a
+      package and an unplanned Terraform root without replacing the consumer's
+      generation facts. No package build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. Gateways
       saw all published mounts, none for a URL. Mount requirements matched exact
       keys, modes and effective policies. A public mount requirement rejected a

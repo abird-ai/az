@@ -11,16 +11,18 @@
   failure, follow unresolved predecessors to the first repeat. Report that cycle
   separately from the full blocked set.
 - [Graph commands](../../pkgs/az-cli/src/fleet/graph/commands.rs) expose the
-  selection. `graph --details` shares scoped service and resource names with
-  `bindings`. It shows declared output types and the Terraform readiness output
-  name, not values. Keep these separate from the selected Nix package output.
-  Text and JSON also show the one-based wave assigned by the ordering pass.
-  Inspection and execution share engine and workspace defaults. `graph --why ID`
-  follows hard dependencies within the ordered selection to identify the roots
-  that need that target. `graph --impact` instead finds downstream consumers
-  across the full declaration. Neither grants authority. `--from-output` filters
-  only the producer's outgoing edges. Its readiness output gates all hard
-  dependents; other exports require a matching binding.
+  selection. `graph --details` and `plan --flake DIR --details` share the same
+  projection, including unplanned roots in mixed previews. Both use the scoped
+  service and resource names from `bindings` and show declared output types and
+  the Terraform readiness output name, not values. Keep these separate from the
+  selected Nix package output. Text and JSON also show the one-based wave
+  assigned by the ordering pass. Inspection and execution share engine and
+  workspace defaults. `graph --why ID` follows hard dependencies within the
+  ordered selection to identify the roots that need that target.
+  `graph --impact` instead finds downstream consumers across the full
+  declaration. Neither grants authority. `--from-output` filters only the
+  producer's outgoing edges. Its readiness output gates all hard dependents;
+  other exports require a matching binding.
 - Flake plans and the artifact driver share package output selection and store
   path validation. Both implicit `out` and named outputs must carry the selected
   derivation and output in their Nix string context. Build that exact output.
