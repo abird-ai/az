@@ -126,9 +126,13 @@ implementation. Continue with the next unblocked change.
 28. [x] On a local driver error, distinguish unattempted consumers blocked by a
         hard dependency from unrelated work that simply did not run. Keep
         earlier outcomes and the original failure intact.
-29. [ ] Let a gateway require a named whole-site access policy before binding a
+29. [x] Let a gateway require a named whole-site access policy before binding a
         website origin. A protected mount on a public site must not satisfy that
         requirement. Keep route grants separate from user access.
+30. [ ] Resolve a PostgreSQL client connection from a managed allocation and the
+        caller's permitted service endpoint. Require explicit database, role and
+        source service admission. Keep credentials and live database access out
+        of deployment inspection.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -161,10 +165,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       preflight failure left the independent branch unattempted without a
       spurious blocker. No CLI or provider invocation.
 - [x] Offline `extraction` and `deployment-bindings` evaluation and Nix lint
-      passed. Website planning distinguished inherited access from a protected
-      mount on a public site. Gateway checks covered remapped DNS, private
-      listener access and client denial without changing the graph. No live
-      access or CLI run.
+      passed. A gateway accepted the site's policy alongside its private
+      listener, not a protected mount alone or the route grant's policy. The
+      inspection graph stayed unchanged. No build, live access or CLI run.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

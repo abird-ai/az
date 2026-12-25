@@ -1009,7 +1009,7 @@ in {
   proxy.provider = "hosts";
   proxy.provides.manual = websiteOrigin {
     inherit domain;
-    origin = websites.publishedSites.manual.origin;
+    origin = websites.publishedSites.manual;
     grants."production/edge" = { identity = "edge"; policy = "tls"; };
   };
   edge.provider = "gateway";
@@ -1023,9 +1023,15 @@ in {
 }
 ```
 
-The proxy grants only `route`, not application access. Inspect
-`websites.publishedSites.manual.policy` and each path in `.routes` for the
-effective user access policy. A public site can have protected API routes.
+The proxy grants only `route`, not application access. To require a protected
+site, set `requiredPolicy = "staff";` on `httpsGateway` or `httpsRoute`. The
+fold compares the name with `websites.publishedSites.manual.policy`. Neither a
+protected mount on a public site nor the grant's `policy = "tls"` satisfies it.
+A URL string still works as `websiteOrigin.origin` without a policy requirement.
+
+For a protected site, `config.deploymentBindings."production/edge".manual`
+reports `sitePolicy` separately from the route grant's `policy`. This checks
+declarations, not live authentication.
 
 The edge separately grants `publish` for that hostname in the declared zone. The
 fold rejects a missing or remapped claim. For independent aliases, use

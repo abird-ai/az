@@ -287,7 +287,10 @@
           config.websites = {
             enable = true;
             logDirectory = "/var/log/docs";
+            providers.identity.staff.upstream = "127.0.0.1:4180";
+            policies.staff.identity = "staff";
             sites.manual = {
+              access.policy = "staff";
               origin = "https://www.example.test";
               root = pkgs.emptyDirectory;
             };
@@ -295,19 +298,21 @@
         }
       ];
     }).config.websites;
-  proxy = {
-    type = "nixos";
-    configuration = "proxy";
-    connection.host = "proxy";
-    provider = "hosts";
-    provides.manual = websiteOrigin {
-      domain = domain;
-      origin = hosted.publishedSites.manual.origin;
+  inherit (hosted.publishedSites) manual;
+  publishManual = origin:
+    websiteOrigin {
+      inherit domain origin;
       grants."production/edge" = {
         identity = "edge";
         policy = "tls";
       };
     };
+  proxy = {
+    type = "nixos";
+    configuration = "proxy";
+    connection.host = "proxy";
+    provider = "hosts";
+    provides.manual = publishManual manual.origin;
   };
   gateway = {
     inherit domain;
@@ -341,8 +346,15 @@
     };
   hostChain = (fold viaHost platform).deployment;
   chain = hostChain.stacks.production.targets;
-  viaListener = client: {serviceRegistry}:
+  staffRoute = origin:
     pkgs.lib.recursiveUpdate viaHost {
+      targets = {
+        proxy.provides.manual = publishManual origin;
+        edge.bindings.site = (httpsGateway (gateway // {requiredPolicy = "staff";})).route;
+      };
+    };
+  viaListener = client: {serviceRegistry}:
+    pkgs.lib.recursiveUpdate (staffRoute manual) {
       targets.proxy.provides.manual.operations.route."production/edge".endpoint = serviceRegistry.clientEndpointForService {
         inherit client;
         service = "manual";
@@ -532,6 +544,15 @@ in
   assert chain.dns.requires == ["production/edge"] && !(chain.dns ? inputs);
   assert rejects (pkgs.lib.recursiveUpdate viaHost {targets.proxy.provides.manual.requiredClaim = null;}) platform;
   assert routed.deployment == hostChain;
+  assert routed.deploymentBindings."production/edge".site.sitePolicy == "staff";
+  assert routed.deploymentBindings."production/edge".site.policy == "tls";
+  assert rejects (staffRoute (manual
+    // {
+      policy = null;
+      routes."/search".policy = "staff";
+    }))
+  platform;
+  assert rejects (changeRoute {requiredPolicy = "tls";}) platform;
   assert routed.deploymentBindings."production/edge".site.endpoint
   == {
     host = "10.10.1.20";

@@ -21,13 +21,20 @@
     domain,
     origin,
     provider,
-  }: {
-    resource = origin;
-    provider = provider;
-    kind = "https-origin";
-    operation = "route";
-    claim = httpsClaim domain;
-  };
+    requiredPolicy ? null,
+  }:
+    {
+      resource = origin;
+      provider = provider;
+      kind = "https-origin";
+      operation = "route";
+      claim = httpsClaim domain;
+    }
+    // (
+      if requiredPolicy == null
+      then {}
+      else {inherit requiredPolicy;}
+    );
 in {
   inherit httpsRoute;
 
@@ -91,12 +98,27 @@ in {
     domain,
     origin,
     grants,
-  }:
-    assert require (origin == "https://${hostname domain}") "website origin must match the public HTTPS host"; {
-      kind = "https-origin";
-      requiredClaim = httpsClaim domain;
-      operations.route = grants;
-    };
+  }: let
+    # A URL alone makes no claim about access. Never infer it from a mount.
+    site =
+      if builtins.isString origin
+      then {
+        inherit origin;
+        policy = null;
+      }
+      else origin;
+  in
+    assert require (site.origin or null == "https://${hostname domain}") "website origin must match the public HTTPS host";
+      {
+        kind = "https-origin";
+        requiredClaim = httpsClaim domain;
+        operations.route = grants;
+      }
+      // (
+        if site.policy == null
+        then {}
+        else {sitePolicy = site.policy;}
+      );
 
   # The edge consumes a route grant and offers a separate DNS grant.
   httpsGateway = {
@@ -104,11 +126,12 @@ in {
     origin,
     provider,
     output ? null,
+    requiredPolicy ? null,
     grants,
   }: let
     alias = cname domain;
   in {
-    route = httpsRoute {inherit domain origin provider;};
+    route = httpsRoute {inherit domain origin provider requiredPolicy;};
     hostname =
       {
         inherit (alias) kind;
