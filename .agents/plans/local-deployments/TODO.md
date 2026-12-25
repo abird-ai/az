@@ -206,9 +206,12 @@ implementation. Continue with the next unblocked change.
 53. [x] Show the service and resource selectors owned by each selected target in
         `graph --details`. Use the same scoped names as `bindings` in text and
         JSON without changing selection or authority.
-54. [ ] Let a placement's `protectedServices` shorthand name the ingress client
+54. [x] Let a placement's `protectedServices` shorthand name the ingress client
         and HTTP listener. Reuse service admission and preserve hostname lists,
         tunnel selection and edge authentication.
+55. [ ] Let the PostgreSQL allocation owner bind one registry listener for
+        application clients. Reject conflicting listener selections without
+        changing SQL admission, credentials or unbound allocations.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -254,7 +257,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       whole-site access. A private listener required a connect grant and an
       endpoint. Bare IPv6 survived the fold; a bracketed host-port pair, a
       prefix and malformed compression failed. Only the dependency reached v1;
-      SSH settings stayed intact.
+      SSH settings stayed intact. Protected aliases shared an admitted listener
+      and rejected a denied caller and policy override. Lists kept `http`.
 - [x] Offline service-client, AI projection, extraction and component-boundary
       evaluation and Nix lint passed. Website, HTTP and stream clients used
       admitted upstreams. Logout kept its public redirect. AI clients used the

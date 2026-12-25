@@ -2,6 +2,7 @@
   ab,
   deployment,
   other ? {},
+  protectedServices ? {},
 }:
 ab.repo.config {
   shared = {};
@@ -37,6 +38,7 @@ ab.repo.config {
         store = {};
       };
       endpointGroups.live.weight = 1;
+      ingress.protectedServices.live = protectedServices;
       tunnels = {};
       deployment = deployment;
     };
@@ -61,9 +63,16 @@ ab.repo.config {
       };
       services = {
         proxy.backup = {};
-        proxy.manual.ports.https = {
-          port = 8443;
-          allowedServices = ["edge"];
+        proxy.manual.ports = {
+          http.port = 8080;
+          web = {
+            port = 8081;
+            allowedServices = ["edge"];
+          };
+          https = {
+            port = 8443;
+            allowedServices = ["edge"];
+          };
         };
         edge.edge = {};
         store = {

@@ -1087,6 +1087,20 @@ map `service` and `port` to `serviceName` and `upstreamPortName`. The
 declaration doesn't store the resolved address. Don't combine `client` with an
 `edge-auth` target or an `upstream.role` override.
 
+For edge-authenticated aliases on one placement, use relative labels:
+
+```nix
+ingress.protectedServices.live.search = {
+  hostNames = ["search" "find"];
+  client = "proxy";
+  port = "web";
+};
+```
+
+Both aliases use the same HTTP listener and edge authentication. Omit `port` for
+`"http"`. The list form `["search" "find"]` uses that default without a named
+client. Neither form accepts policy or upstream overrides.
+
 To use an inference service from a particular client, resolve its private `http`
 listener through the same registry:
 

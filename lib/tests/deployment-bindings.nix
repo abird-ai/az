@@ -140,6 +140,18 @@
         deployment.targets = shared;
       };
     };
+  protected = entry:
+    (import ./fixtures/repository/fleet.nix {
+      inherit ab;
+      deployment = {};
+      protectedServices.manual = entry;
+    }).stacks.production.ingress.declarations.http.proxies;
+  manualHosts = {
+    hostNames = ["guide" "docs"];
+    client = "edge";
+    port = "web";
+  };
+  aliases = protected manualHosts;
   config = fold studio platform;
   graph = config.deployment;
   production = config.stacks.production.deployment;
@@ -636,6 +648,11 @@ in
   assert chain.edge.requires == ["production/proxy"] && !(chain.edge ? inputs);
   assert chain.dns.requires == ["production/edge"] && !(chain.dns ? inputs);
   assert rejects (pkgs.lib.recursiveUpdate viaHost {targets.proxy.provides.manual.requiredClaim = null;}) platform;
+  assert (protected ["guide"]).guide.port == "http";
+  assert aliases.guide.client == "edge" && aliases.docs.port == "web";
+  assert aliases.guide.policy.auth == "edge" && aliases.docs.upstream.host == "domain";
+  assert !(builtins.tryEval (protected (manualHosts // {client = "backup";})).guide).success;
+  assert !(builtins.tryEval (protected (manualHosts // {policy.auth = null;}))).success;
   assert routed.deployment == hostChain;
   assert routed.deploymentBindings."production/edge".site.sitePolicy == "staff";
   assert routed.deploymentBindings."production/edge".site.policy == "tls";

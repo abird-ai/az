@@ -184,7 +184,10 @@ checkout, not AZ.
   placement. Only the rendered host-port pair brackets IPv6.
 - [Ingress declarations](../../lib/stack/ingress-declarations.nix) resolve a
   named client's service listener during normalization. They retain the client
-  name, not the endpoint. The consumer maps the declaration to composer inputs.
+  name, not the endpoint.
+  [Protected aliases](../../lib/stack/protected-ingress.nix) use the same check
+  with a shared listener and fixed edge policy per service and placement. The
+  consumer maps declarations to composer inputs.
 - [nginx HTTP and stream proxies](../../lib/services/nginx/ingress-composer.nix)
   and `websites.backendForClient` use the same
   [registry lookup](../../lib/services/support/backend-for-client.nix). The
