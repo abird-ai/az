@@ -195,7 +195,18 @@
   };
   redirectVhosts = nginx.redirectVhostsFromDeclarations base declared.http.redirects;
   staticSites = nginx.staticSitesFromDeclarations base declared.http.staticSites;
-  httpConfig = nginx.renderServers {inherit redirectVhosts staticSites;};
+  split = ab.stack.ingress.splitByServerNames base.domains.mail {
+    http = {
+      inherit staticSites;
+      redirects = redirectVhosts;
+    };
+  };
+  helpSplit = nginx.splitByServerNames staticSites.help.serverNames {
+    proxyVhosts = {};
+    inherit staticSites;
+  };
+  httpConfig = nginx.renderer.http {ingress = split.rest;};
+  mailConfig = nginx.renderer.http {ingress = split.matched;};
   calls = ab.stack.ingress.clientCalls declared;
   smtpCall = client: smtpClient client // {protocol = "tcp";};
   sources = mixedSources.clientSourcesForCalls (calls ++ [(smtpCall "native")]);
@@ -389,7 +400,10 @@ in
   assert pkgs.lib.hasInfix "server_name old.example.test;" httpConfig;
   assert pkgs.lib.hasInfix "return 308 https://mail.example.test/inbox/$is_args$args;" httpConfig;
   assert pkgs.lib.hasInfix "server_name help.example.test;" httpConfig && pkgs.lib.hasInfix "root /srv/help;" httpConfig;
-  assert pkgs.lib.hasInfix "location ^~ /help/" httpConfig && pkgs.lib.hasInfix "alias /srv/help/;" httpConfig;
+  assert pkgs.lib.hasInfix "server_name mail.example.test;" mailConfig && pkgs.lib.hasInfix "location ^~ /help/" mailConfig;
+  assert pkgs.lib.hasInfix "alias /srv/help/;" mailConfig && !(pkgs.lib.hasInfix "root /srv/help;" mailConfig);
+  assert !(pkgs.lib.hasInfix "alias /srv/help/;" httpConfig);
+  assert helpSplit.rest.staticSites == split.matched.http.staticSites && helpSplit.matched.staticSites == split.rest.http.staticSites;
   assert pkgs.lib.hasInfix ":/srv/help:ro" (nginx.staticSiteComposeOverride staticSites);
   assert fails (nginx.redirectVhostsFromDeclarations base (pkgs.lib.recursiveUpdate declared.http.redirects {legacy.to.path = "/$host";}));
   assert declared.http.proxies.mail.edgeAuthClient == routes.inbox.edgeAuthClient;

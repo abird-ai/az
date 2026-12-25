@@ -1,4 +1,4 @@
-{
+ingressModel: {
   lib,
   stack,
   phaseProjections,
@@ -6,7 +6,6 @@
   executorResource,
   ingressForStack,
 }: let
-  ingressModel = import ../ingress-model.nix;
   baseIngress = ingressModel.normalize (ingressForStack stack);
   candidateServices =
     builtins.filter

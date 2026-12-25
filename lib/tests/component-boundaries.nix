@@ -713,9 +713,9 @@ in
   };
   assert builtins.functionArgs stackEntry == {core = false;};
   assert builtins.functionArgs systemEntry == {core = false;};
-  assert builtins.attrNames coreLib == ["bindingAliasesOption" "dependencies" "flake" "mk" "name" "packageScope" "project" "registryModule" "testing" "toolchainOverlays" "validation" "validationPaths"];
+  assert builtins.attrNames coreLib == ["bindingAliasesOption" "dependencies" "flake" "mk" "name" "packageScope" "project" "registryModule" "splitStaticSites" "testing" "toolchainOverlays" "validation" "validationPaths"];
   assert builtins.attrNames coreLib.flake == ["apps" "devShells"];
-  assert builtins.removeAttrs coreLib ["bindingAliasesOption" "flake" "mk" "packageScope" "project" "registryModule" "testing" "toolchainOverlays" "validation" "validationPaths"] == expected.core;
+  assert builtins.removeAttrs coreLib ["bindingAliasesOption" "flake" "mk" "packageScope" "project" "registryModule" "splitStaticSites" "testing" "toolchainOverlays" "validation" "validationPaths"] == expected.core;
   assert coreLib.validation.isName "stack-1";
   assert builtins.attrNames plainAb == coreNames;
   assert builtins.attrNames lazyAb == coreNames;

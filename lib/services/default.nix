@@ -22,7 +22,10 @@ assert core.name == "ab-core"; let
       inherit (pkgs) lib;
       paths = core.validationPaths {inherit lib;};
       support = import ./support {inherit lib paths;};
-      nginx = import ./nginx {inherit lib;};
+      nginx = import ./nginx {
+        inherit lib;
+        inherit (core) splitStaticSites;
+      };
       websites = import ./websites {inherit lib nginx support;};
     in {
       activesync = import ./activesync;

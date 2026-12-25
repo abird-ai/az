@@ -1,4 +1,7 @@
-{lib}: let
+{
+  lib,
+  splitStaticSites ? (import ../../core).splitStaticSites,
+}: let
   ingressComposerLib = import ./ingress-composer.nix;
   telemetry = import ./request-telemetry.nix {inherit lib;};
   httpsOrigin = import ../support/origin.nix {inherit lib;};
@@ -2728,19 +2731,19 @@ in rec {
     isVhost = _: v: hasAny (v.serverNames or []);
     isRoute = _: r: builtins.elem (r.serverName or "") hostnameSet;
     isRedirect = _: r: hasAny (r.serverNames or []);
-    isStatic = _: s: hasAny (s.serverNames or []);
+    sites = splitStaticSites hostnameSet staticSites;
   in {
     matched = {
       proxyVhosts = lib.filterAttrs isVhost proxyVhosts;
       nginxRoutes = lib.filterAttrs isRoute nginxRoutes;
       redirectVhosts = lib.filterAttrs isRedirect redirectVhosts;
-      staticSites = lib.filterAttrs isStatic staticSites;
+      staticSites = sites.matched;
     };
     rest = {
       proxyVhosts = lib.filterAttrs (n: v: !(isVhost n v)) proxyVhosts;
       nginxRoutes = lib.filterAttrs (n: r: !(isRoute n r)) nginxRoutes;
       redirectVhosts = lib.filterAttrs (n: r: !(isRedirect n r)) redirectVhosts;
-      staticSites = lib.filterAttrs (n: s: !(isStatic n s)) staticSites;
+      staticSites = sites.rest;
     };
   };
 

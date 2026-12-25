@@ -1486,6 +1486,12 @@ in {
 }
 ```
 
+To render mail separately, select the mail hosts with
+`ab.stack.ingress.splitByServerNames` or `nginx.splitByServerNames` before
+rendering. Only the `/help/` mount goes to `matched`. The help root stays in
+`rest`. Both use the same directory and access policy. A site's root hostnames
+always move together.
+
 For TCP and UDP, pass the normalized declarations to the package-bound nginx
 library:
 

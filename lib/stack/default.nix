@@ -12,11 +12,17 @@ assert core.name == "ab-core"; let
       }
       // args);
   mkBase = import ./base.nix;
-  ingressDeclarations = args:
-    import ./ingress-declarations.nix ({inherit validation;} // args);
+  ingressModel = import ./ingress-model.nix {inherit (core) splitStaticSites;};
   ingress =
-    import ./ingress-model.nix
-    // {declarations = ingressDeclarations;};
+    ingressModel
+    // {
+      declarations = args:
+        import ./ingress-declarations.nix ({
+            inherit validation;
+            emptyIngress = ingressModel.empty;
+          }
+          // args);
+    };
   registry = import ./registry.nix {
     inherit mkBase validation;
     ingressDeclarations = ingress.declarations;
@@ -39,7 +45,7 @@ assert core.name == "ab-core"; let
     prebuiltFamily = args: import ./config/prebuilt-config-family.nix args;
   };
   phase = {
-    ingressProfiles = args: import ./phase/ingress-profiles.nix args;
+    ingressProfiles = import ./phase/ingress-profiles.nix ingressModel;
     projection = import ./phase/projection.nix {inherit validation serviceStack;};
     routeProfiles = args: import ./phase/route-profiles.nix args;
   };

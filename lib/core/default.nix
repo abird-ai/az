@@ -59,6 +59,7 @@ rec {
     in
       bound;
 
+  splitStaticSites = import ./split-static-sites.nix;
   validation = import ./validation;
   validationPaths = import ./validation/paths.nix;
   registryModule = ./nixos/registry.nix;

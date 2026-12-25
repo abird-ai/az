@@ -1,4 +1,4 @@
-let
+{splitStaticSites}: let
   filterAttrs = predicate: attrs:
     builtins.listToAttrs (
       builtins.concatMap (
@@ -64,14 +64,14 @@ let
     isProxy = _: value: hasAny hostnameSet (value.serverNames or []);
     isRoute = _: value: builtins.elem (value.serverName or "") hostnameSet;
     isRedirect = _: value: hasAny hostnameSet (value.serverNames or []);
-    isStaticSite = _: value: hasAny hostnameSet (value.serverNames or []);
+    sites = splitStaticSites hostnameSet normalized.http.staticSites;
   in {
     matched = {
       http = {
         proxies = filterAttrs isProxy normalized.http.proxies;
         routes = filterAttrs isRoute normalized.http.routes;
         redirects = filterAttrs isRedirect normalized.http.redirects;
-        staticSites = filterAttrs isStaticSite normalized.http.staticSites;
+        staticSites = sites.matched;
       };
       stream.proxies = {};
     };
@@ -80,7 +80,7 @@ let
         proxies = filterAttrs (name: value: !(isProxy name value)) normalized.http.proxies;
         routes = filterAttrs (name: value: !(isRoute name value)) normalized.http.routes;
         redirects = filterAttrs (name: value: !(isRedirect name value)) normalized.http.redirects;
-        staticSites = filterAttrs (name: value: !(isStaticSite name value)) normalized.http.staticSites;
+        staticSites = sites.rest;
       };
       stream.proxies = normalized.stream.proxies;
     };

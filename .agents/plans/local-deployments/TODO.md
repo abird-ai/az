@@ -495,9 +495,12 @@ implementation. Continue with the next unblocked change.
 151. [x] Compose declared static files into package-bound nginx sites. Reuse the
          static site renderer and read-only mounts for root hostnames and routes
          under other domain groups.
-152. [ ] Split static mounts by their route hostnames independently of the
+152. [x] Split static mounts by their route hostnames independently of the
          site's root hosts. Keep the same content and access policy in both
          ingress partitions without publishing a root on a route-only host.
+153. [ ] Protect a declared static site and its mounts with a named OAuth2
+         caller. Use the admitted listener for nginx and include the call in
+         ingress network planning without inventing an application backend.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -603,8 +606,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       preread; shared SNI used one fallback and rejected two. Protected aliases
       rendered their own Host and verified TLS name; the HTTP alias used a
       separate OAuth2 caller. A 308 redirect kept the query on the public mail
-      URL and rejected a variable path. The help site and its mail route used
-      one read-only mount. No build or live traffic.
+      URL and rejected a variable path. Both splitters kept the help root off
+      the mail host and its `/help/` alias off the help host, sharing one
+      read-only mount. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

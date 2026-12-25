@@ -1,5 +1,6 @@
 {
   validation,
+  emptyIngress,
   serviceRegistry,
   declarations ? {},
 }: let
@@ -489,5 +490,5 @@
       mergeUniqueAttrs "${protocol}.${kind}" (map (fragment: fragment.${protocol}.${kind}) fragments));
 in
   if builtins.isList declarations
-  then builtins.mapAttrs mergeProtocol (import ./ingress-model.nix).empty
+  then builtins.mapAttrs mergeProtocol emptyIngress
   else normalizeFragment declarations
