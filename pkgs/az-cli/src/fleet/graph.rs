@@ -36,6 +36,14 @@ struct Graph<'a> {
     targets: Vec<Node<'a>>,
 }
 
+#[derive(Serialize)]
+struct Impact<'a> {
+    inspection_only: bool,
+    roots: BTreeSet<&'a str>,
+    // Consumer -> direct predecessors on a path from a root.
+    consumers: BTreeMap<&'a str, BTreeSet<&'a str>>,
+}
+
 #[derive(Clone, Copy, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Authority {
@@ -250,6 +258,36 @@ impl DeploymentSpec {
             roots,
             targets,
         })
+    }
+
+    fn impact<'a>(&'a self, roots: BTreeSet<&'a str>) -> Impact<'a> {
+        let mut downstream: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+        for (id, target) in &self.targets {
+            for dep in target.hard_edges() {
+                downstream.entry(dep).or_default().push(id);
+            }
+        }
+
+        // Start at the requested producers, not their upstream dependencies.
+        let mut pending: Vec<_> = roots.iter().copied().collect();
+        let mut consumers: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        while let Some(producer) = pending.pop() {
+            for &id in downstream.get(producer).into_iter().flatten() {
+                if roots.contains(id) {
+                    continue;
+                }
+                let via = consumers.entry(id).or_default();
+                if via.is_empty() {
+                    pending.push(id);
+                }
+                via.insert(producer);
+            }
+        }
+        Impact {
+            inspection_only: true,
+            roots,
+            consumers,
+        }
     }
 
     fn select<'a>(&'a self, roots: &BTreeSet<&'a str>) -> (BTreeSet<&'a str>, BTreeSet<&'a str>) {

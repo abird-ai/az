@@ -85,7 +85,9 @@ library, package names and consumer checkout contract stable.
   overrides and select the exact Incus endpoint even when controllers coincide.
   Missing optional instance routes remain no-ops.
 - Use the [existing graph](../../../pkgs/az-cli/src/fleet/graph.rs) for files
-  and flakes. Selection, grants and backend admission stay separate.
+  and flakes. Selection, grants and backend admission stay separate. Trace
+  downstream impact from the requested roots only, not their prerequisites:
+  sharing a producer does not make two consumers depend on each other.
 - Preserve progress when a driver stops. A failure before a mutation and a
   change without verification call for different recovery decisions. Report what
   was observed, not live values, provider output or a reusable approval.

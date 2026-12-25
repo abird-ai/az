@@ -8,10 +8,12 @@
   service or resource selects a whole owner. An ordering edge does not add a
   target. A cross-stack import is a check, not an implicit write grant.
 - [Graph commands](../../pkgs/az-cli/src/fleet/graph/commands.rs) expose the
-  selection. [Local execution](../../pkgs/az-cli/src/fleet/graph/execution.rs)
-  rechecks hard ancestors in graph order before use and before committing a
-  change. A driver error preserves earlier outcomes, not output values or
-  reusable authority. Keep the
+  selection. `graph --impact` reverses only hard edges from the resolved roots
+  and reports consumer IDs without producing executable nodes or grants.
+  [Local execution](../../pkgs/az-cli/src/fleet/graph/execution.rs) rechecks
+  hard ancestors in graph order before use and before committing a change. A
+  driver error preserves earlier outcomes, not output values or reusable
+  authority. Keep the
   [local CLI contract](../../pkgs/az-cli/README.md#run-a-local-deployment)
   distinct from managed command defaults.
 - [Managed resume](../../pkgs/az-cli/src/fleet/native/transition.rs) checks each

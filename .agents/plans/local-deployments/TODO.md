@@ -120,9 +120,12 @@ implementation. Continue with the next unblocked change.
 26. [x] Make the effective website access policy visible for gateway planning.
         Distinguish whole-site and mounted paths, without exposing runtime
         identity settings or treating the route grant as user authorization.
-27. [ ] Show which consumers depend on a selected producer in the deployment
+27. [x] Show which consumers depend on a selected producer in the deployment
         graph. Trace hard dependencies across scopes, not ordering-only links.
         Keep impact inspection separate from execution selection and grants.
+28. [ ] On a local driver error, distinguish unattempted consumers blocked by a
+        hard dependency from unrelated work that simply did not run. Keep
+        earlier outcomes and the original failure intact.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -149,6 +152,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
+- [x] Downstream impact: four offline graph and inventory tests, CLI Clippy and
+      workspace rustfmt passed. A typed cross-stack consumer was included;
+      shared prerequisites and ordering alone did not add siblings. No CLI or
+      provider invocation.
 - [x] Offline `extraction` and `deployment-bindings` evaluation and Nix lint
       passed. Website planning distinguished inherited access from a protected
       mount on a public site. Gateway checks covered remapped DNS, private

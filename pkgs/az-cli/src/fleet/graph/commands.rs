@@ -4,10 +4,10 @@ use anyhow::{Context, Result, bail};
 use clap::{Args, Parser};
 use serde_json::json;
 
-use super::Graph;
 use super::execution::{self, Mode, Outcome};
 use super::flake::{Flake, Source};
 use super::manifest::DeploymentSpec;
+use super::{Graph, Impact};
 use crate::fleet::deploy::{GenerationChange, SystemGeneration};
 use crate::fleet::plan::{BlockedPlan, Transition};
 use crate::progress::json_output;
@@ -117,6 +117,9 @@ enum Inspection {
     Bindings(Input),
     /// Explain dependencies in order without evaluating providers or applying changes.
     Graph {
+        /// Trace downstream consumers of the selected roots instead of prerequisites.
+        #[arg(long, conflicts_with = "allow")]
+        impact: bool,
         #[command(flatten)]
         input: Input,
         #[command(flatten)]
@@ -298,10 +301,18 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
             json!({"bindings": spec.bindings().collect::<Vec<_>>()})
         }
         Inspection::Status(query) => return query.execute(nix, Mode::Status),
-        Inspection::Graph { input, mut roots } => {
+        Inspection::Graph {
+            input,
+            mut roots,
+            impact,
+        } => {
             let spec = input.load(nix)?;
             roots.resolve(&spec)?;
-            return show_graph(spec.graph(&roots.target, roots.stack.as_deref(), &roots.allow)?);
+            let graph = spec.graph(&roots.target, roots.stack.as_deref(), &roots.allow)?;
+            if impact {
+                return show_impact(spec.impact(graph.roots));
+            }
+            return show_graph(graph);
         }
         Inspection::Run(query) => return query.execute(nix, Mode::Run),
         Inspection::Deploy(query) => return query.execute(nix, Mode::Deploy),
@@ -333,6 +344,26 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
         }
     };
     report(result)
+}
+
+fn show_impact(impact: Impact<'_>) -> Result<()> {
+    if json_output() {
+        return report(impact);
+    }
+    println!("Downstream impact (inspection only; no execution authority)");
+    for root in impact.roots {
+        println!("Producer: {root}");
+    }
+    if impact.consumers.is_empty() {
+        println!("No downstream consumers");
+    }
+    for (id, via) in impact.consumers {
+        println!(
+            "{id}  via {}",
+            via.into_iter().collect::<Vec<_>>().join(", ")
+        );
+    }
+    Ok(())
 }
 
 fn show_graph(graph: Graph<'_>) -> Result<()> {
@@ -446,6 +477,56 @@ fn report(result: impl serde::Serialize) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn impact_follows_hard_edges_not_shared_prerequisites_or_ordering() {
+        let spec = DeploymentSpec::from_projection(Path::new("/absent"), json!({
+            "version": 1, "inspectionOnly": true, "roots": ["platform/dns"],
+            "stacks": {
+                "platform": {"targets": {
+                    "dns": {"type": "terraform", "directory": "dns"},
+                    "edge": {"type": "terraform", "directory": "edge", "requires": ["dns"],
+                             "outputs": {"address": "string"}}
+                }},
+                "production": {"targets": {
+                    "www": {"type": "nixos", "configuration": "api",
+                            "connection": {"host": {"from": "platform/edge", "output": "address"}}},
+                    "worker": {"type": "terraform", "directory": "worker",
+                               "requires": ["platform/dns"], "after": ["www"]}
+                }}
+            }
+        })).unwrap();
+        let graph = spec.graph(&[], None, &[]).unwrap();
+        let impact = spec.impact(graph.roots);
+        assert!(impact.inspection_only);
+        assert_eq!(
+            json!(impact.consumers),
+            json!({
+                "platform/edge": ["platform/dns"],
+                "production/worker": ["platform/dns"],
+                "production/www": ["platform/edge"]
+            })
+        );
+
+        let targets = ["platform/edge".to_owned()];
+        let graph = spec.graph(&targets, None, &[]).unwrap();
+        assert_eq!(
+            json!(spec.impact(graph.roots).consumers),
+            json!({
+                "production/www": ["platform/edge"]
+            })
+        );
+        assert!(
+            Inspection::try_parse_from([
+                "fleet",
+                "graph",
+                "--impact",
+                "--allow",
+                "apply:platform/edge"
+            ])
+            .is_err_and(|e| e.kind() == clap::error::ErrorKind::ArgumentConflict)
+        );
+    }
 
     #[test]
     fn flake_planning_never_claims_managed_actions() {
