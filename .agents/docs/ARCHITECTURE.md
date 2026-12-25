@@ -309,7 +309,9 @@ checkout, not AZ.
   UDP composers and reuses the exposed-port projection. Only TCP carries domain
   names into the stream renderer; UDP has no SNI preread. Optional `listenPort`
   sets the public listener and port mappings, never the named upstream used for
-  registry admission and fabric calls.
+  registry admission and fabric calls. Only explicit TCP `portOnly` without a
+  domain normalizes to a null host group. A sole unnamed upstream bypasses
+  preread; alongside SNI names it supplies the listener's one fallback.
 - `mkHttpsGatewayProxy` binds the vhost, Host and SNI to one HTTPS claim. It
   checks the named client's admitted upstream against the route endpoint before
   exposing any proxy fields. The gateway supplies certificate trust; a route

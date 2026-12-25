@@ -151,21 +151,26 @@
         inbox = protectedMail // {path = "/inbox";};
       };
     };
-    stream.proxies.relay =
-      mail
-      // {
+    stream.proxies = let
+      submission = {
+        inherit (mail) client service;
         port = "smtp";
         listenPort = 587;
       };
-    stream.proxies.datagram =
-      mail
-      // {
-        port = "smtp";
-        protocol = "udp";
-      };
+    in {
+      relay = submission // {inherit (mail) domain;};
+      unnamed = submission // {portOnly = true;};
+      datagram =
+        mail
+        // {
+          port = "smtp";
+          protocol = "udp";
+        };
+    };
   };
   declaredStreams = nginx.streamProxiesFromDeclarations colocated declared.stream.proxies;
   streamConfig = nginx.renderStreamProxies declaredStreams;
+  dedicated = nginx.renderStreamProxies {inherit (declaredStreams) unnamed;};
   webmail = let
     listener = declared.http.proxies.mail;
   in {
@@ -346,6 +351,9 @@ in
   assert nginx.streamPortMappings declaredStreams == ["587:587" "10026:10026/udp"];
   assert pkgs.lib.hasInfix "listen 587;" streamConfig;
   assert pkgs.lib.hasInfix "mail.example.test stream_relay;" streamConfig;
+  assert pkgs.lib.hasInfix "default stream_unnamed;" streamConfig;
+  assert pkgs.lib.hasInfix "proxy_pass stream_unnamed;" dedicated && !(pkgs.lib.hasInfix "ssl_preread" dedicated);
+  assert fails (nginx.renderStreamProxies (declaredStreams // {another = declaredStreams.unnamed;}));
   assert pkgs.lib.hasInfix "listen 10026 udp;" streamConfig;
   assert declared.http.proxies.mail.edgeAuthClient == routes.inbox.edgeAuthClient;
   assert mailProxy.upstreamProtocol == "http" && mailProxy.useUpstreamCsp && mailProxy.upstreams == proxy.upstreams;
@@ -363,6 +371,7 @@ in
   assert fails (declare {http.proxies.mail = protectedMail // {edgeAuthClient = "app";};});
   assert fails (declare {stream.proxies.relay = mail // {client = "native";};});
   assert fails (declare {stream.proxies.relay = mail // {listenPort = 0;};});
+  assert fails (declare {stream.proxies.relay = mail // {portOnly = true;};});
   assert proxy.upstreams == ["10.10.30.60:8443"] && proxy.port == 443;
   assert (route {}).upstreams == ["host.containers.internal:8443"] && (route {}).upstreamTlsName == webmail.hostName;
   assert (route {client = null;}).upstreams == proxy.upstreams;

@@ -916,16 +916,14 @@
     {}
     (builtins.attrNames streamProxies);
 
-  mkNamedStreamProxyServer = listenKey: proxies: let
+  mkStreamProxyListenServer = listenKey: proxies: let
     firstProxy = builtins.head proxies;
-    listenProtocolSuffix =
-      if firstProxy.protocol == "udp"
-      then " udp"
-      else "";
     namedProxies = builtins.filter (proxy: proxy.serverNames != []) proxies;
+    unnamed = builtins.filter (proxy: proxy.serverNames == []) proxies;
     defaultProxy =
-      builtins.head
-      ((builtins.filter (proxy: proxy.serverNames == []) proxies) ++ [firstProxy]);
+      if unnamed == []
+      then firstProxy
+      else builtins.head unnamed;
     upstreamName = proxy: "stream_${sanitizeVariableName proxy.name}";
     mapEntries =
       lib.concatMapStringsSep "\n"
@@ -941,13 +939,17 @@
       }
     '';
   in
-    if firstProxy.protocol == "udp"
+    if builtins.length unnamed > 1
+    then throw "nginx stream listener ${listenKey} has multiple unnamed upstreams; set nginxHostNames for SNI routing or use distinct ports"
+    else if namedProxies == []
+    then mkStreamProxyServer firstProxy.name firstProxy
+    else if firstProxy.protocol == "udp"
     then throw "nginx stream listener ${listenKey} cannot use nginxHostNames because UDP has no TLS SNI preread"
     else
       mapBlock
       + builtins.concatStringsSep "\n" ([
           "server {"
-          "    listen ${toString firstProxy.listenPort}${listenProtocolSuffix};"
+          "    listen ${toString firstProxy.listenPort};"
           "    proxy_pass ${streamListenVariableName listenKey};"
           "    ssl_preread on;"
         ]
@@ -956,13 +958,6 @@
           "}"
           ""
         ]);
-
-  mkStreamProxyListenServer = listenKey: proxies:
-    if builtins.any (proxy: proxy.serverNames != []) proxies
-    then mkNamedStreamProxyServer listenKey proxies
-    else if builtins.length proxies == 1
-    then mkStreamProxyServer (builtins.head proxies).name (builtins.head proxies)
-    else throw "nginx stream listener ${listenKey} has multiple unnamed upstreams; set nginxHostNames for SNI routing or use distinct ports";
 
   renderStreamProxies = streamProxies: let
     upstreamBlocks =

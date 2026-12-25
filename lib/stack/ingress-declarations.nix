@@ -8,7 +8,7 @@
   isPath = value: isNonEmptyString value && builtins.match "/.*" value != null;
   proxyFields = ["accessLog" "client" "domain" "edgeAuthClient" "errorLog" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "rootRedirect" "service" "timeout" "upstream" "upstreamRedirects"];
   routeFields = ["client" "domain" "edgeAuthClient" "logout" "match" "path" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "service" "target" "timeout" "upstream" "upstreamRedirects"];
-  streamProxyFields = ["client" "domain" "listenPort" "port" "protocol" "service"];
+  streamProxyFields = ["client" "domain" "listenPort" "port" "portOnly" "protocol" "service"];
   staticSiteFields = ["domain" "file" "files" "hostNames" "routes"];
   staticFileFields = ["content" "path"];
   staticRouteFields = ["domain" "path"];
@@ -446,9 +446,11 @@
       port = declaration.port or null;
       protocol = declaration.protocol or "tcp";
       listenPort = declaration.listenPort or null;
+      portOnly = declaration.portOnly or false;
     in
       assert require (validService service) "stream proxy ${name} references an unknown service";
-      assert require (validDomain domain) "stream proxy ${name} references an unknown domain group";
+      assert require (builtins.isBool portOnly && (!portOnly || (protocol == "tcp" && !(declaration ? domain)))) "stream proxy ${name} portOnly requires TCP without a domain";
+      assert require (portOnly || validDomain domain) "stream proxy ${name} references an unknown domain group";
       assert require (isNonEmptyString port && validPort service port) "stream proxy ${name} references an unknown service port";
       assert require (builtins.elem protocol ["tcp" "udp"]) "stream proxy ${name} protocol must be tcp or udp";
       assert require (!(declaration ? listenPort) || (builtins.isInt listenPort && listenPort >= 1 && listenPort <= 65535)) "stream proxy ${name} listenPort must be an integer from 1 to 65535";

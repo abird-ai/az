@@ -465,9 +465,12 @@ implementation. Continue with the next unblocked change.
 141. [x] Compose protected service aliases into nginx vhosts. Resolve the
          application and OAuth2 callers independently and preserve each alias's
          Host, HTTPS verification and edge policy.
-142. [ ] Support port-only TCP ingress for server-first protocols and an
+142. [x] Support port-only TCP ingress for server-first protocols and an
          explicit fallback on shared SNI listeners. Reject ambiguous fallback
          routes without changing existing named-only or UDP routing.
+143. [ ] Preview router coverage for a set of named ingress calls. Identify all
+         missing grants and attachments before projecting strict rules, without
+         widening the selection to whole listeners.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -568,9 +571,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       declarations kept application and OAuth callers separate. They rejected
       denied listeners, role overrides, unused auth callers and callback routes
       with an application client. TCP listened and mapped on 587 with SNI,
-      keeping upstream 10026. UDP defaulted to 10026. Protected aliases rendered
-      their own Host and verified TLS name; the HTTP alias used a separate
-      OAuth2 caller. No build or live traffic.
+      keeping upstream 10026. UDP defaulted to 10026. Dedicated TCP skipped
+      preread; shared SNI used one fallback and rejected two. Protected aliases
+      rendered their own Host and verified TLS name; the HTTP alias used a
+      separate OAuth2 caller. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

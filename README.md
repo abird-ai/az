@@ -1364,15 +1364,31 @@ let
 in nginx.renderStreamProxies proxies
 ```
 
-You can also use `proxies` as the ingress model's `stream.proxies`. TCP uses the
-domain group's names for SNI routing. UDP routes by port alone: use a distinct
-port for each UDP upstream.
+You can also use `proxies` as the ingress model's `stream.proxies`. TCP normally
+uses the domain group's names for SNI routing. UDP routes by port alone: use a
+distinct port for each UDP upstream.
 
-By default nginx listens on the named service port. Set `listenPort` (an integer
-from 1 to 65535) on a stream proxy to publish a different port. For example,
-`port = "smtp"; listenPort = 587;` listens and maps TCP port 587 even if the
-private SMTP service uses 10026. Registry admission and Incus forwarding still
-use the private port.
+For a server-first protocol such as SMTP, dedicate a TCP port and set
+`portOnly = true;` **instead of** a domain. This skips TLS preread:
+
+```nix
+ingress.declarations.stream.proxies.submission = {
+  service = "mail";
+  client = "proxy";
+  port = "smtp";
+  listenPort = 587;
+  portOnly = true;
+};
+```
+
+`listenPort` (1–65535) defaults to the named service port. Here nginx listens
+and maps TCP port 587 even if the upstream uses 10026. Registry admission and
+Incus forwarding still use the private port.
+
+On a shared TCP port, one port-only entry can take unmatched or absent SNI. The
+listener still waits for client data, so don't use it for server-first
+protocols. Without that entry the first named proxy remains the fallback.
+Multiple port-only entries on one listener are an error.
 
 For HTTP proxies and routes with `policy.auth = "edge";`, set `edgeAuthClient`
 to check a separate caller against `oauth2-proxy.http`. Use the same field on
