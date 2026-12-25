@@ -469,6 +469,14 @@ fn show_reason(reason: SelectionReason<'_>) -> Result<()> {
         for dep in via {
             println!("{id} depends on {dep}");
         }
+        if let Some(inputs) = reason.inputs.get(id) {
+            for (name, input) in inputs {
+                println!(
+                    "  {name} <- {}.{} ({})",
+                    input.from, input.output, input.kind
+                );
+            }
+        }
     }
     Ok(())
 }
@@ -840,10 +848,17 @@ mod tests {
                 "production/www": ["platform/edge"]
             })
         );
+        assert_eq!(
+            json!(reason.inputs),
+            json!({"production/www": {
+                "connection.host": {"from": "platform/edge", "output": "address", "type": "string"}
+            }})
+        );
         // Worker orders after www, but does not select it.
         let direct = graph.why(&spec, "production/www").unwrap();
         assert_eq!(json!(direct.roots), json!(["production/www"]));
         assert!(direct.dependencies.is_empty());
+        assert!(json!(direct).get("inputs").is_none());
         assert!(graph.why(&spec, "production/docs").is_err());
         assert!(
             Inspection::try_parse_from([

@@ -577,9 +577,13 @@ inputs.zone = { from = "platform/dns", output = "zone" }
 - `graph --why ID` explains an exact target in the current selection. Here
   `production/site` selects `platform/dns` through its zone input. JSON reports
   `target`, the responsible `roots` and a `dependencies` map from each consumer
-  to its direct prerequisites on those paths. A root can select itself. Ordering
-  alone never counts. An unselected ID is an error, not a new root. Use
-  separately from `--allow`, `--details` and `--impact`.
+  to its direct prerequisites on those paths. When a typed input explains a
+  link, `inputs` records its producer, output and type by consumer and input
+  name. Here `inputs["production/site"].zone` points to `platform/dns.zone`; the
+  unrelated bundle input is omitted. This includes `connection.host` references,
+  never resolved values. A root can select itself. Ordering alone never counts.
+  An unselected ID is an error, not a new root. Use separately from `--allow`,
+  `--details` and `--impact`.
 - `graph --impact` traces declared consumers across all stacks, starting only
   from the selected roots. Here `platform/dns` affects `production/site`, not
   its bundle. JSON maps each downstream ID in `consumers` to the direct

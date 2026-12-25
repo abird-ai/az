@@ -44,10 +44,12 @@ struct SelectionReason<'a> {
     target: &'a str,
     roots: BTreeSet<&'a str>,
     dependencies: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    inputs: BTreeMap<&'a str, BTreeMap<&'a str, &'a Input<'a>>>,
 }
 
 impl<'a> Graph<'a> {
-    fn why(&self, spec: &'a DeploymentSpec, id: &str) -> Result<SelectionReason<'a>> {
+    fn why(&self, spec: &'a DeploymentSpec, id: &str) -> Result<SelectionReason<'_>> {
         let mut nodes = self.targets.iter();
         let target = nodes
             .find(|node| node.id == id)
@@ -57,15 +59,22 @@ impl<'a> Graph<'a> {
         // Dependencies precede consumers. Keep only direct links reaching the
         // requested ID, including all branches of a shared dependency.
         let mut dependencies = BTreeMap::new();
+        let mut inputs: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
         for node in nodes {
             let via: BTreeSet<_> = spec.targets[node.id]
                 .hard_edges()
                 .map(String::as_str)
                 .filter(|&dep| dep == target || dependencies.contains_key(dep))
                 .collect();
-            if !via.is_empty() {
-                dependencies.insert(node.id, via);
+            if via.is_empty() {
+                continue;
             }
+            for (&name, input) in &node.inputs {
+                if via.contains(input.from) {
+                    inputs.entry(node.id).or_default().insert(name, input);
+                }
+            }
+            dependencies.insert(node.id, via);
         }
         let roots = self
             .roots
@@ -78,6 +87,7 @@ impl<'a> Graph<'a> {
             target,
             roots,
             dependencies,
+            inputs,
         })
     }
 
