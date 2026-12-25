@@ -37,7 +37,9 @@
   `graph --impact` finds downstream consumers across the full declaration and
   shows their scoped selectors using the same projection as `--details`. For
   multiple producers, `by_root` traces through other selected producers while
-  the combined `consumers` map excludes them. Both traces distinguish explicit
+  the combined `consumers` map excludes them. Intersect declared project and
+  stack roots with both consumers and downstream producers to report affected
+  entry points without expanding selection. Both traces distinguish explicit
   `requires`, typed `inputs` and `readiness_outputs` on traced links, never
   values or grants. Repeated `--from-output` names form one set at a single
   producer. Keep only matching reads there. If the set includes readiness,

@@ -790,6 +790,14 @@ fn show_impact(impact: Impact<'_>) -> Result<()> {
     if impact.by_root.is_empty() && impact.consumers.is_empty() {
         println!("No downstream consumers");
     }
+    for id in impact.affected_project_roots {
+        println!("Affected project root: {id}");
+    }
+    for (stack, ids) in impact.affected_stack_roots {
+        for id in ids {
+            println!("Affected stack root ({stack}): {id}");
+        }
+    }
     print_readiness(impact.readiness_outputs);
     for (id, via) in impact.consumers {
         println!(
@@ -1411,10 +1419,21 @@ mod tests {
                 "production/www": ["platform/edge"]
             })
         );
+        spec.roots.insert("platform/edge".into());
+        spec.stacks
+            .insert("production".into(), ["production/worker".into()].into());
         let producers = ["platform/dns", "platform/edge", "production/docs"].map(str::to_owned);
         let roots = spec.graph(&producers, None, &[]).unwrap().roots;
         assert!(spec.impact(roots.clone(), ["address"].into()).is_err());
         let combined = spec.impact(roots, [].into()).unwrap();
+        assert_eq!(
+            json!(combined)["affected_project_roots"],
+            json!(["platform/edge"])
+        );
+        assert_eq!(
+            json!(combined)["affected_stack_roots"],
+            json!({"production": ["production/worker"]})
+        );
         let trace = dot(&spec, Dot::Impact(&combined));
         assert!(trace.contains(r#""platform/edge" -> "platform/dns" [label="requires"]"#));
         assert!(trace.contains("production/docs") && !trace.contains("after"));
@@ -1443,6 +1462,8 @@ mod tests {
         assert_eq!(json!(address)["from_output"], "address");
         assert!(json!(address).get("readiness_outputs").is_none());
         assert!(json!(address).get("requires").is_none());
+        assert!(json!(address).get("affected_project_roots").is_none());
+        assert!(json!(address).get("affected_stack_roots").is_none());
         assert_eq!(
             address.selectors.keys().copied().collect::<Vec<_>>(),
             ["production/www"]
@@ -1456,7 +1477,7 @@ mod tests {
             json!({"production/www": ["platform/edge"]})
         );
         let ready = spec.impact(roots.clone(), ["ready"].into()).unwrap();
-        assert!(ready.consumers.contains_key("production/worker"));
+        assert!(ready.affected_stack_roots["production"].contains("production/worker"));
         assert!(ready.requires["production/www"].contains("platform/edge"));
         assert_eq!(
             json!(ready)["readiness_outputs"],

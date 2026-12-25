@@ -647,6 +647,11 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   an empty list. If one producer depends on another, the upstream list includes
   both that producer and its consumers. The combined `consumers` map excludes
   all selected producers.
+- To see which deployment entry points depend on a change, check
+  `affected_project_roots` and `affected_stack_roots` in the impact report. For
+  `platform/dns` here, the first lists `production/site` and the second lists it
+  under `production`. A selected producer counts only if it depends on another
+  selected producer. Output filters apply. Empty lists and maps are omitted.
 - Both traces report explicit prerequisites in `requires`, keyed by consumer. If
   `production/site` also lists `platform/dns` in `requires`, removing the `zone`
   input alone won't remove that dependency. An unfiltered trace shows both

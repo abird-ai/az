@@ -234,8 +234,12 @@ struct Impact<'a> {
     // Producer -> all affected targets, including other selected producers.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     by_root: DependencyLinks<'a>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    affected_project_roots: BTreeSet<&'a str>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    affected_stack_roots: DependencyLinks<'a>,
     // A selected producer can also be downstream of another producer.
-    // Keep those direct trace edges for DOT, outside the consumer report.
+    // Keep those links for entry points and DOT, outside the consumer report.
     #[serde(skip)]
     producer_links: DependencyLinks<'a>,
     // Consumer -> direct predecessors on a path from a root.
@@ -660,10 +664,27 @@ impl DeploymentSpec {
                 }
             }
         }
+        let affected_roots = |declared: &'a BTreeSet<String>| {
+            declared
+                .iter()
+                .map(String::as_str)
+                .filter(|id| consumers.contains_key(id) || producer_links.contains_key(id))
+                .collect::<BTreeSet<_>>()
+        };
+        let affected_stack_roots = self
+            .stacks
+            .iter()
+            .filter_map(|(stack, declared)| {
+                let ids = affected_roots(declared);
+                (!ids.is_empty()).then_some((stack.as_str(), ids))
+            })
+            .collect();
         Ok(Impact {
             inspection_only: true,
             roots,
             by_root,
+            affected_project_roots: affected_roots(&self.roots),
+            affected_stack_roots,
             producer_links,
             requires: self.traced_requires(&consumers, filter),
             readiness_outputs: self.traced_readiness(&consumers, filter),
