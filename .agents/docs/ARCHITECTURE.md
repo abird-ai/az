@@ -272,14 +272,14 @@ checkout, not AZ.
   `upstreams`. Both bracket IPv6 once and leave explicit upstreams unchanged.
 - [AI service APIs](../../lib/services/ai/projection.nix) resolve each alias
   independently. A named client must be admitted to that listener, even for
-  aliases on the same service. The registry supplies the endpoint; the alias
-  selects HTTP (default) or HTTPS for both URLs. Reading an alias's optional
-  `instance`, `device` or `modelIds` also requires admission for a named client.
-  `mkConsumers` preserves native URLs, group order and explicit instance names.
-  Service APIs, consumer groups and local inference share the same `/v1` join.
-  Remote providers supply complete API bases. `resolveInference` checks instance
-  uniqueness across backends and exact catalog model admission, not group
-  membership. Only host/port inputs need the
+  aliases on the same service. A resolved private `connect` binding replaces the
+  registry client and listener selection. Both paths check admission before
+  exposing `instance`, `device` or `modelIds`. The alias selects HTTP (default)
+  or HTTPS for both URLs. `mkConsumers` preserves native URLs, group order and
+  explicit instance names. Service APIs, consumer groups and local inference
+  share the same `/v1` join. Remote providers supply complete API bases.
+  `resolveInference` checks instance uniqueness across backends and exact
+  catalog model admission, not group membership. Only host/port inputs need the
   [IPv6 formatter](../../lib/services/support/host-port.nix) shared with nginx
   and website upstreams.
 - [Object storage](../../README.md#bind-a-garage-bucket-to-a-backup-client)

@@ -393,9 +393,12 @@ implementation. Continue with the next unblocked change.
 117. [x] Let HTTP and stream service proxies use a resolved private listener
          binding as their upstream. Preserve listener and TLS settings, reject
          competing endpoint choices and keep edge authentication independent.
-118. [ ] Resolve private inference API aliases from deployment listener bindings
+118. [x] Resolve private inference API aliases from deployment listener bindings
          without a registry lookup. Keep API transport and model metadata local
          to the alias and out of the deployment graph.
+119. [ ] Explain which access rules a selected Incus router projects. Trace
+         concrete segments back to logical grants and distinguish same-fabric
+         traffic from missing attachments without changing policy inputs.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -484,14 +487,16 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       CIDR. Single-caller lookups matched Podman and IPv6 sources. Shared
       listener grants resolved distinct Podman and native endpoints and rejected
       denied clients and endpoint overrides. Access to the default listener did
-      not authorize the GPU port, device or model IDs. Device and model groups
-      kept HTTPS over IPv6 and endpoint order. Catalog selection used the named
-      listener's HTTPS URL and admitted model alias. Consumers kept `/prefix/`
-      natively and derived `/prefix/v1` for OpenAI. Mixed host and Podman
-      sources split by family; IPv4-only lookup rejected the mix. Ingress
-      declarations kept application and OAuth callers separate. They rejected
-      denied listeners, role overrides, unused auth callers and callback routes
-      with an application client. No build or live traffic.
+      not authorize the GPU port, device or model IDs. A bound listener produced
+      native and OpenAI HTTPS URLs over IPv6 without a registry. A route grant
+      failed even on a model ID lookup. Device and model groups kept HTTPS over
+      IPv6 and endpoint order. Catalog selection used the named listener's HTTPS
+      URL and admitted model alias. Consumers kept `/prefix/` natively and
+      derived `/prefix/v1` for OpenAI. Mixed host and Podman sources split by
+      family; IPv4-only lookup rejected the mix. Ingress declarations kept
+      application and OAuth callers separate. They rejected denied listeners,
+      role overrides, unused auth callers and callback routes with an
+      application client. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

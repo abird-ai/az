@@ -1278,6 +1278,22 @@ listener over HTTPS. Each alias resolves its own `port`, `baseUrl` and
 `https`. It sets the URL, not the listener's TLS configuration or client trust.
 Access to `http` doesn't grant access to `gpu`.
 
+If the caller already binds the private listener, use the resolved `connect`
+binding instead of naming a client, service and port:
+
+```nix
+ab.services.ai.projection.mkServiceApis {
+  services.gpu = {
+    binding = config.deploymentBindings."production/search".inference;
+    scheme = "https";
+    modelIds = ["chat"];
+  };
+}
+```
+
+Only registry-backed aliases need `registry`. A public route grant doesn't
+qualify. The binding supplies the host and port, not model access or TLS trust.
+
 With `mkProjection`, use
 `projection.mkApiForClient { registry = serviceRegistry; client = "search"; }`
 for its configured `apiServices`. A denied client fails instead of falling back

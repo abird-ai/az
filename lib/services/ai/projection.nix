@@ -3,6 +3,7 @@ let
   defaultCatalog = import ./catalog.nix;
   inferenceLib = import ./inference.nix;
   hostPort = import ../support/host-port.nix;
+  inherit (import ../support/backend-for-client.nix) endpointForBinding;
   presetLib = import ../llama-router/presets.nix;
   concat = builtins.concatStringsSep;
   isNonEmptyString = value: builtins.isString value && value != "";
@@ -612,18 +613,24 @@ in rec {
 
   # A bare service name selects its http port over HTTP.
   mkServiceApis = {
-    registry,
+    registry ? null,
     services,
     client ? null,
   }: let
-    resolve = listener @ {
-      service,
-      portName,
+    resolve = alias: listener @ {
+      binding ? null,
+      service ? null,
+      portName ? null,
       scheme ? "http",
       instance ? null,
       device ? null,
       modelIds ? [],
     }: let
+      bound = listener ? binding;
+      label =
+        if bound
+        then alias
+        else "${service}.${portName}";
       api = port: baseUrl:
         {
           inherit port baseUrl;
@@ -631,29 +638,36 @@ in rec {
         }
         // selectAttrs listener ["instance" "device" "modelIds"];
     in
-      if !(builtins.elem scheme ["http" "https"])
-      then throw "AI API ${service}.${portName}: expected http or https"
+      if bound && (client != null || listener ? service || listener ? portName)
+      then throw "AI API ${alias}: a binding replaces client, service and portName"
+      else if !bound && (registry == null || service == null || portName == null)
+      then throw "AI API ${alias}: expected a binding or a registry, service and portName"
+      else if !(builtins.elem scheme ["http" "https"])
+      then throw "AI API ${label}: expected http or https"
       else if listener ? instance && !inferenceLib.validRef instance
-      then throw "AI API ${service}.${portName}: invalid inference instance name"
+      then throw "AI API ${label}: invalid inference instance name"
       else if device != null && !isNonEmptyString device
-      then throw "AI API ${service}.${portName}: expected a nonempty device class"
+      then throw "AI API ${label}: expected a nonempty device class"
       else if !(builtins.isList modelIds && builtins.all isNonEmptyString modelIds && duplicateValues modelIds == [])
-      then throw "AI API ${service}.${portName}: expected a list of unique nonempty model IDs"
-      else if client == null
+      then throw "AI API ${label}: expected a list of unique nonempty model IDs"
+      else if !bound && client == null
       then api (registry.portFor service portName) (registry.urlPrivateFor scheme service portName)
       else let
-        endpoint = registry.clientEndpointForService {inherit client service portName;};
+        endpoint =
+          if bound
+          then endpointForBinding binding
+          else registry.clientEndpointForService {inherit client service portName;};
       in
         builtins.seq endpoint (api endpoint.port "${scheme}://${hostPort endpoint}");
   in
-    builtins.mapAttrs (_: listener:
+    builtins.mapAttrs (alias: listener:
       if builtins.isString listener
       then
-        resolve {
+        resolve alias {
           service = listener;
           portName = "http";
         }
-      else resolve listener)
+      else resolve alias listener)
     services;
 
   # Resolve one host AI policy into the generic, repo-agnostic projection.

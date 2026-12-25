@@ -473,6 +473,14 @@
         serverNames = [domain.name];
       }
       // overrides);
+  boundApi = binding:
+    (ab.services.ai.projection.mkServiceApis {
+      services.gpu = {
+        inherit binding;
+        scheme = "https";
+        modelIds = ["chat"];
+      };
+    }).gpu;
   routed = fold (viaListener "edge") platform;
   hostGraph = (fold viaProxy platform).deployment;
   changeRoute = fields: pkgs.lib.recursiveUpdate viaProxy {targets.edge.bindings.site = fields;};
@@ -820,6 +828,14 @@ in
   assert (boundProxy {}).upstreams == ["[fd42::20]:8443"] && (boundProxy {}).port == 8081;
   assert (boundProxy {}).upstreamTlsName == domain.name;
   assert (composer.mkTcpServiceProxy listener).upstreams == (boundProxy {}).upstreams;
+  assert boundApi listener.binding
+  == {
+    port = 8443;
+    baseUrl = "https://[fd42::20]:8443";
+    openAiBaseUrl = "https://[fd42::20]:8443/v1";
+    modelIds = ["chat"];
+  };
+  assert !(builtins.tryEval (boundApi routed.deploymentBindings."production/edge".site).modelIds).success;
   assert builtins.all (args: !(builtins.tryEval (boundProxy args)).success) [
     {client = "edge";}
     {upstreamPortName = "https";}
