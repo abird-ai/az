@@ -1621,6 +1621,24 @@ hostname as Host and SNI, and verifies the certificate for that name against the
 system CA bundle. Select the TLS listener with `port`; the protocol doesn't
 change the port or the OAuth2 connection.
 
+To rewrite redirects **returned by the service**, set `upstreamRedirects` on the
+proxy or route. For example, move links from a legacy origin to the mail host
+without losing the path or query:
+
+```nix
+upstreamRedirects = [{
+  source = { kind = "url"; scheme = "http"; domain = "legacy"; };
+  to = { scheme = "https"; domain = "mail"; path = "/"; };
+  preservePath = true;
+}];
+```
+
+The first matching rule wins. Each domain group must name one host. Use
+`source = { kind = "path"; };` for root-relative redirects like `/login`. Omit
+`preservePath` to replace the entire destination with the literal URL in `to`.
+Preserving the path requires `to.path = "/";`. Raw `from` patterns aren't
+supported here.
+
 To stream uploads on a proxy or route, set `requestBody.buffering = "stream";`.
 Set `response.buffering = "stream";` independently for streamed responses. Omit
 either to keep nginx's default in that direction. Set

@@ -160,6 +160,10 @@
     path = "/oauth2";
     edgeAuthClient = "native";
   };
+  mailOrigin = {
+    scheme = "https";
+    domain = "mail";
+  };
   inboxRoute = pkgs.lib.recursiveUpdate protectedMail {
     path = "/inbox";
     upstream = {
@@ -167,6 +171,12 @@
       host = "domain";
       tlsName = "domain";
     };
+    upstreamRedirects = [
+      {
+        source.kind = "path";
+        to = mailOrigin // {path = "/inbox/";};
+      }
+    ];
     requestBody.maxSize = "upload";
     response.buffering = "stream";
     responseHeaderBufferSize = "8k";
@@ -356,6 +366,17 @@
             maxSize = "message";
             buffering = "stream";
           };
+          upstreamRedirects = [
+            {
+              source = {
+                kind = "url";
+                scheme = "http";
+                domain = "legacy";
+              };
+              to = mailOrigin // {path = "/";};
+              preservePath = true;
+            }
+          ];
           timeout = "mail";
           accessLog = false;
           errorLog = false;
@@ -576,6 +597,8 @@ in
   assert pkgs.lib.hasInfix "location ^~ /inbox/" inboxConfig && pkgs.lib.hasInfix "server 10.10.30.60:8443;" inboxConfig;
   assert builtins.all (directive: pkgs.lib.hasInfix directive inboxConfig) [
     "proxy_pass https://inbox;"
+    "proxy_redirect ~^http://old[.]example[.]test([/?#].*)?$ https://mail.example.test$1;"
+    "proxy_redirect ~^(/(?!/).*)$ https://mail.example.test/inbox/;"
     "proxy_set_header Host mail.example.test;"
     "proxy_ssl_name mail.example.test;"
     "proxy_ssl_verify on;"

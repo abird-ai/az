@@ -303,6 +303,43 @@ rec {
       != null
       && lib.all (part: !(builtins.elem part ["" "." ".."])) (lib.splitString "/" (lib.removePrefix "/" prefix));
 
+    redirectOrigin = {
+      domain,
+      scheme,
+      ...
+    }: let
+      host = registry.domainFor domain;
+    in
+      assert builtins.elem scheme ["http" "https"] || throw "Expected an HTTP or HTTPS redirect origin";
+      assert registry.domains.${domain}
+      == [host]
+      && (httpsOrigin "https://${host}").host or null == host
+      || throw "A redirect origin needs one DNS hostname"; "${scheme}://${host}";
+
+    declaredRedirect = redirect: let
+      inherit (redirect) source to;
+      preserve = redirect.preservePath or false;
+    in
+      assert redirect ? source && !(redirect ? from) || throw "Expected a structured upstream redirect source";
+      assert to.path
+      == "/"
+      || (!preserve && literalPrefix (lib.removeSuffix "/" to.path))
+      || throw "Expected a literal redirect path, or / to preserve the upstream path"; {
+        from =
+          if source == {kind = "path";}
+          then "~^(/(?!/).*)$"
+          else if source.kind == "url"
+          then "~^${builtins.replaceStrings ["."] ["[.]"] (redirectOrigin source)}([/?#].*)?$"
+          else throw "Expected a path or URL redirect source";
+        to =
+          redirectOrigin to
+          + (
+            if preserve
+            then "$1"
+            else to.path
+          );
+      };
+
     # After removing proxy/route fields, reject any unsupported overrides here.
     declaredServiceArgs = {
       client ? null,
@@ -315,13 +352,15 @@ rec {
       responseHeaderBufferSize ? null,
       service,
       timeout ? null,
+      upstreamRedirects ? [],
     }: let
       clientMaxBodySize =
         if (requestBody.maxSize or null) == null
         then null
         else bodyLimit requestBody.maxSize;
-      buffering =
-        optional ((requestBody.buffering or null) == "stream") {proxyRequestBuffering = false;}
+      extra =
+        optional (upstreamRedirects != []) {proxyRedirects = map declaredRedirect upstreamRedirects;}
+        // optional ((requestBody.buffering or null) == "stream") {proxyRequestBuffering = false;}
         // optional ((response.buffering or null) == "stream") {proxyBuffering = false;}
         // optional (responseHeaderBufferSize != null) {proxyBufferSize = responseHeaderBufferSize;};
     in
@@ -329,7 +368,7 @@ rec {
       == null
       || (builtins.isString responseHeaderBufferSize && builtins.match "[1-9][0-9]*[kKmM]?" responseHeaderBufferSize != null)
       || throw "Expected a positive literal nginx response header buffer size";
-        withExtra (declaredHttpPolicy edgeAuthClient clientMaxBodySize policy) buffering
+        withExtra (declaredHttpPolicy edgeAuthClient clientMaxBodySize policy) extra
         // {
           inherit client clientMaxBodySize;
           timeout =
