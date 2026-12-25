@@ -219,6 +219,8 @@ in
     openAiBaseUrl = "http://host.containers.internal:11434/v1";
   };
   assert (api ipv6 "native").ollama.openAiBaseUrl == "http://[fd42::62]:11434/v1";
+  assert (ai.mkApi ipv6).gpu == (api ipv6 "native").gpu;
+  assert ipv6.upstreamsFor "client" 11436 == ["[fd42::62]:11436"];
   assert fails (api base "denied").ollama;
   assert fails (api base "app").gpu;
   assert (api base "native").gpu == (ai.mkApi base).gpu;

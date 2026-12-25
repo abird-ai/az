@@ -176,7 +176,9 @@ checkout, not AZ.
 - The [service registry](../../lib/stack/registry.nix) projects each listener's
   explicit callers by address family, deduplicated in policy order. The same
   placement check selects the Podman host for a co-located client and its subnet
-  for the listener. Shared placement alone grants no access.
+  for the listener. Shared placement alone grants no access. Role upstreams
+  follow the active group; service upstreams and private URLs follow the service
+  placement. Only the rendered host-port pair brackets IPv6.
 - [Ingress declarations](../../lib/stack/ingress-declarations.nix) resolve a
   named client's service listener during normalization. They retain the client
   name, not the endpoint. The consumer maps the declaration to composer inputs.

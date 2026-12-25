@@ -350,6 +350,12 @@ in rec {
     trustedCidrs ? [],
   }: let
     isIpv6 = address: builtins.match ".*:.*" address != null;
+    upstream = address: port: let
+      host =
+        if isIpv6 address
+        then "[${address}]"
+        else address;
+    in "${host}:${toString port}";
     cidrsByFamily = cidrs: {
       ipv4 = builtins.filter (cidr: !isIpv6 cidr) cidrs;
       ipv6 = builtins.filter isIpv6 cidrs;
@@ -522,7 +528,7 @@ in rec {
               )
         )
         endpointGroups;
-      upstreamFor = role: port: "${(activeEndpoint role).address}:${toString port}";
+      upstreamFor = role: port: upstream (serviceRegistry.addressFor role) port;
       upstreamsFor = role: port: [(serviceRegistry.upstreamFor role port)];
       serviceFor = service: serviceRegistry.services.${service};
       roleForService = service: (serviceRegistry.serviceFor service).role;
@@ -573,9 +579,9 @@ in rec {
         };
       portSpecFor = service: portName: (serviceRegistry.serviceFor service).ports.${portName};
       portFor = service: portName: (serviceRegistry.portSpecFor service portName).port;
-      upstreamForService = service: portName: "${serviceRegistry.ipForService service}:${toString (serviceRegistry.portFor service portName)}";
+      upstreamForService = service: portName: upstream (serviceRegistry.ipForService service) (serviceRegistry.portFor service portName);
       upstreamsForService = service: portName: [(serviceRegistry.upstreamForService service portName)];
-      # Private URLs target the active internal service IP and named host port.
+      # Private URLs follow the service placement and named host port.
       urlPrivateFor = scheme: service: portName: "${scheme}://${serviceRegistry.upstreamForService service portName}";
       # Public URLs target the service's external domain and the default HTTPS port.
       urlPublicFor = service: "https://${serviceRegistry.domainFor (serviceRegistry.serviceFor service).domain}";

@@ -197,9 +197,12 @@ implementation. Continue with the next unblocked change.
 50. [x] Accept a named client on service-backed HTTP and stream ingress
         declarations. Check listener admission and preserve the client for the
         renderer. Reject competing role overrides and non-service targets.
-51. [ ] Bracket IPv6 hosts in registry upstreams and private URLs, including
+51. [x] Bracket IPv6 hosts in registry upstreams and private URLs, including
         role lookups and services without a named client. Keep bare addresses
         unchanged for DNS, policy and placement.
+52. [ ] Accept bare IPv6 addresses in inspection-only service endpoint grants.
+        Preserve separate host and port fields and reject URLs, prefixes and
+        malformed addresses without relaxing other deployment labels.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -246,7 +249,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 - [x] Offline service-client, AI projection, extraction and component-boundary
       evaluation and Nix lint passed. Website, HTTP and stream clients used
       admitted upstreams. Logout kept its public redirect. AI clients used the
-      Podman host or bracketed IPv6. Access to the default listener did not
+      Podman host or bracketed IPv6. Registry role upstreams and clientless
+      private URLs also bracketed IPv6. Access to the default listener did not
       authorize the GPU port. Consumer views kept the service URL and model IDs.
       Mixed host and Podman sources split by family; IPv4-only lookup rejected
       the mix. Ingress declarations retained the admitted client and rejected

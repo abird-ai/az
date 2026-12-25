@@ -1107,7 +1107,9 @@ With `mkProjection`, use
 `projection.mkApiForClient { registry = serviceRegistry; client = "search"; }`
 for its configured `apiServices`. A denied client fails instead of falling back
 to the service address. Omit `client` or keep `projection.mkApi serviceRegistry`
-for the original address lookup.
+for the original address lookup. Both forms bracket IPv6 in URLs. Pass bare
+addresses to the registry: `upstreamFor` and `upstreamForService` add brackets
+when joining an IPv6 address to a port.
 
 Pass the result directly to `ab.services.ai.projection.mkConsumers`, for example
 `mkConsumers { ollamaEndpoints = [apis.ollama]; }`. An explicit `url` takes
