@@ -174,7 +174,9 @@ checkout, not AZ.
   bindings by resource, consumer and binding name. It reports only the
   operation, including for external resources with no graph target.
   `deploymentUnusedGrants` compares declared grants with that index by resource,
-  operation and consumer. It lists only unbound target IDs, outside v1.
+  operation and consumer. It lists only unbound target IDs, outside v1. For
+  bound S3 grants, `deploymentUnusedS3Verbs` subtracts all requests for the same
+  triple across binding names and prefixes, preserving grant order.
   `deploymentClaimOwners` maps each exact claim to the consuming target and
   binding name. Check exact claims, then case-folded public CNAMEs across zones.
   Report competing bindings even when only the graph is requested.

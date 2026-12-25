@@ -444,9 +444,12 @@ implementation. Continue with the next unblocked change.
 134. [x] Compare PostgreSQL listener admission with provisioned database roles
          by caller. Preserve service names across shared addresses without
          changing client grants, HBA or server policy.
-135. [ ] Show which verbs a bound S3 grant offers beyond those requested by the
+135. [x] Show which verbs a bound S3 grant offers beyond those requested by the
          consumer. Combine all bindings for the same resource, operation and
          consumer without widening permissions or inferring live use.
+136. [ ] Compose narrow Incus forwarding rules for one admitted listener. Use
+         only assigned caller and service addresses and the requested protocol
+         and port. Reject missing grants or attachments; skip local calls.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -505,22 +508,24 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       listener, retained origin and policy, and rejected a public route grant.
       S3 URLs used the granted IPv4 or bracketed IPv6 endpoint. Requiring the
       offered bucket and region preserved the graph and narrower prefix; either
-      mismatch failed. Protected aliases kept the admitted port and used their
-      own domains for HTTPS. Invalid protocols, addresses, missing grants and
-      policy overrides failed. State and address resolved the Worker and R2
-      resource names without changing the graph or reading live state. Conflicts
-      named the targets or resources. Repeating an address within one resource
-      failed; reuse in a different state passed. Direct consumers included the
-      external zone binding and all DNS aliases. Unbound grants identified the
-      unused website route, database client and a second operation on the same
-      external zone. Claim lookup identified the edge route and the delegated
-      zone's DNS binding. Public routes traced NixOS and Terraform gateways.
-      Unpaired routes distinguished aliases, external DNS and a mismatched
-      gateway. Graph-only reads named both bindings on exact claim and
-      cross-zone CNAME conflicts. The nginx gateway kept one public name and
-      rejected a denied caller, a different admitted port and a route without a
-      private listener. The protected vhost rendered OAuth2 on a separate IPv6
-      listener and kept HTTPS verification for the application. No live traffic.
+      mismatch failed. Only `delete` went unrequested across two prefixes; fully
+      requested grants were omitted. Protected aliases kept the admitted port
+      and used their own domains for HTTPS. Invalid protocols, addresses,
+      missing grants and policy overrides failed. State and address resolved the
+      Worker and R2 resource names without changing the graph or reading live
+      state. Conflicts named the targets or resources. Repeating an address
+      within one resource failed; reuse in a different state passed. Direct
+      consumers included the external zone binding and all DNS aliases. Unbound
+      grants identified the unused website route, database client and a second
+      operation on the same external zone. Claim lookup identified the edge
+      route and the delegated zone's DNS binding. Public routes traced NixOS and
+      Terraform gateways. Unpaired routes distinguished aliases, external DNS
+      and a mismatched gateway. Graph-only reads named both bindings on exact
+      claim and cross-zone CNAME conflicts. The nginx gateway kept one public
+      name and rejected a denied caller, a different admitted port and a route
+      without a private listener. The protected vhost rendered OAuth2 on a
+      separate IPv6 listener and kept HTTPS verification for the application. No
+      live traffic.
 - [x] Offline service-client, AI projection, inference and module, extraction
       and component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. HTTPS and TCP proxies used the

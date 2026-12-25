@@ -590,6 +590,13 @@
       scheme = "http";
     })
     platform;
+  splitBackup =
+    fold (pkgs.lib.recursiveUpdate (backupWith {verbs = ["list" "get"];}) {
+      targets.proxy.bindings.reports =
+        scopedBackup.stacks.production.deployment.targets.proxy.bindings.archive
+        // {verbs = ["put"];};
+    })
+    platform;
   # Manual and backup share an address; edge has SQL but not listener admission.
   reporting = {
     registry = config.stacks.production.serviceRegistry;
@@ -929,6 +936,8 @@ in
   assert archivedV6.deploymentBindings."production/proxy".archive.s3.endpointUrl == "https://[fd42::40]:3900";
   assert archived.deployment.stacks.production.targets.proxy.connection == proxy.connection;
   assert rejects (backup ["list" "get" "put"]) platform;
+  assert archived.deploymentUnusedS3Verbs == {};
+  assert splitBackup.deploymentUnusedS3Verbs == {"production/archive".backup."production/proxy" = ["delete"];};
   assert scopedBackup.deployment == archived.deployment;
   assert scopedBackup.deploymentBindings."production/proxy".archive.s3 == archive // {prefix = "controller-prod/reports";};
   assert rejects (backupWith {requiredS3 = archiveDestination // {bucket = "other";};}) platform;

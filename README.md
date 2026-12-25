@@ -911,7 +911,13 @@ same path or a child such as `"controller-prod/reports"`. Use the full
 bucket-relative path: `"controller-prod-old"` is a sibling, not a child. An
 empty grant prefix denotes the bucket root.
 
-This changes client settings, not live permissions. The exported graph records
+To review a bound grant, inspect
+`config.deploymentUnusedS3Verbs."production/archive".backup."production/proxy"`.
+If one binding requests `list` and `get` and another requests `put` under a
+child prefix, the result is `["delete"]`. Fully requested grants are omitted.
+Grants without any binding appear only in `deploymentUnusedGrants`.
+
+Bindings configure the client, not live permissions. The exported graph records
 the host dependency, not S3 settings or credentials. The application still owns
 its secrets, repository identity, retention and restore verification.
 

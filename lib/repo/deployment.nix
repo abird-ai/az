@@ -386,33 +386,43 @@
     mapAttrs (_: builtins.listToAttrs) (builtins.groupBy (use: use.consumer) uses);
   deploymentResourceConsumers = mapAttrs byConsumer (builtins.groupBy (use: use.resource) bindingUses);
 
+  # Omit empty groups and leaves from both grant reports.
+  nonEmpty = f: attrs:
+    builtins.listToAttrs (collect (name: entry: let
+      value = f name entry;
+    in
+      if value == [] || value == {}
+      then []
+      else [{inherit name value;}])
+    attrs);
+
   # A consumer may bind several operations on the same resource.
   unusedGrants = name: resource: let
     consumers = deploymentResourceConsumers.${name} or {};
-    unused = operation: grants: let
-      unbound =
-        builtins.filter
-        (consumer: !elem operation (attrValues (consumers.${consumer} or {})))
-        (attrNames grants);
-    in
-      if unbound == []
-      then []
-      else [
-        {
-          name = operation;
-          value = unbound;
-        }
-      ];
-    operations = collect unused (resource.operations or {});
+    unused = operation: grants:
+      builtins.filter
+      (consumer: !elem operation (attrValues (consumers.${consumer} or {})))
+      (attrNames grants);
   in
-    if operations == []
-    then []
-    else [
-      {
-        inherit name;
-        value = builtins.listToAttrs operations;
-      }
-    ];
+    nonEmpty unused (resource.operations or {});
+
+  unusedS3Verbs = name: resource: let
+    consumers = deploymentResourceConsumers.${name} or {};
+    unused = operation: consumer: grant: let
+      # All prefixes bound by this caller share the operation's grant.
+      requested = collect (binding: action:
+        if action == operation
+        then deploymentBindings.${consumer}.${binding}.s3.verbs
+        else [])
+      (consumers.${consumer} or {});
+    in
+      if requested == []
+      then []
+      else builtins.filter (verb: !elem verb requested) grant.verbs;
+  in
+    if (resource.s3 or null) == null
+    then {}
+    else nonEmpty (operation: nonEmpty (unused operation)) resource.operations;
 
   soleBinding = kind: key:
     soleOwner "${kind} '${key}' claimed by multiple bindings" (use: "${use.consumer}.${use.name}");
@@ -561,7 +571,8 @@ in
       deploymentPublicRoutes = builtins.listToAttrs routes.right;
       deploymentUnpairedRoutes = builtins.listToAttrs routes.wrong;
       inherit deploymentResourceConsumers;
-      deploymentUnusedGrants = builtins.listToAttrs (collect unusedGrants resources);
+      deploymentUnusedGrants = nonEmpty unusedGrants resources;
+      deploymentUnusedS3Verbs = nonEmpty unusedS3Verbs resources;
       deploymentStateOwners = stateOwners;
       inherit deploymentStateResources;
       # v1 cannot verify external facts or enforce workload policy at execution.
