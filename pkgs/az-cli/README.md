@@ -802,6 +802,11 @@ az fleet deploy --manifest az.toml --target production/site --allow build:produc
   it from running, `waiting_for` names the direct prerequisites to follow. A
   target skipped only because execution stopped has no `waiting_for`; that does
   not mean it is ready.
+- In local plans, status and execution reports, `result.blocked_roots` follows
+  those waits to the original producers. If `site` waits on `edge` and `edge`
+  waits on `dns`, the map shows `{"site": ["dns"]}`. Check the `outcome` of
+  `dns` in `targets`. A planned change or drift on a root doesn't block that
+  root. Ordering alone and unrelated skipped work don't appear in the map.
 - Set `inspectionOnly = true` at the top level of a long-form declaration for a
   comparison view. It rejects grants, planning, status and execution.
 

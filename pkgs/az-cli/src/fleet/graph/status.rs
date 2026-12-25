@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use super::{DependencyLinks, Graph, manifest::DeploymentSpec};
+use super::{Graph, manifest::DeploymentSpec};
 use crate::fleet::deploy::{GenerationChange, SystemGeneration};
 use crate::fleet::inventory::DeployMode;
 use crate::fleet::plan::{Recovery, Transition, installed_blocker};
@@ -224,30 +224,8 @@ impl<'a> Graph<'a> {
         }
         self.trace_blockers(spec, |node| blocking_hosts.contains(node.id));
         self.blocking_hosts = blocking_hosts;
-        self.blocked_roots = self.blockers_by_root();
+        self.summarize_blockers();
         Ok(())
-    }
-
-    fn blockers_by_root(&self) -> DependencyLinks<'a> {
-        let mut blockers = DependencyLinks::new();
-        if self.blocking_hosts.is_empty() {
-            return blockers;
-        }
-        // Each waiting link points to an earlier node with known blockers.
-        for node in &self.targets {
-            let mut hosts = BTreeSet::new();
-            if self.blocking_hosts.contains(node.id) {
-                hosts.insert(node.id);
-            }
-            for &dep in &node.waiting_for {
-                hosts.extend(blockers[dep].iter().copied());
-            }
-            if !hosts.is_empty() {
-                blockers.insert(node.id, hosts);
-            }
-        }
-        blockers.retain(|id, _| self.roots.contains(id));
-        blockers
     }
 }
 

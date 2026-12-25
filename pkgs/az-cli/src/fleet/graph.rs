@@ -162,6 +162,30 @@ impl<'a> Graph<'a> {
             }
         }
     }
+
+    fn summarize_blockers(&mut self) {
+        let mut blockers = DependencyLinks::new();
+        for node in &self.targets {
+            let mut causes = BTreeSet::new();
+            // Only a saved host observation can block its own root directly.
+            if self.blocking_hosts.contains(node.id) {
+                causes.insert(node.id);
+            }
+            for &dep in &node.waiting_for {
+                // A wait ends at the producer unless it is itself waiting.
+                if let Some(upstream) = blockers.get(dep) {
+                    causes.extend(upstream.iter().copied());
+                } else {
+                    causes.insert(dep);
+                }
+            }
+            if !causes.is_empty() {
+                blockers.insert(node.id, causes);
+            }
+        }
+        blockers.retain(|id, _| self.roots.contains(id));
+        self.blocked_roots = blockers;
+    }
 }
 
 #[derive(Serialize)]

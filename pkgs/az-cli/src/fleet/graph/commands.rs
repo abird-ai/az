@@ -233,6 +233,7 @@ impl Execution {
             print_graph(graph);
             return Err(error);
         }
+        graph.summarize_blockers();
         show_graph(graph)
     }
 }
@@ -289,6 +290,7 @@ impl<'a> Graph<'a> {
                 Some(Outcome::Current | Outcome::Changed | Outcome::NotAttempted)
             )
         });
+        self.summarize_blockers();
     }
 }
 
@@ -1044,12 +1046,28 @@ mod tests {
     }
 
     #[test]
-    fn stopped_graph_distinguishes_blocked_consumers_from_unattempted_work() {
+    fn local_blockers_follow_waits_not_ordering_or_unattempted_work() {
         let spec = scoped_spec();
+        // Planning DNS blocks its consumer, not DNS itself.
+        let roots = ["platform/dns".into(), "platform/edge".into()];
+        let mut graph = spec.graph(&roots, None, &[]).unwrap();
+        graph.targets[0].outcome = Some(Outcome::Planned);
+        graph.targets[1].outcome = Some(Outcome::Waiting);
+        graph.targets[1].waiting_for.insert("platform/dns");
+        graph.summarize_blockers();
+        assert_eq!(
+            json!(graph.blocked_roots),
+            json!({"platform/edge": ["platform/dns"]})
+        );
+
         let roots = ["production/www".into(), "production/worker".into()];
         let mut graph = spec.graph(&roots, None, &[]).unwrap();
         graph.targets[0].outcome = Some(Outcome::Unconfirmed);
         graph.record_stop(&spec);
+        assert_eq!(
+            json!(graph.blocked_roots),
+            json!({"production/www": ["platform/dns"], "production/worker": ["platform/dns"]})
+        );
         let nodes = json!(graph.targets);
         assert_eq!(nodes[0]["outcome"], "unconfirmed");
         assert_eq!(nodes[1]["waiting_for"], json!(["platform/dns"]));
@@ -1060,6 +1078,10 @@ mod tests {
         let mut graph = spec.graph(&roots, None, &[]).unwrap();
         graph.targets[1].outcome = Some(Outcome::CheckFailed);
         graph.record_stop(&spec);
+        assert_eq!(
+            json!(graph.blocked_roots),
+            json!({"production/www": ["platform/edge"]})
+        );
         let nodes = json!(graph.targets);
         assert_eq!(nodes[2]["waiting_for"], json!(["platform/edge"]));
         assert_eq!(nodes[3]["outcome"], "not_attempted");

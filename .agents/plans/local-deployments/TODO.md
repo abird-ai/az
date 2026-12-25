@@ -408,9 +408,12 @@ implementation. Continue with the next unblocked change.
 122. [x] Let nginx use a resolved private listener for edge auth requests and
          OAuth2 callbacks. Allow each logout hop to bind its own upstream. Keep
          application admission and public redirects independent.
-123. [ ] Show which prerequisites hold up selected roots in local cold plans and
+123. [x] Show which prerequisites hold up selected roots in local cold plans and
          stopped runs. Trace waiting links to the original outcomes, not
          ordering edges or work skipped only because execution stopped.
+124. [ ] Trace an admitted service connection to matching fabric grants by
+         placement, protocol and listener port. Distinguish registry admission
+         from declared network access without claiming reachability.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -461,7 +464,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       Terraform target. An ordering-only root stayed clear. Profile drift alone
       cleared both summaries and showed which generation matched. Missing rows,
       unavailable hosts and missing profiles stayed distinct without masking a
-      missing dispatcher. No package build, CLI or provider invocation.
+      missing dispatcher. Local reports traced waits to a planned or unconfirmed
+      producer and excluded unrelated work after a preflight failure. No package
+      build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
       matching bucket grant requirement preserved the graph; either a different
       identity or policy failed. Routing and DNS rejected mismatched grants
