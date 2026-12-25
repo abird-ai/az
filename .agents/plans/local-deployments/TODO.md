@@ -86,9 +86,12 @@ implementation. Continue with the next unblocked change.
 15. [x] Preflight the same route resource that dispatch uses. Without an
         explicit override, use the target for setup and cutover and the source
         for rollback, even on a third executor or a shared Incus controller.
-16. [ ] Preflight the broker operations in the transaction's actual step plan.
+16. [x] Preflight the broker operations in the transaction's actual step plan.
         Match copy versus verification, direction, producing resource and root
         mapping. Do not require a broker for rollback without a transfer.
+17. [ ] Require retained stopped-writer evidence to prove the requested inactive
+        state. A successful status job with no expectation or an active
+        expectation must not authorize activation.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -115,6 +118,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
+- [x] Broker preflight: 35 focused offline tests, CLI Clippy and workspace
+      rustfmt passed. Reverse copy and verification used the target alias,
+      swapped roots and one pin check per peer. Verify requested no copy.
+      Rollback before activation needed no broker. Resumed steps already
+      completed or overridden made no probes. No live agents.
 - [x] Route admission: 22 focused offline tests, CLI Clippy and workspace
       rustfmt passed. A proxy checked the target alias and rejected a missing
       profile on an explicit override. Setup and rollback selected distinct

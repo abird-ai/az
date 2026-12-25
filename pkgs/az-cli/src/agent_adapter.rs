@@ -1,4 +1,5 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, btree_map::Entry};
 use std::fs::File;
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -2252,12 +2253,7 @@ impl NativeAdapter {
             }
         }
 
-        if matches!(
-            action,
-            Action::Seed | Action::Prepare | Action::Verify | Action::Rollback
-        ) {
-            self.preflight_broker_transfer(transaction, &source_resource)?;
-        }
+        self.preflight_broker_transfers(transaction, action)?;
 
         match action {
             Action::Cutover => {
@@ -2276,36 +2272,40 @@ impl NativeAdapter {
         Ok(())
     }
 
-    fn preflight_broker_transfer(&self, transaction: &Transaction, resource: &str) -> Result<()> {
-        let broker = self
-            .config
-            .transfer_broker
-            .as_deref()
-            .context("manager inventory has no transfer_broker")?;
-        let source = self
-            .config
-            .pinned_broker_endpoint(&transaction.source, true)?;
-        let target = self
-            .config
-            .pinned_broker_endpoint(&transaction.target, false)?;
-        let job_id = format!(
-            "preflight-{}",
-            &digest_bytes(transaction.id.as_bytes())[..24]
-        );
-        self.materialize_profile_job_spec(
-            broker,
-            &job_id,
-            &transaction.id,
-            resource,
-            &[
-                "--broker-copy".to_owned(),
-                serde_json::to_string(&source)?,
-                "--target-endpoint".to_owned(),
-                serde_json::to_string(&target)?,
-                "--data-root-plan".to_owned(),
-                serde_json::to_string(&transaction.data_root_plan)?,
-            ],
-        )?;
+    fn preflight_broker_transfers(&self, transaction: &Transaction, action: Action) -> Result<()> {
+        // Copy and verification in this admission must observe the same peer pins.
+        let mut transfers = BTreeMap::new();
+        for operation in crate::steps_for(action, transaction) {
+            let Some((direction, mode)) = broker_step(operation) else {
+                continue;
+            };
+            // A fresh epoch can reset old markers after dry planning.
+            if transaction.pending_action == Some(action)
+                && transaction.pending_step_id(action, operation).is_none()
+            {
+                continue;
+            }
+            let transfer = match transfers.entry(direction) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(self.move_transfer(transaction, direction)?),
+            };
+            let suffix = match mode {
+                BrokerMode::Copy => "",
+                BrokerMode::Verify => "-verify",
+            };
+            let job_id = format!(
+                "preflight-{}{suffix}",
+                &digest_bytes(transaction.id.as_bytes())[..24]
+            );
+            self.materialize_profile_job_spec(
+                transfer.broker,
+                &job_id,
+                &transaction.id,
+                &transfer.resource,
+                &transfer.arguments(mode, None, false)?,
+            )
+            .with_context(|| format!("preflight broker step {operation:?}"))?;
+        }
         Ok(())
     }
 
@@ -2529,11 +2529,14 @@ impl NativeAdapter {
         operation: &str,
     ) -> Result<String> {
         let endpoint = match operation {
-            "hold-source" | "assert-source-stopped" | "verify-final" => &transaction.source,
-            "hold-target" | "assert-target-stopped" | "reverse-transfer" | "verify-reverse" => {
-                &transaction.target
+            "hold-source" | "assert-source-stopped" => &transaction.source,
+            "hold-target" | "assert-target-stopped" => &transaction.target,
+            _ => {
+                let (direction, _) = broker_step(operation).with_context(|| {
+                    format!("unsupported retained evidence operation {operation:?}")
+                })?;
+                direction.endpoints(transaction).0
             }
-            _ => bail!("unsupported retained evidence operation {operation:?}"),
         };
         self.transaction_resource_for_host(transaction, endpoint)
     }
@@ -2906,48 +2909,38 @@ impl NativeAdapter {
         )
     }
 
-    fn run_broker_job(
-        &self,
-        transaction: &Transaction,
-        resource: &str,
-        source: &str,
-        target: &str,
-        verify: bool,
-    ) -> Result<()> {
-        let job_id = transaction
-            .active_job_id
-            .as_deref()
-            .context("native broker invocation requires a durable active job ID")?;
-        let reverse_plan;
-        let plan = if source == transaction.source && target == transaction.target {
-            &transaction.data_root_plan
-        } else if source == transaction.target && target == transaction.source {
-            reverse_plan = transaction
-                .data_root_plan
-                .iter()
-                .map(|root| DataRootPlan {
-                    name: root.name.clone(),
-                    source: root.target.clone(),
-                    target: root.source.clone(),
-                    excludes: root.excludes.clone(),
-                })
-                .collect::<Vec<_>>();
-            &reverse_plan
-        } else {
-            bail!("broker transfer endpoints do not match the durable transaction");
-        };
-        self.run_broker_profile_job(
-            job_id,
-            &transaction.id,
-            resource,
+    fn move_transfer<'a>(
+        &'a self,
+        transaction: &'a Transaction,
+        direction: BrokerDirection,
+    ) -> Result<BrokerTransfer<'a>> {
+        let (source, target) = direction.endpoints(transaction);
+        self.broker_transfer(
             source,
             target,
-            verify,
-            None,
-            Some(plan),
-            false,
-        )?;
-        Ok(())
+            Cow::Owned(self.transaction_resource_for_host(transaction, source)?),
+            direction.roots(transaction),
+        )
+    }
+
+    fn broker_transfer<'a>(
+        &'a self,
+        source: &str,
+        target: &str,
+        resource: Cow<'a, str>,
+        roots: Cow<'a, [DataRootPlan]>,
+    ) -> Result<BrokerTransfer<'a>> {
+        Ok(BrokerTransfer {
+            broker: self
+                .config
+                .transfer_broker
+                .as_deref()
+                .context("manager inventory has no transfer_broker")?,
+            source: self.config.pinned_broker_endpoint(source, true)?,
+            target: self.config.pinned_broker_endpoint(target, false)?,
+            resource,
+            roots,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2963,36 +2956,24 @@ impl NativeAdapter {
         data_root_plan: Option<&[DataRootPlan]>,
         backup_source: bool,
     ) -> Result<Value> {
-        let broker = self
-            .config
-            .transfer_broker
-            .as_deref()
-            .context("manager inventory has no transfer_broker")?;
-        let source = self.config.pinned_broker_endpoint(source, true)?;
-        let target = self.config.pinned_broker_endpoint(target, false)?;
-        let mut arguments = vec![
-            if verify {
-                "--broker-verify".to_owned()
-            } else {
-                "--broker-copy".to_owned()
-            },
-            serde_json::to_string(&source)?,
-            "--target-endpoint".to_owned(),
-            serde_json::to_string(&target)?,
-        ];
-        if let Some(destination_root) = destination_root {
-            arguments.extend([
-                "--destination-root".to_owned(),
-                destination_root.to_string_lossy().into_owned(),
-            ]);
-        }
-        if let Some(plan) = data_root_plan.filter(|plan| !plan.is_empty()) {
-            arguments.extend(["--data-root-plan".to_owned(), serde_json::to_string(plan)?]);
-        }
-        if backup_source {
-            arguments.push("--backup-source".to_owned());
-        }
-        self.run_profile_job_result(broker, job_id, transaction_id, resource, &arguments)
+        let transfer = self.broker_transfer(
+            source,
+            target,
+            Cow::Borrowed(resource),
+            Cow::Borrowed(data_root_plan.unwrap_or_default()),
+        )?;
+        let mode = if verify {
+            BrokerMode::Verify
+        } else {
+            BrokerMode::Copy
+        };
+        self.run_profile_job_result(
+            transfer.broker,
+            job_id,
+            transaction_id,
+            &transfer.resource,
+            &transfer.arguments(mode, destination_root, backup_source)?,
+        )
     }
 }
 
@@ -3627,36 +3608,21 @@ impl<'a> WorkflowItemAdapter<'a> {
             return Ok(());
         }
 
-        let expected_kind = match operation {
-            "hold-source" | "hold-target" => "hold",
-            "assert-source-stopped" | "assert-target-stopped" => "status",
-            "verify-final" | "verify-reverse" => "broker_verify",
-            "reverse-transfer" => "broker_copy",
+        let broker = broker_step(operation);
+        let expected_kind = match (operation, broker) {
+            ("hold-source" | "hold-target", _) => "hold",
+            ("assert-source-stopped" | "assert-target-stopped", _) => "status",
+            (_, Some((_, BrokerMode::Verify))) => "broker_verify",
+            ("reverse-transfer", Some((_, BrokerMode::Copy))) => "broker_copy",
             _ => bail!("unsupported retained evidence operation {operation:?}"),
         };
         if spec.pointer("/operation/kind").and_then(Value::as_str) != Some(expected_kind) {
             bail!("retained prepare job {job_id:?} has mismatched operation");
         }
-        if matches!(
-            operation,
-            "verify-final" | "verify-reverse" | "reverse-transfer"
-        ) {
-            let reverse = matches!(operation, "verify-reverse" | "reverse-transfer");
-            let (source_host, target_host) = if reverse {
-                (&transaction.target, &transaction.source)
-            } else {
-                (&transaction.source, &transaction.target)
-            };
-            let source = serde_json::to_value(
-                self.native
-                    .config
-                    .pinned_broker_endpoint(source_host, true)?,
-            )?;
-            let target = serde_json::to_value(
-                self.native
-                    .config
-                    .pinned_broker_endpoint(target_host, false)?,
-            )?;
+        if let Some((direction, _)) = broker {
+            let transfer = self.native.move_transfer(transaction, direction)?;
+            let source = serde_json::to_value(transfer.source)?;
+            let target = serde_json::to_value(transfer.target)?;
             if spec.pointer("/operation/source") != Some(&source)
                 || spec.pointer("/operation/target") != Some(&target)
                 || spec.pointer("/operation/destination_root") != Some(&Value::Null)
@@ -3667,21 +3633,7 @@ impl<'a> WorkflowItemAdapter<'a> {
             {
                 bail!("retained prepare job {job_id:?} has mismatched broker endpoints");
             }
-            let plan = if reverse {
-                transaction
-                    .data_root_plan
-                    .iter()
-                    .map(|root| DataRootPlan {
-                        name: root.name.clone(),
-                        source: root.target.clone(),
-                        target: root.source.clone(),
-                        excludes: root.excludes.clone(),
-                    })
-                    .collect::<Vec<_>>()
-            } else {
-                transaction.data_root_plan.clone()
-            };
-            if spec.get("data_root_plan") != Some(&serde_json::to_value(plan)?) {
+            if spec.get("data_root_plan") != Some(&serde_json::to_value(transfer.roots)?) {
                 bail!("retained prepare job {job_id:?} has mismatched data-root plan");
             }
         }
@@ -3751,8 +3703,9 @@ impl<'a> WorkflowItemAdapter<'a> {
                 _ => "manager".to_owned(),
             });
         if !matches!(self.item, MoveItem::Instance { .. })
-            && let Some((from, to)) = broker_endpoints(operation, transaction)
+            && let Some((direction, _)) = broker_step(operation)
         {
+            let (from, to) = direction.endpoints(transaction);
             location = format!("{location} ({from} -> {to})");
         }
         StepProgress {
@@ -3794,7 +3747,7 @@ impl<'a> WorkflowItemAdapter<'a> {
         if matches!(self.item, MoveItem::Instance { .. }) {
             bail!("instance step {operation:?} has no single host-agent job to supersede");
         }
-        if broker_endpoints(operation, transaction).is_some() {
+        if broker_step(operation).is_some() {
             return self
                 .native
                 .config
@@ -4391,39 +4344,113 @@ fn migration_snapshot(transaction: &Transaction, suffix: &str) -> String {
     )
 }
 
-fn broker_endpoints<'a>(
-    operation: &str,
-    transaction: &'a Transaction,
-) -> Option<(&'a str, &'a str)> {
+#[derive(Clone, Copy, Eq, Ord, PartialEq, PartialOrd)]
+enum BrokerDirection {
+    Forward,
+    Reverse,
+}
+
+#[derive(Clone, Copy)]
+enum BrokerMode {
+    Copy,
+    Verify,
+}
+
+fn broker_step(operation: &str) -> Option<(BrokerDirection, BrokerMode)> {
+    use BrokerDirection::{Forward, Reverse};
+    use BrokerMode::{Copy, Verify};
     match operation {
-        "seed" | "final-transfer" | "verify-final" => {
-            Some((&transaction.source, &transaction.target))
-        }
-        "reverse-transfer" | "verify-reverse" => Some((&transaction.target, &transaction.source)),
+        "seed" | "final-transfer" => Some((Forward, Copy)),
+        "verify-final" => Some((Forward, Verify)),
+        "reverse-transfer" => Some((Reverse, Copy)),
+        "verify-reverse" => Some((Reverse, Verify)),
         _ => None,
+    }
+}
+
+impl BrokerDirection {
+    fn endpoints(self, transaction: &Transaction) -> (&str, &str) {
+        match self {
+            Self::Forward => (&transaction.source, &transaction.target),
+            Self::Reverse => (&transaction.target, &transaction.source),
+        }
+    }
+
+    fn roots(self, transaction: &Transaction) -> Cow<'_, [DataRootPlan]> {
+        let mut roots = Cow::Borrowed(transaction.data_root_plan.as_slice());
+        if self == Self::Reverse {
+            for root in roots.to_mut() {
+                std::mem::swap(&mut root.source, &mut root.target);
+            }
+        }
+        roots
+    }
+}
+
+struct BrokerTransfer<'a> {
+    broker: &'a str,
+    resource: Cow<'a, str>,
+    source: RemoteSource,
+    target: RemoteSource,
+    roots: Cow<'a, [DataRootPlan]>,
+}
+
+impl BrokerTransfer<'_> {
+    fn arguments(
+        &self,
+        mode: BrokerMode,
+        destination_root: Option<&Path>,
+        backup_source: bool,
+    ) -> Result<Vec<String>> {
+        let mut arguments = vec![
+            match mode {
+                BrokerMode::Copy => "--broker-copy",
+                BrokerMode::Verify => "--broker-verify",
+            }
+            .to_owned(),
+            serde_json::to_string(&self.source)?,
+            "--target-endpoint".to_owned(),
+            serde_json::to_string(&self.target)?,
+        ];
+        if let Some(destination_root) = destination_root {
+            arguments.extend([
+                "--destination-root".to_owned(),
+                destination_root.to_string_lossy().into_owned(),
+            ]);
+        }
+        if !self.roots.is_empty() {
+            arguments.extend([
+                "--data-root-plan".to_owned(),
+                serde_json::to_string(&self.roots)?,
+            ]);
+        }
+        if backup_source {
+            arguments.push("--backup-source".to_owned());
+        }
+        Ok(arguments)
     }
 }
 
 impl Adapter for NativeAdapter {
     fn run(&mut self, operation: &str, transaction: &mut Transaction) -> Result<()> {
+        if let Some((direction, mode)) = broker_step(operation) {
+            let job_id = transaction
+                .active_job_id
+                .as_deref()
+                .context("native broker invocation requires a durable active job ID")?;
+            let transfer = self.move_transfer(transaction, direction)?;
+            return self.run_profile_job(
+                transfer.broker,
+                job_id,
+                &transaction.id,
+                &transfer.resource,
+                &transfer.arguments(mode, None, false)?,
+            );
+        }
         let source_resource =
             self.transaction_resource_for_host(transaction, &transaction.source)?;
         let target_resource =
             self.transaction_resource_for_host(transaction, &transaction.target)?;
-        if let Some((from, to)) = broker_endpoints(operation, transaction) {
-            let resource = if from == transaction.source {
-                &source_resource
-            } else {
-                &target_resource
-            };
-            return self.run_broker_job(
-                transaction,
-                resource,
-                from,
-                to,
-                matches!(operation, "verify-final" | "verify-reverse"),
-            );
-        }
         match operation {
             "probe" => {
                 self.config.run_agent(
@@ -5385,7 +5412,10 @@ esac
                     "agent_prefix": []
                 }
             },
-            "operation_routes": {"deploy-cutover": {"executor": "proxy"}}
+            "operation_routes": {
+                "deploy-cutover": {"executor": "proxy"},
+                "deploy-rollback": {"executor": "proxy", "kind": "ready"}
+            }
         }))
         .unwrap();
         config.validate().unwrap();
@@ -5404,6 +5434,10 @@ esac
             .preflight_transaction(&mut transaction, Action::Setup)
             .unwrap();
         assert_eq!(transaction.data_root_plan.len(), 1);
+        // Before target activation, rollback has no broker step.
+        adapter
+            .preflight_transaction(&mut transaction, Action::Rollback)
+            .unwrap();
         adapter
             .preflight_transaction(&mut transaction, Action::Cutover)
             .unwrap();
@@ -6340,29 +6374,108 @@ esac
     }
 
     #[test]
-    fn broker_endpoint_carries_the_key_observed_over_inventory_transport() {
+    fn broker_endpoint_carries_the_observed_key_through_planned_transfers() {
         let temp = tempfile::tempdir().unwrap();
         let ssh = temp.path().join("ssh");
+        let log = temp.path().join("calls");
         write_executable(
             &ssh,
-            "#!/bin/sh\nprintf '%s\\n' '{\"ok\":true,\"result\":{\"public_key\":\"ssh-ed25519 observed-key\"}}'\n",
+            r#"#!/bin/sh
+case "$*" in
+  *ssh-host-key*)
+    echo pin >> '@log@'
+    echo '{"ok":true,"result":{"public_key":"ssh-ed25519 observed-key"}}'
+    ;;
+  "--json job _materialize "*)
+    id=$5 tx=$7 resource=$9
+    shift 9
+    case "$1" in
+      --broker-copy) kind=broker_copy ;;
+      --broker-verify) kind=broker_verify ;;
+      *) exit 2 ;;
+    esac
+    spec=$(printf '{"job_id":"%s","transaction_id":"%s","resource":"%s","operation":{"kind":"%s","source":%s,"target":%s,"destination_root":null,"backup_source":false},"data_root_plan":%s,"expected_state":"any"}' "$id" "$tx" "$resource" "$kind" "$2" "$4" "$6")
+    printf '%s\n' "$spec" >> '@log@'
+    printf '{"ok":true,"result":{"spec":%s}}\n' "$spec"
+    ;;
+  *) exit 2 ;;
+esac
+"#.replace("@log@", log.to_str().unwrap()),
         )
         .unwrap();
-        let config: AgentInventory = serde_json::from_value(serde_json::json!({
+        let config: AgentInventory = serde_json::from_value(json!({
             "schema_version": 1,
             "ssh": {"program": ssh},
+            "transfer_broker": "broker",
             "hosts": {
+                "broker": {"address": "local", "local": true, "agent_program": ssh, "agent_prefix": []},
                 "source": {
                     "address": "10.0.0.2",
                     "user": "nixbot",
                     "agent_program": "/bin/az-agent",
                     "agent_prefix": ["/bin/sudo", "-n"]
-                }
+                },
+                "target": {"address": "10.0.0.3", "agent_prefix": ["/bin/sudo", "-n"]}
             }
-        }))
+        })).unwrap();
+        let adapter = NativeAdapter::from_config(config);
+        let mut transaction = Transaction::new_service(
+            "zulip".to_owned(),
+            "source".to_owned(),
+            "target".to_owned(),
+            temp.path().join("config.json"),
+        )
         .unwrap();
-
-        let endpoint = config.pinned_broker_endpoint("source", true).unwrap();
+        transaction.source_resource = Some("service:old".into());
+        transaction.target_resource = Some("service:new".into());
+        transaction.data_root_plan = vec![DataRootPlan {
+            name: "state".into(),
+            source: "/old".into(),
+            target: "/new".into(),
+            excludes: vec!["cache".into()],
+        }];
+        transaction.target_ever_started = true;
+        adapter
+            .preflight_broker_transfers(&transaction, Action::Prepare)
+            .unwrap();
+        adapter
+            .preflight_broker_transfers(&transaction, Action::Verify)
+            .unwrap();
+        transaction.pending_action = Some(Action::Rollback);
+        transaction
+            .completed_steps
+            .insert("rollback:reverse-transfer".into());
+        transaction
+            .overridden_steps
+            .insert("rollback:verify-reverse".into());
+        adapter
+            .preflight_broker_transfers(&transaction, Action::Rollback)
+            .unwrap();
+        let calls = fs::read_to_string(&log).unwrap();
+        assert_eq!(calls.lines().filter(|line| *line == "pin").count(), 4);
+        let jobs: Vec<Value> = calls
+            .lines()
+            .filter(|line| *line != "pin")
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(jobs.len(), 3);
+        assert_eq!(jobs[0]["operation"]["kind"], "broker_copy");
+        assert_eq!(jobs[1]["operation"]["kind"], "broker_verify");
+        for job in &jobs[..2] {
+            assert_eq!(job["resource"], "service:new");
+            assert_eq!(job["operation"]["source"]["host"], "10.0.0.3");
+            assert_eq!(job["operation"]["target"]["host"], "10.0.0.2");
+            assert_eq!(
+                job["data_root_plan"],
+                json!([{"name":"state","source":"/new","target":"/old","excludes":["cache"]}])
+            );
+        }
+        assert_eq!(jobs[2]["resource"], "service:old");
+        assert_eq!(jobs[2]["operation"]["kind"], "broker_verify");
+        assert_eq!(jobs[2]["data_root_plan"], json!(transaction.data_root_plan));
+        let endpoint: RemoteSource =
+            serde_json::from_value(jobs[2]["operation"]["source"].clone()).unwrap();
+        assert_eq!(endpoint.host, "10.0.0.2");
         assert_eq!(endpoint.agent_program, Path::new("/bin/az-agent"));
         assert_eq!(
             endpoint.host_public_keys,

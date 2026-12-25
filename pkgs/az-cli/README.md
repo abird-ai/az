@@ -1287,15 +1287,22 @@ Seed, final copy, reverse copy, verification, and backup are not profiles. The
 manager resolves source and target data roots by stable name, requires identical
 exact-subtree exclusions, and persists the immutable path mapping in its
 transaction before the first copy. Legacy `data_paths` remain an identical-path
-shorthand. The manager then submits the mapping and source/target endpoints to
-the configured or repository-derived controller agent. Its durable broker job
-delegates the existing Nixbot identity through a short-lived forwarded SSH
-agent; this broker-scoped transfer credential is separate from the operator
-agent lent to a phase command for Git publication. Rsync and tar payloads travel
-directly source-to-target. No peer key, target-side credential, controller
-staging tree, or additional listener is required. `broker_ssh_args` describes
-reachability from within the managed network independently from the manager's
-ordinary SSH path.
+shorthand.
+
+Preflight asks the transfer broker to resolve each planned copy or verification
+without submitting it. A reverse copy uses the target's resource and swaps the
+paths, keeping the same exclusions. Verification alone doesn't request a copy.
+Rollback before target activation still checks declarations and routes but
+doesn't need a broker for data transfer.
+
+The manager submits the mapping and pinned endpoints to the configured transfer
+broker. Its durable job delegates the existing Nixbot identity through a
+short-lived forwarded SSH agent; this broker-scoped transfer credential is
+separate from the operator agent lent to a phase command for Git publication.
+Rsync and tar payloads travel directly source-to-target. No peer key,
+target-side credential, controller staging tree, or additional listener is
+required. `broker_ssh_args` describes reachability from within the managed
+network independently from the manager's ordinary SSH path.
 
 Each inventory host may set `host_resource` to the Nix-generated aggregate
 resource ID for whole-host backups and moves. It defaults to

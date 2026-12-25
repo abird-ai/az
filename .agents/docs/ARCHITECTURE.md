@@ -46,6 +46,10 @@
   [manager](../../pkgs/az-cli/src/agent_adapter.rs) checks the job and child
   transaction IDs on the executor. Broker transfers use the broker host, never
   the display label or a guessed endpoint.
+- [Broker preflight](../../pkgs/az-cli/src/agent_adapter.rs) reads the
+  [action steps](../../pkgs/az-cli/src/lib.rs). Copy and verification share
+  endpoint pins within one admission. Dispatch and retained evidence use the
+  same producer resource and directional root mapping, with fresh pin checks.
 - [Route selection](../../pkgs/az-cli/src/agent_adapter.rs) binds the same
   executor, resource and profile for preflight and dispatch. The default
   resource comes from the target for setup and cutover, the source for rollback.

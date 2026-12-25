@@ -252,6 +252,11 @@ impl Transaction {
         })
     }
 
+    fn pending_step_id(&self, action: Action, operation: &str) -> Option<String> {
+        let id = format!("{}:{operation}", action.as_str());
+        (!self.completed_steps.contains(&id) && !self.overridden_steps.contains(&id)).then_some(id)
+    }
+
     pub fn action_steps(&self, action: Action) -> Result<Vec<&'static str>> {
         validate_action_request(self, action)?;
         Ok(steps_for(action, self))
@@ -432,12 +437,9 @@ pub fn execute_action_until<A: Adapter>(
 
     let steps = steps_for(action, transaction);
     for operation in steps {
-        let step_id = format!("{}:{operation}", action.as_str());
-        if transaction.completed_steps.contains(&step_id)
-            || transaction.overridden_steps.contains(&step_id)
-        {
+        let Some(step_id) = transaction.pending_step_id(action, operation) else {
             continue;
-        }
+        };
         if stop_before == Some(operation) {
             return Ok(false);
         }

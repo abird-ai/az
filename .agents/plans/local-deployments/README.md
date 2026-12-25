@@ -56,6 +56,9 @@ library, package names and consumer checkout contract stable.
 
 ## Decisions
 
+- Derive transfer admission from the planned operations, not the action name.
+  Preparation after a target start copies back; rollback before a target start
+  does not copy. Keep declaration checks independent of broker admission.
 - Do not infer the endpoint resource from the route executor. Preserve explicit
   overrides and select the exact Incus endpoint even when controllers coincide.
   Missing optional instance routes remain no-ops.
