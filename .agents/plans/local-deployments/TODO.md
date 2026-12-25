@@ -280,9 +280,12 @@ implementation. Continue with the next unblocked change.
 79. [x] Let `graph --why ID --from-output NAME` identify which selected roots
         depend on that export. Share readiness and binding rules with impact
         inspection without expanding the selection.
-80. [ ] Let gateways require a declared public website root. Distinguish a
+80. [x] Let gateways require a declared public website root. Distinguish a
         public base policy from a bare URL, keep separately protected mounts
         valid and preserve named whole-site requirements.
+81. [ ] Derive grants for multiple consumers from one named registry listener.
+        Check each caller independently and keep deployment identity separate
+        from the service name. Reuse the existing grant shape.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -331,12 +334,14 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       replacing the consumer's generation facts. No package build, CLI or
       provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. Gateways
-      saw all published mounts, none for a URL. Mount requirements matched exact
-      keys, modes and effective policies. A public mount requirement rejected a
-      protected mount. Unrequested mounts could not weaken site protection. A
-      gateway requiring a listener rejected a route grant without one. Private
-      grants kept bare IPv6 outside v1 and preserved SSH. Invalid addresses,
-      missing grants and protected alias overrides failed.
+      saw all published mounts, none for a URL. A public root requirement
+      accepted a protected mount but rejected a bare URL or protected root.
+      Mount requirements matched exact keys, modes and effective policies. A
+      public mount requirement rejected a protected mount. Unrequested mounts
+      could not weaken site protection. A gateway requiring a listener rejected
+      a route grant without one. Private grants kept bare IPv6 outside v1 and
+      preserved SSH. Invalid addresses, missing grants and protected alias
+      overrides failed.
 - [x] Offline service-client, AI projection and module, extraction and
       component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. Logout kept its public redirect.

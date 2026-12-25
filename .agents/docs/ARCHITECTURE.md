@@ -157,10 +157,12 @@ checkout, not AZ.
   [Published sites](../../lib/services/websites/README.md#routing-and-access)
   expose the renderer's effective policy names, not its runtime settings. A
   gateway's `requiredPolicy` matches only the origin's whole-site policy.
-  `requiredRoutes` compares published mount keys, modes and effective policies
-  without resolving URLs. An explicit null policy requires a public mount; it
-  isn't a wildcard. Neither check uses the route grant's `policy`. The fold
-  checks every published mount against any whole-site policy, as the
+  `requirePublicRoot` emits an explicit null requirement. Only a declared null
+  `sitePolicy` matches it; a URL alone leaves the field absent. `requiredRoutes`
+  compares published mount keys, modes and effective policies without resolving
+  URLs. An explicit null policy requires a public mount; it isn't a wildcard.
+  These checks don't use the route grant's `policy`. The fold checks every
+  published mount against any whole-site policy, as the
   [website resolver](../../lib/services/websites/routes.nix) does. Resolved
   bindings retain nonempty `siteRoutes`, not backend or identity configuration.
   `ab.stack.deployment.cloudflareState` projects Worker and R2 module keys

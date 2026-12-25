@@ -172,7 +172,7 @@
     assert require (requiredClaim == null || (validation.isNonEmptyString requiredClaim && !builtins.hasContext requiredClaim)) "${id}: invalid claim";
     assert require (builtins.isBool native) "${id}: native must be a boolean";
     assert require (label (declaration.kind or null) && label provider) "${id}: missing kind or provider instance";
-    assert !(declaration ? sitePolicy) || require (hostOrigin && plain sitePolicy) "${id}: sitePolicy needs a canonical host origin and a policy name";
+    assert !(declaration ? sitePolicy) || require (hostOrigin && (sitePolicy == null || plain sitePolicy)) "${id}: sitePolicy needs a canonical host origin and a policy name or null";
     assert !(declaration ? siteRoutes) || require (hostOrigin && builtins.isAttrs siteRoutes && builtins.all validMount (attrNames siteRoutes)) "${id}: expected published mounts on a canonical host origin";
     assert !(declaration ? s3)
     || (
@@ -191,14 +191,16 @@
         && owner.target.outputs.${output} or null == "string"
         && label (owner.target.readiness or null)
         && owner.target.outputs.${owner.target.readiness} or null == "bool"
-      )) "${id}: expected a Terraform string output and boolean readiness"; {
-      inherit hostOrigin listener native operations output provider requiredClaim s3 sitePolicy siteRoutes;
-      kind = declaration.kind;
-      owner =
-        if managed
-        then owner.id
-        else null;
-    };
+      )) "${id}: expected a Terraform string output and boolean readiness";
+      {
+        inherit hostOrigin listener native operations output provider requiredClaim s3 siteRoutes;
+        kind = declaration.kind;
+        owner =
+          if managed
+          then owner.id
+          else null;
+      }
+      // builtins.intersectAttrs {sitePolicy = null;} declaration;
   targetTypes = builtins.listToAttrs (map (entry: {
       name = entry.id;
       value = entry.target.type or null;
@@ -259,7 +261,13 @@
     assert !(binding ? requireEndpoint)
     || (require (host && hostRoute && builtins.isBool binding.requireEndpoint) "${context}: requireEndpoint needs a boolean on a route between NixOS hosts"
       && require (!binding.requireEndpoint || grant ? endpoint) "${context}: ${qualified} did not grant a private route endpoint");
-    assert !(binding ? requiredPolicy) || require (hostRoute && plain binding.requiredPolicy && binding.requiredPolicy == source.sitePolicy) "${context}: ${qualified} does not meet the required whole-site access policy";
+    assert !(binding ? requiredPolicy)
+    || require (
+      hostRoute
+      && source ? sitePolicy
+      && (binding.requiredPolicy == null || plain binding.requiredPolicy)
+      && binding.requiredPolicy == source.sitePolicy
+    ) "${context}: ${qualified} does not meet the required whole-site access policy";
     assert !(binding ? requiredRoutes)
     || (require (hostRoute && builtins.isAttrs binding.requiredRoutes) "${context}: requiredRoutes needs a host origin and a mount map"
       && builtins.all meetsRoute (attrNames binding.requiredRoutes));
@@ -282,7 +290,7 @@
         claim = binding.claim or null;
       }
       // (
-        if hostRoute && source.sitePolicy != null
+        if hostRoute && source ? sitePolicy
         then {inherit (source) sitePolicy;}
         else {}
       )

@@ -22,10 +22,13 @@
     origin,
     provider,
     requireEndpoint ? false,
+    requirePublicRoot ? false,
     requiredPolicy ? null,
     requiredRoutes ? {},
   }:
     assert require (builtins.isBool requireEndpoint) "requireEndpoint must be a boolean";
+    assert require (builtins.isBool requirePublicRoot) "requirePublicRoot must be a boolean";
+    assert require (!requirePublicRoot || requiredPolicy == null) "requirePublicRoot conflicts with a named requiredPolicy";
       {
         resource = origin;
         provider = provider;
@@ -39,9 +42,10 @@
         else {}
       )
       // (
-        if requiredPolicy == null
-        then {}
-        else {inherit requiredPolicy;}
+        # Absent means unconstrained; explicit null requires a public root.
+        if requirePublicRoot || requiredPolicy != null
+        then {inherit requiredPolicy;}
+        else {}
       )
       // (
         if requiredRoutes == {}
@@ -115,10 +119,7 @@ in {
     # A URL alone makes no claim about access. Never infer it from a mount.
     site =
       if builtins.isString origin
-      then {
-        inherit origin;
-        policy = null;
-      }
+      then {inherit origin;}
       else origin;
   in
     assert require (site.origin or null == "https://${hostname domain}") "website origin must match the public HTTPS host";
@@ -128,9 +129,9 @@ in {
         operations.route = grants;
       }
       // (
-        if site.policy == null
-        then {}
-        else {sitePolicy = site.policy;}
+        if site ? policy
+        then {sitePolicy = site.policy;}
+        else {}
       )
       // (
         if site.routes or {} == {}
@@ -145,13 +146,14 @@ in {
     provider,
     output ? null,
     requireEndpoint ? false,
+    requirePublicRoot ? false,
     requiredPolicy ? null,
     requiredRoutes ? {},
     grants,
   }: let
     alias = cname domain;
   in {
-    route = httpsRoute {inherit domain origin provider requireEndpoint requiredPolicy requiredRoutes;};
+    route = httpsRoute {inherit domain origin provider requireEndpoint requirePublicRoot requiredPolicy requiredRoutes;};
     hostname =
       {
         inherit (alias) kind;

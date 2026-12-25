@@ -364,13 +364,19 @@
     policy = null;
     routes."/lookup".policy = null;
   };
+  publicRoot = (httpsGateway (gateway // {requirePublicRoot = true;})).route;
   publicSite = pkgs.lib.recursiveUpdate viaHost {
     targets.proxy.provides.manual = publishManual publicManual;
-    targets.edge.bindings.site.requiredRoutes."/lookup" = {
-      match = "exact";
-      policy = null;
-    };
+    targets.edge.bindings.site =
+      publicRoot
+      // {
+        requiredRoutes."/lookup" = {
+          match = "exact";
+          policy = null;
+        };
+      };
   };
+  published = (fold publicSite platform).deploymentBindings."production/edge".site;
   hostChain = urlOnly.deployment;
   chain = hostChain.stacks.production.targets;
   staffRoute = staffGateway false;
@@ -678,7 +684,9 @@ in
   assert routed.deploymentBindings."production/edge".site.siteRoutes == manual.routes;
   assert routed.deploymentBindings."production/edge".site.sitePolicy == "staff";
   assert routed.deploymentBindings."production/edge".site.policy == "tls";
-  assert (fold publicSite platform).deploymentBindings."production/edge".site.siteRoutes == publicManual.routes;
+  assert published.sitePolicy == null && published.siteRoutes == publicManual.routes;
+  assert rejects (changeRoute publicRoot) platform;
+  assert rejects (pkgs.lib.recursiveUpdate (staffRoute manual) {targets.edge.bindings.site = publicRoot;}) platform;
   assert rejects (pkgs.lib.recursiveUpdate publicSite {targets.proxy.provides.manual.siteRoutes."/lookup".policy = "staff";}) platform;
   assert rejects (staffRoute publicManual) platform;
   assert rejects (staffRoute (pkgs.lib.recursiveUpdate manual {routes."/lookup".policy = null;})) platform;

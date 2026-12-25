@@ -1215,23 +1215,28 @@ site, set `requiredPolicy = "staff";` on `httpsGateway` or `httpsRoute`. The
 fold compares the name with `websites.publishedSites.manual.policy`. Neither a
 protected mount on a public site nor the grant's `policy = "tls"` satisfies it.
 
+For a public root, set `requirePublicRoot = true;` instead. The owner must
+publish a site with `policy = null;`. A bare URL or an omitted policy doesn't
+qualify. Individual mounts can still require authentication.
+
 To check a specific mount with or without a whole-site requirement, set
 `requiredRoutes."/search" = { match = "exact"; policy = "staff"; };` on the same
 gateway or route. The published mount must have that exact key, match mode
 (`exact` or `prefix`) and effective policy, including inheritance. A parent
 prefix doesn't count. To require a public health check, use
 `requiredRoutes."/health" = { match = "exact"; policy = null; };`. Omitting
-`policy` is invalid. A URL string still works as `websiteOrigin.origin` when
-neither check is requested.
+`policy` is invalid. A URL string still works as `websiteOrigin.origin` when no
+site or mount policy is required.
 
 Inspect `config.deploymentBindings."production/edge".manual` for the whole-site
-`sitePolicy` (when protected) and the route grant's separate `policy`. If the
-origin publishes mounts, `siteRoutes` lists every path with its `match` and
-effective `policy`, not just those in `requiredRoutes`. A null mount policy
-means public. On a protected site every published mount must match the
-whole-site policy, even when the gateway doesn't name it. Public sites can still
-protect individual mounts. A URL alone supplies no mount information. These
-declarations don't verify live authentication.
+`sitePolicy` (a name for protected, null for public, absent if undeclared) and
+the route grant's separate `policy`. If the origin publishes mounts,
+`siteRoutes` lists every path with its `match` and effective `policy`, not just
+those in `requiredRoutes`. A null mount policy means public. On a protected site
+every published mount must match the whole-site policy, even when the gateway
+doesn't name it. Public sites can still protect individual mounts. A URL alone
+supplies no mount information. These declarations don't verify live
+authentication.
 
 The edge separately grants `publish` for that hostname in the declared zone. The
 fold rejects a missing or remapped claim. For independent aliases, use
