@@ -1128,11 +1128,14 @@ named listener, use `host.containers.internal` for a co-located Podman caller
 and bracket IPv6 addresses. The clientless `urlPrivateFor` doesn't check caller
 access.
 
-For the listener's source addresses, use
-`serviceRegistry.allowedClientCidrsFor "search" "http"`. Its `ipv4` and `ipv6`
-lists contain only admitted callers' host addresses (`/32` or `/128`) or their
-co-located Podman subnets. `allowedClientIpv4CidrsFor` rejects any IPv6 source
-rather than silently dropping it. Neither lookup installs firewall rules.
+Use `serviceRegistry.clientSourceCidrForService args` for that caller's source
+on the listener: the caller's host address (`/32` or `/128`) or its co-located
+Podman subnet. Sharing a source with an admitted caller doesn't grant access.
+
+`serviceRegistry.allowedClientCidrsFor "search" "http"` groups all admitted
+sources into deduplicated `ipv4` and `ipv6` lists in policy order.
+`allowedClientIpv4CidrsFor` rejects any IPv6 source rather than silently
+dropping it. These lookups don't install firewall rules.
 
 In `ingress.declarations`, set `client = "proxy";` on a service-backed HTTP
 proxy, route or TCP/UDP proxy to check admission to its named `port`. HTTP

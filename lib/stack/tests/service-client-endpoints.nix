@@ -292,6 +292,7 @@ in
   assert fails (smtpGrants (batchGrant // {client = "denied";}));
   assert fails (smtpGrants (batchGrant // {endpoint = endpoint colocated "app";}));
   assert cidrs colocated == ["10.89.3.0/24" "10.10.30.60/32"];
+  assert colocated.clientSourceCidrForService (smtpClient "app") == "10.89.3.0/24";
   assert (api base "app").ollama
   == {
     port = 11434;
@@ -363,11 +364,13 @@ in
   assert (endpoint coldClient "app").host == "10.10.30.60";
   assert cidrs coldClient == ["10.10.31.62/32" "10.10.30.62/32"];
   assert fails (endpoint base "denied");
+  assert fails (base.clientSourceCidrForService (smtpClient "denied"));
   assert fails (endpoint noPolicy "app");
   assert cidrs noPolicy == [];
   assert fails (cidrs unknownClient);
   assert fails (cidrs ipv6);
   assert fails (cidrs mixedSources);
+  assert ipv6.clientSourceCidrForService (smtpClient "app") == "fd42::62/128";
   assert ipv6.allowedClientCidrsFor "mail" "smtp"
   == {
     ipv4 = [];

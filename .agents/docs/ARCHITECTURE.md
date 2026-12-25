@@ -205,9 +205,11 @@ checkout, not AZ.
   segments to a local bridge and project both families into existing firewall
   rules. The physical owner still installs routes.
 - The [service registry](../../lib/stack/registry.nix) projects each listener's
-  explicit callers by address family, deduplicated in policy order. The same
-  placement check selects the Podman host for a co-located client and its subnet
-  for the listener. Shared placement alone grants no access. Role upstreams
+  explicit callers by address family, deduplicated in policy order.
+  `clientSourceCidrForService` uses the same source calculation before
+  deduplication and shares admission with `clientEndpointForService`. For a
+  co-located Podman caller, the endpoint uses the Podman host and the source is
+  the caller's subnet. Shared placement alone grants no access. Role upstreams
   follow the active group; service upstreams and private URLs follow the service
   placement. `upstreamForClient` and `urlPrivateForClient` render the endpoint
   admitted by `clientEndpointForService`. Only the rendered host-port pair

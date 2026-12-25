@@ -316,9 +316,12 @@ implementation. Continue with the next unblocked change.
 91. [x] Let protected aliases request HTTPS to the admitted upstream listener.
         Use each alias's domain for the Host header and TLS name. Keep the fixed
         edge policy, HTTP default and listener selection independent.
-92. [ ] Show the source CIDR for one admitted caller of a named listener. Share
+92. [x] Show the source CIDR for one admitted caller of a named listener. Share
         placement and Podman handling with the listener-wide CIDR lists, without
         inferring caller identity from a shared address.
+93. [ ] Explain declared Terraform readiness gates on dependency paths in
+        `graph --why` and `graph --impact`. Distinguish a gate from a typed
+        input, honor output filters and report no live values.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -387,17 +390,18 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       Registry and AI clients used the Podman host or bracketed IPv6. Instance
       proxies and routes both bracketed the IPv6 default host. Edge auth and
       callbacks shared an admitted IPv6 endpoint and rejected overrides. A
-      denied caller could not obtain a private URL. Shared listener grants
-      resolved distinct Podman and native endpoints and rejected denied clients
-      and endpoint overrides. Access to the default listener did not authorize
-      the GPU port, device or model IDs. Device and model groups kept HTTPS over
-      IPv6 and endpoint order. Catalog selection used the named listener's HTTPS
-      URL and admitted model alias. Consumers kept `/prefix/` natively and
-      derived `/prefix/v1` for OpenAI. Mixed host and Podman sources split by
-      family; IPv4-only lookup rejected the mix. Ingress declarations kept
-      application and OAuth callers separate. They rejected denied listeners,
-      role overrides, unused auth callers and callback routes with an
-      application client. No build or live traffic.
+      denied caller could obtain neither a private URL nor a source CIDR.
+      Single-caller lookups matched Podman and IPv6 sources. Shared listener
+      grants resolved distinct Podman and native endpoints and rejected denied
+      clients and endpoint overrides. Access to the default listener did not
+      authorize the GPU port, device or model IDs. Device and model groups kept
+      HTTPS over IPv6 and endpoint order. Catalog selection used the named
+      listener's HTTPS URL and admitted model alias. Consumers kept `/prefix/`
+      natively and derived `/prefix/v1` for OpenAI. Mixed host and Podman
+      sources split by family; IPv4-only lookup rejected the mix. Ingress
+      declarations kept application and OAuth callers separate. They rejected
+      denied listeners, role overrides, unused auth callers and callback routes
+      with an application client. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

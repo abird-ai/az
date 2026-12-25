@@ -470,19 +470,28 @@ in rec {
     localResolverAddress = (localEndpoint splitHorizonRole).address;
     localContainer = client: service:
       serviceRegistry.servicesShareHost client service && (serviceRegistry.serviceFor client) ? podmanSubnet;
+    requireClient = {
+      client,
+      service,
+      portName,
+    }:
+      builtins.elem client (serviceRegistry.allowedClientsFor service portName)
+      || throw "Service '${client}' is not allowed to call '${service}.${portName}'";
+    sourceCidr = client: service: let
+      address = serviceRegistry.ipForService client;
+    in
+      if localContainer client service
+      then (serviceRegistry.serviceFor client).podmanSubnet
+      else if isIpv6 address
+      then "${address}/128"
+      else "${address}/32";
     clientCidrs = {
       service,
       portName,
       ipv4Only ? false,
     }:
       builtins.foldl' (cidrs: client: let
-        address = serviceRegistry.ipForService client;
-        cidr =
-          if localContainer client service
-          then (serviceRegistry.serviceFor client).podmanSubnet
-          else if isIpv6 address
-          then "${address}/128"
-          else "${address}/32";
+        cidr = sourceCidr client service;
       in
         if ipv4Only && isIpv6 cidr
         then throw "Service '${service}.${portName}' requires an IPv4 source for '${client}'"
@@ -554,20 +563,20 @@ in rec {
         if unknown != []
         then throw "Unknown client(s) for '${service}.${portName}': ${builtins.concatStringsSep ", " unknown}"
         else clients;
-      clientEndpointForService = {
+      clientEndpointForService = args @ {
         client,
         service,
         portName,
       }:
-        if !(builtins.elem client (serviceRegistry.allowedClientsFor service portName))
-        then throw "Service '${client}' is not allowed to call '${service}.${portName}'"
-        else {
+        assert requireClient args; {
           host =
             if localContainer client service
             then "host.containers.internal"
             else serviceRegistry.ipForService service;
           port = serviceRegistry.portFor service portName;
         };
+      clientSourceCidrForService = args:
+        assert requireClient args; sourceCidr args.client args.service;
       allowedClientCidrsFor = service: portName: let
         cidrs = clientCidrs {inherit service portName;};
       in
