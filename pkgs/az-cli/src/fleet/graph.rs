@@ -45,11 +45,11 @@ struct SelectionReason<'a> {
     roots: BTreeSet<&'a str>,
     dependencies: BTreeMap<&'a str, BTreeSet<&'a str>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    inputs: BTreeMap<&'a str, BTreeMap<&'a str, &'a Input<'a>>>,
+    inputs: InputLinks<'a>,
 }
 
 impl<'a> Graph<'a> {
-    fn why(&self, spec: &'a DeploymentSpec, id: &str) -> Result<SelectionReason<'_>> {
+    fn why(&self, spec: &'a DeploymentSpec, id: &str) -> Result<SelectionReason<'a>> {
         let mut nodes = self.targets.iter();
         let target = nodes
             .find(|node| node.id == id)
@@ -59,7 +59,7 @@ impl<'a> Graph<'a> {
         // Dependencies precede consumers. Keep only direct links reaching the
         // requested ID, including all branches of a shared dependency.
         let mut dependencies = BTreeMap::new();
-        let mut inputs: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
+        let mut inputs = InputLinks::new();
         for node in nodes {
             let via: BTreeSet<_> = spec.targets[node.id]
                 .hard_edges()
@@ -69,7 +69,7 @@ impl<'a> Graph<'a> {
             if via.is_empty() {
                 continue;
             }
-            for (&name, input) in &node.inputs {
+            for (&name, &input) in &node.inputs {
                 if via.contains(input.from) {
                     inputs.entry(node.id).or_default().insert(name, input);
                 }
@@ -118,6 +118,8 @@ struct Impact<'a> {
     from_output: Option<&'a str>,
     // Consumer -> direct predecessors on a path from a root.
     consumers: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    inputs: InputLinks<'a>,
 }
 
 #[derive(Clone, Copy, Eq, PartialEq, Serialize)]
@@ -183,7 +185,9 @@ struct Details<'a> {
     readiness_output: Option<&'a str>,
 }
 
-#[derive(Serialize)]
+type InputLinks<'a> = BTreeMap<&'a str, BTreeMap<&'a str, Input<'a>>>;
+
+#[derive(Clone, Copy, Serialize)]
 struct Input<'a> {
     from: &'a str,
     output: &'a str,
@@ -200,6 +204,20 @@ fn skipped(host: &Host) -> bool {
 }
 
 impl DeploymentSpec {
+    fn typed_inputs<'a>(
+        &'a self,
+        target: &'a manifest::Target,
+    ) -> impl Iterator<Item = (&'a str, Input<'a>)> {
+        target.bindings().map(|(key, binding)| {
+            let input = Input {
+                from: &binding.from,
+                output: &binding.output,
+                kind: self.targets[&binding.from].outputs[&binding.output],
+            };
+            (key, input)
+        })
+    }
+
     fn graph<'a>(
         &'a self,
         requested: &'a [String],
@@ -342,19 +360,7 @@ impl DeploymentSpec {
                     .map(String::as_str)
                     .filter(|dep| selected.contains(dep))
                     .collect(),
-                inputs: target
-                    .bindings()
-                    .map(|(key, binding)| {
-                        (
-                            key,
-                            Input {
-                                from: &binding.from,
-                                output: &binding.output,
-                                kind: self.targets[&binding.from].outputs[&binding.output],
-                            },
-                        )
-                    })
-                    .collect(),
+                inputs: self.typed_inputs(target).collect(),
             });
         }
         Ok(Graph {
@@ -418,11 +424,24 @@ impl DeploymentSpec {
                 via.insert(producer);
             }
         }
+        // A readiness gate can affect a consumer without supplying an input.
+        let mut inputs = InputLinks::new();
+        for (&id, via) in &consumers {
+            for (key, input) in self.typed_inputs(&self.targets[id]) {
+                if via.contains(input.from)
+                    && from_output
+                        .is_none_or(|name| !roots.contains(input.from) || input.output == name)
+                {
+                    inputs.entry(id).or_default().insert(key, input);
+                }
+            }
+        }
         Ok(Impact {
             inspection_only: true,
             roots,
             from_output,
             consumers,
+            inputs,
         })
     }
 

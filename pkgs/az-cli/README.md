@@ -587,9 +587,10 @@ inputs.zone = { from = "platform/dns", output = "zone" }
 - `graph --impact` traces declared consumers across all stacks, starting only
   from the selected roots. Here `platform/dns` affects `production/site`, not
   its bundle. JSON maps each downstream ID in `consumers` to the direct
-  predecessors that explain its inclusion. This follows `requires` and typed
-  inputs transitively, never `after`. It accepts no `--allow` and does not
-  select those consumers for deployment.
+  predecessors that explain its inclusion. As in `--why`, `inputs` identifies
+  the affected bindings by consumer and input name. The trace follows `requires`
+  and typed inputs transitively, never `after`. It accepts no `--allow` and does
+  not select those consumers for deployment.
 - To trace one export, use
   `az fleet graph --impact --target platform/dns --from-output zone`. Select
   exactly one producer and use a declared output name, not a Nix output

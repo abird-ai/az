@@ -18,12 +18,11 @@
   selected Nix package output. Text and JSON also show the one-based wave
   assigned by the ordering pass. Inspection and execution share engine and
   workspace defaults. `graph --why ID` follows hard dependencies within the
-  ordered selection to identify the roots that need that target. It borrows
-  typed input references only for edges on those paths. `graph --impact` instead
-  finds downstream consumers across the full declaration. Neither grants
-  authority. `--from-output` filters only the producer's outgoing edges. Its
-  readiness output gates all hard dependents; other exports require a matching
-  binding.
+  ordered selection to identify the roots that need that target.
+  `graph --impact` finds downstream consumers across the full declaration. Both
+  show typed inputs on those paths, never values or grants. `--from-output`
+  filters reads from the selected producer, not downstream links. A readiness
+  output gates every hard dependent, even one without a matching input.
 - Flake plans and the artifact driver share package output selection and store
   path validation. Both implicit `out` and named outputs must carry the selected
   derivation and output in their Nix string context. Build that exact output.

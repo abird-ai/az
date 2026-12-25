@@ -8,7 +8,7 @@ use serde_json::json;
 use super::execution::{self, Mode, Outcome};
 use super::flake::{Flake, Source};
 use super::manifest::{DeploymentSpec, Implementation};
-use super::{Details, Graph, Impact, SelectionReason};
+use super::{Details, Graph, Impact, InputLinks, SelectionReason};
 use crate::fleet::deploy::{GenerationChange, SystemGeneration};
 use crate::fleet::plan::{BlockedPlan, Transition};
 use crate::progress::json_output;
@@ -457,6 +457,17 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
     report(result)
 }
 
+fn print_inputs(links: &InputLinks<'_>, id: &str) {
+    if let Some(inputs) = links.get(id) {
+        for (name, input) in inputs {
+            println!(
+                "  {name} <- {}.{} ({})",
+                input.from, input.output, input.kind
+            );
+        }
+    }
+}
+
 fn show_reason(reason: SelectionReason<'_>) -> Result<()> {
     if json_output() {
         return report(reason);
@@ -469,14 +480,7 @@ fn show_reason(reason: SelectionReason<'_>) -> Result<()> {
         for dep in via {
             println!("{id} depends on {dep}");
         }
-        if let Some(inputs) = reason.inputs.get(id) {
-            for (name, input) in inputs {
-                println!(
-                    "  {name} <- {}.{} ({})",
-                    input.from, input.output, input.kind
-                );
-            }
-        }
+        print_inputs(&reason.inputs, id);
     }
     Ok(())
 }
@@ -500,6 +504,7 @@ fn show_impact(impact: Impact<'_>) -> Result<()> {
             "{id}  via {}",
             via.into_iter().collect::<Vec<_>>().join(", ")
         );
+        print_inputs(&impact.inputs, id);
     }
     Ok(())
 }
@@ -879,6 +884,11 @@ mod tests {
         let graph = spec.graph(&[], None, &[]).unwrap();
         let impact = spec.impact(graph.roots, None).unwrap();
         assert!(impact.inspection_only);
+        let downstream = json!(impact.inputs);
+        assert_eq!(
+            downstream["production/www"]["connection.host"]["output"],
+            "address"
+        );
         assert_eq!(
             json!(impact.consumers),
             json!({
@@ -905,12 +915,14 @@ mod tests {
         let roots = spec.graph(&targets, None, &[]).unwrap().roots;
         let address = spec.impact(roots.clone(), Some("address")).unwrap();
         assert_eq!(json!(address)["from_output"], "address");
+        assert_eq!(json!(address.inputs), downstream);
         assert_eq!(
             json!(address.consumers),
             json!({"production/www": ["platform/edge"]})
         );
         let ready = spec.impact(roots.clone(), Some("ready")).unwrap();
         assert!(ready.consumers.contains_key("production/worker"));
+        assert!(json!(ready).get("inputs").is_none());
         assert!(spec.impact(roots, Some("unknown")).is_err());
         assert!(
             Inspection::try_parse_from(["fleet", "graph", "--from-output", "address"]).is_err()
