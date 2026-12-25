@@ -148,10 +148,12 @@ checkout, not AZ.
   expose the renderer's effective policy names, not its runtime settings. A
   gateway's `requiredPolicy` matches only the origin's whole-site policy.
   `requiredRoutes` compares published mount keys, modes and effective policies
-  without resolving URLs. Neither check uses the route grant's `policy`.
-  Resolved bindings retain all published mounts in `siteRoutes` when nonempty,
-  not backend or identity configuration. `ab.stack.deployment.cloudflareState`
-  projects Worker and R2 module keys without exporting provider values.
+  without resolving URLs. Neither check uses the route grant's `policy`. The
+  fold checks every published mount against any whole-site policy, as the
+  [website resolver](../../lib/services/websites/routes.nix) does. Resolved
+  bindings retain nonempty `siteRoutes`, not backend or identity configuration.
+  `ab.stack.deployment.cloudflareState` projects Worker and R2 module keys
+  without exporting provider values.
 
 ### Host identity
 

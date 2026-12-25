@@ -112,7 +112,8 @@
       && requireOnly ["match" "policy"] route "${id}: ${path}"
       && elem (route.match or null) ["exact" "prefix"]
       && route ? policy
-      && (route.policy == null || plain route.policy);
+      && (route.policy == null || plain route.policy)
+      && require (sitePolicy == null || route.policy == sitePolicy) "${id}: mount ${path} conflicts with the whole-site access policy";
     provider =
       if managed
       then owner.target.provider or null

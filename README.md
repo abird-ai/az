@@ -1192,8 +1192,10 @@ Inspect `config.deploymentBindings."production/edge".manual` for the whole-site
 `sitePolicy` (when protected) and the route grant's separate `policy`. If the
 origin publishes mounts, `siteRoutes` lists every path with its `match` and
 effective `policy`, not just those in `requiredRoutes`. A null mount policy
-means public. A URL alone supplies no mount information. These declarations
-don't verify live authentication.
+means public. On a protected site every published mount must match the
+whole-site policy, even when the gateway doesn't name it. Public sites can still
+protect individual mounts. A URL alone supplies no mount information. These
+declarations don't verify live authentication.
 
 The edge separately grants `publish` for that hostname in the declared zone. The
 fold rejects a missing or remapped claim. For independent aliases, use

@@ -218,9 +218,12 @@ implementation. Continue with the next unblocked change.
 57. [x] Show the published mount paths, match modes and effective policies on
         resolved website route bindings. Keep them separate from the whole-site
         policy and routing grant, with no backend details or changes to v1.
-58. [ ] Reject host origins whose effective mount policies contradict a
+58. [x] Reject host origins whose effective mount policies contradict a
         protected whole-site policy, even on mounts the gateway did not name.
         Keep protected mounts on public sites valid.
+59. [ ] Explain why a target is in the selected deployment graph. Trace hard
+        dependency paths back to the selecting roots, not unrelated consumers or
+        ordering edges. Keep the view inspection-only.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -262,15 +265,12 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       address binding from the Terraform readiness gate. The Nix-only preview
       kept imported Terraform nodes unplanned and the typed host reference
       intact. No package build, CLI or provider invocation.
-- [x] Offline `extraction` and `deployment-bindings` evaluation and Nix lint
-      passed. A gateway accepted an inherited mount policy and rejected missing,
-      public and differently matched mounts. Inspection showed unrequested
-      mounts too, but no mount map for a URL-only origin. A protected mount did
-      not satisfy whole-site access. A private listener required a connect grant
-      and an endpoint. Bare IPv6 survived the fold; a bracketed host-port pair,
-      a prefix and malformed compression failed. Only the dependency reached v1;
-      SSH settings stayed intact. Protected aliases shared an admitted listener
-      and rejected a denied caller and policy override. Lists kept `http`.
+- [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. Gateways
+      saw all published mounts, none for a URL. Mount requirements matched exact
+      keys, modes and inherited policies. Unrequested mounts could not weaken
+      site protection; public sites could protect individual mounts. Private
+      grants kept bare IPv6 outside v1 and preserved SSH. Invalid addresses,
+      missing grants and protected alias overrides failed.
 - [x] Offline service-client, AI projection, extraction and component-boundary
       evaluation and Nix lint passed. Website, HTTP and stream clients used
       admitted upstreams. Logout kept its public redirect. AI clients used the

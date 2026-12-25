@@ -360,6 +360,8 @@
         };
     };
   urlOnly = fold viaHost platform;
+  publicManual = manual // {policy = null;};
+  publicSite = pkgs.lib.recursiveUpdate viaHost {targets.proxy.provides.manual = publishManual publicManual;};
   hostChain = urlOnly.deployment;
   chain = hostChain.stacks.production.targets;
   staffRoute = origin:
@@ -664,7 +666,10 @@ in
   assert routed.deploymentBindings."production/edge".site.siteRoutes == manual.routes;
   assert routed.deploymentBindings."production/edge".site.sitePolicy == "staff";
   assert routed.deploymentBindings."production/edge".site.policy == "tls";
-  assert rejects (staffRoute (manual // {policy = null;})) platform;
+  assert (fold publicSite platform).deploymentBindings."production/edge".site.siteRoutes == manual.routes;
+  assert rejects (staffRoute publicManual) platform;
+  assert rejects (staffRoute (pkgs.lib.recursiveUpdate manual {routes."/lookup".policy = null;})) platform;
+  assert rejects (staffRoute (pkgs.lib.recursiveUpdate manual {routes."/lookup".policy = "visitors";})) platform;
   assert rejects (staffRoute (manual // {routes = {};})) platform;
   assert rejects (staffRoute (pkgs.lib.recursiveUpdate manual {routes."/search".policy = null;})) platform;
   assert rejects (staffRoute (pkgs.lib.recursiveUpdate manual {routes."/search".match = "prefix";})) platform;
