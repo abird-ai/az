@@ -522,8 +522,11 @@ implementation. Continue with the next unblocked change.
 160. [x] Support a custom index and single-page app fallback on declared static
          sites. Keep mounted navigation under its own prefix and preserve access
          checks on assets and fallback pages.
-161. [ ] Inspect all targets in selected categories across stacks with
+161. [x] Inspect all targets in selected categories across stacks with
          `graph --category`. Keep labels separate from grants and execution.
+162. [ ] Export `graph --why` and `--impact` traces as DOT. Show only the
+         relevant hard links, including links between selected producers.
+         Respect output filters without changing text or JSON traces.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -568,8 +571,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       it or including an ordering-only root. Cold plans and stopped runs traced
       blockers through dependencies, not ordering or unrelated skipped work.
       Synthetic Nix evaluation accepted default and named outputs but rejected
-      foreign or switched paths. Provider selection included unbound targets
-      across stacks and rejected unknown labels and grants. All-stack inspection
+      foreign or switched paths. Provider and category selection included
+      unbound targets across stacks once, even for overlapping categories.
+      Unknown labels, mixed selectors and grants failed. All-stack inspection
       traced a shared prerequisite to both roots and rejected an empty union
       despite project defaults. DOT distinguished imports and ordering links,
       and emitted one edge for a prerequisite also listed in `after`. No package

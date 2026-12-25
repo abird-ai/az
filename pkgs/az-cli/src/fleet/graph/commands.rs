@@ -8,7 +8,7 @@ use serde_json::json;
 
 use super::execution::{self, Mode, Outcome};
 use super::flake::{Flake, Source};
-use super::manifest::{DeploymentSpec, Implementation};
+use super::manifest::{DeploymentSpec, Implementation, Target};
 use super::{
     Authority, DependencyLinks, Details, Graph, Impact, InputLinks, SelectionReason, Selectors,
     selector_ids,
@@ -63,20 +63,29 @@ impl DeploymentSpec {
         Ok(roots)
     }
 
-    // Providers label whole targets, including those without any bindings.
-    fn provider_targets(&self, providers: &[String]) -> Result<Vec<String>> {
-        let mut labels: BTreeMap<_, _> = providers.iter().map(|label| (label, false)).collect();
+    // Match every requested label, but select each target only once.
+    fn label_targets<'a, I: IntoIterator<Item = &'a String>>(
+        &'a self,
+        kind: &str,
+        requested: &[String],
+        labels: impl Fn(&'a Target) -> I,
+    ) -> Result<Vec<String>> {
+        let mut matches: BTreeMap<_, _> = requested.iter().map(|label| (label, false)).collect();
         let mut targets = Vec::new();
         for (id, target) in &self.targets {
-            if let Some(label) = &target.provider
-                && let Some(found) = labels.get_mut(label)
-            {
-                *found = true;
+            let mut selected = false;
+            for label in labels(target) {
+                if let Some(found) = matches.get_mut(label) {
+                    *found = true;
+                    selected = true;
+                }
+            }
+            if selected {
                 targets.push(id.clone());
             }
         }
-        if let Some((label, _)) = labels.into_iter().find(|(_, found)| !found) {
-            bail!("unknown provider label {label}");
+        if let Some((label, _)) = matches.into_iter().find(|(_, found)| !found) {
+            bail!("unknown {kind} label {label}");
         }
         Ok(targets)
     }
@@ -151,6 +160,35 @@ impl Roots {
     }
 }
 
+#[derive(Args)]
+#[group(multiple = false, conflicts_with = "Roots")]
+struct GraphScope {
+    /// Inspect the declared roots of every stack together, instead of project roots.
+    #[arg(long)]
+    all_stacks: bool,
+    /// Inspect every target with this exact provider label across stacks. Repeat for more labels.
+    #[arg(long, value_name = "LABEL")]
+    provider: Vec<String>,
+    /// Inspect every target in this exact category across stacks. Repeat for more categories.
+    #[arg(long, value_name = "LABEL")]
+    category: Vec<String>,
+}
+
+impl GraphScope {
+    fn resolve(self, spec: &DeploymentSpec, mut roots: Roots) -> Result<Roots> {
+        if self.all_stacks {
+            roots.target = spec.all_stack_roots()?;
+        } else if !self.provider.is_empty() {
+            roots.target = spec.label_targets("provider", &self.provider, |t| &t.provider)?;
+        } else if !self.category.is_empty() {
+            roots.target = spec.label_targets("category", &self.category, |t| &t.categories)?;
+        } else {
+            roots.resolve(spec)?;
+        }
+        Ok(roots)
+    }
+}
+
 #[derive(Parser)]
 #[command(bin_name = "az fleet")]
 enum Inspection {
@@ -162,12 +200,8 @@ enum Inspection {
     Bindings(Input),
     /// Explain dependencies in order without evaluating providers or applying changes.
     Graph {
-        /// Inspect the declared roots of every stack together, instead of project roots.
-        #[arg(long, conflicts_with_all = ["allow", "stack", "target", "resource", "service", "provider"])]
-        all_stacks: bool,
-        /// Inspect every target with this exact provider label across stacks. Repeat for more labels.
-        #[arg(long, value_name = "LABEL", conflicts_with_all = ["allow", "stack", "target", "resource", "service"])]
-        provider: Vec<String>,
+        #[command(flatten)]
+        scope: GraphScope,
         /// Write the selected dependency graph as Graphviz DOT instead of text or JSON.
         #[arg(long, conflicts_with_all = ["why", "impact", "details", "allow"])]
         dot: bool,
@@ -485,9 +519,8 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
         Inspection::Status(query) => return query.execute(nix, Mode::Status),
         Inspection::Graph {
             input,
-            mut roots,
-            all_stacks,
-            provider,
+            roots,
+            scope,
             dot,
             why,
             impact,
@@ -498,13 +531,7 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
                 bail!("--dot cannot be combined with --json");
             }
             let spec = input.load(nix)?;
-            if all_stacks {
-                roots.target = spec.all_stack_roots()?;
-            } else if !provider.is_empty() {
-                roots.target = spec.provider_targets(&provider)?;
-            } else {
-                roots.resolve(&spec)?;
-            }
+            let roots = scope.resolve(&spec, roots)?;
             let mut graph = spec.graph(&roots.target, roots.stack.as_deref(), &roots.allow)?;
             if dot {
                 return graph
@@ -845,15 +872,15 @@ mod tests {
                 "platform": {"targets": {
                     "dns": {"type": "terraform", "directory": "dns"},
                     "edge": {"type": "terraform", "directory": "edge", "requires": ["dns"], "resources": ["gateway"],
-                             "engine": "terraform", "workspace": "prod", "provider": "edge",
+                             "engine": "terraform", "workspace": "prod", "provider": "edge", "categories": ["public"],
                              "readiness": "ready", "outputs": {"address": "string", "ready": "bool"}}
                 }},
                 "production": {"targets": {
                     "docs": {"type": "artifact", "builder": "nix", "package": "site", "output": "doc",
                              "outputs": {"manual": "path"}, "resources": ["manual"], "services": ["reference"]},
-                    "www": {"type": "nixos", "configuration": "api", "services": ["website", "status"],
+                    "www": {"type": "nixos", "configuration": "api", "services": ["website", "status"], "categories": ["public", "app"],
                             "connection": {"host": {"from": "platform/edge", "output": "address"}}},
-                    "worker": {"type": "terraform", "directory": "worker",
+                    "worker": {"type": "terraform", "directory": "worker", "categories": ["app"],
                                "requires": ["platform/dns"], "after": ["www"]}
                 }}
             }
@@ -902,7 +929,8 @@ mod tests {
         spec.stacks
             .insert("production".into(), ["production/www".into()].into());
         let Inspection::Graph {
-            all_stacks: true,
+            scope,
+            roots,
             why: Some(id),
             ..
         } = Inspection::try_parse_from(["fleet", "graph", "--all-stacks", "--why", "platform/dns"])
@@ -910,8 +938,8 @@ mod tests {
         else {
             unreachable!()
         };
-        let roots = spec.all_stack_roots().unwrap();
-        let mut graph = spec.graph(&roots, None, &[]).unwrap();
+        let roots = scope.resolve(&spec, roots).unwrap();
+        let mut graph = spec.graph(&roots.target, None, &[]).unwrap();
         assert_eq!(graph.targets.len(), 3);
         graph.add_details(&spec).unwrap();
         assert_eq!(
@@ -936,25 +964,20 @@ mod tests {
     }
 
     #[test]
-    fn provider_labels_select_across_stacks_without_requiring_bindings() {
+    fn target_labels_select_across_stacks_without_requiring_bindings() {
         let mut spec = scoped_spec();
         spec.targets.get_mut("production/worker").unwrap().provider = Some("edge".into());
         spec.targets.get_mut("production/docs").unwrap().provider = Some("packages".into());
-        let Inspection::Graph { provider, .. } = Inspection::try_parse_from([
-            "fleet",
-            "graph",
-            "--impact",
-            "--provider",
-            "edge",
-            "--provider",
-            "packages",
-            "--provider",
-            "edge",
-        ])
-        .unwrap() else {
-            unreachable!()
+        let select = |flag: &str, first: &str, second: &str| -> Result<_> {
+            let Inspection::Graph { scope, roots, .. } = Inspection::try_parse_from([
+                "fleet", "graph", "--impact", flag, first, flag, second, flag, first,
+            ])
+            .unwrap() else {
+                unreachable!()
+            };
+            Ok(scope.resolve(&spec, roots)?.target)
         };
-        let owners = spec.provider_targets(&provider).unwrap();
+        let owners = select("--provider", "edge", "packages").unwrap();
         assert_eq!(
             owners,
             ["platform/edge", "production/docs", "production/worker"]
@@ -965,21 +988,22 @@ mod tests {
             json!(impact.consumers),
             json!({"production/www": ["platform/edge"]})
         );
-        assert!(
-            spec.provider_targets(&["edge".into(), "missing".into()])
-                .is_err()
+        assert_eq!(
+            select("--category", "public", "app").unwrap(),
+            ["platform/edge", "production/worker", "production/www"]
         );
-        assert!(
-            Inspection::try_parse_from([
-                "fleet",
-                "graph",
-                "--provider",
-                "edge",
-                "--allow",
-                "apply:platform/edge"
-            ])
-            .is_err_and(|e| e.kind() == clap::error::ErrorKind::ArgumentConflict)
-        );
+        assert!(select("--provider", "edge", "missing").is_err());
+        assert!(select("--category", "app", "Public").is_err());
+        for other in [
+            "--provider=edge",
+            "--allow=apply:platform/edge",
+            "--all-stacks",
+        ] {
+            assert!(
+                Inspection::try_parse_from(["fleet", "graph", "--category=public", other])
+                    .is_err_and(|e| e.kind() == clap::error::ErrorKind::ArgumentConflict)
+            );
+        }
     }
 
     #[test]

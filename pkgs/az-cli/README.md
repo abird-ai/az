@@ -524,6 +524,7 @@ roots = ["production/site"]
 [stacks.platform.targets.dns]
 type = "terraform"
 directory = "infra/dns"
+categories = ["network"]
 outputs.zone = "string"
 
 [stacks.production]
@@ -533,12 +534,14 @@ roots = ["site"]
 type = "artifact"
 builder = "nix"
 package = "site"
+categories = ["web"]
 outputs.path = "path"
 
 [stacks.production.targets.site]
 type = "terraform"
 directory = "infra/site"
 provider = "edge"
+categories = ["web", "network"]
 services = ["website"]
 resources = ["worker"]
 inputs.bundle = { from = "bundle", output = "path" }
@@ -548,7 +551,7 @@ inputs.zone = { from = "platform/dns", output = "zone" }
 - Without stacks use `[targets.NAME]` and plain IDs. Stack-local references stay
   local. Use `stack/name` for imports, project roots and CLI selection. `graph`
   uses project roots unless given one `--stack`, `--all-stacks`, repeatable
-  `--target` IDs, binding selectors or provider labels.
+  `--target` IDs, binding selectors, provider labels or categories.
 - `az fleet graph --all-stacks --details` combines the roots declared by each
   stack. Here only `production/site` is a root. The platform stack declares no
   roots, so DNS remains a check-only import. If no stack declares roots, AZ
@@ -558,9 +561,13 @@ inputs.zone = { from = "platform/dns", output = "zone" }
 - `az fleet graph --provider edge --impact` traces consumers of every target
   declaring `provider = "edge"` across all stacks, even targets without service
   or resource bindings. Here the only matching root is `production/site`. Repeat
-  `--provider` to combine labels. Each must match exactly. Don't mix provider
-  labels with other root selectors or `--allow`. This is a graph-only label
-  lookup, not a provider query or execution grant.
+  `--provider` to combine labels. AZ doesn't query the provider.
+- `az fleet graph --category web --category network --details` selects targets
+  in either category across stacks. Here DNS, the bundle and the site are roots.
+  The site appears once, even though it belongs to both categories. With only
+  `--category web`, DNS is a check-only import.
+- Each provider or category label must match exactly. Use one kind at a time,
+  only with `graph`, without other root selectors or `--allow`.
 - Repeat or combine `--service` and `--resource` with exact scoped names. Every
   name must match its kind. Don't mix these with `--target`, `--stack` or
   `--host`. Here `--service production/website --resource production/worker`
@@ -665,7 +672,8 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   `tofu` by default or `terraform`). A `nixos` target requires `configuration`
   and `connection.host` (literal or string output). An `artifact` declares
   `builder = "nix"` and `package`. Set `output = "doc"` to select one named
-  package output instead of `out`. Optional `categories` are labels only.
+  package output instead of `out`. Optional `categories` label targets for
+  inspection, not execution.
 - Declare outputs as `string`, `number`, `bool` or `path`. An input may specify
   a matching `type`. The graph reports references awaiting verification, never
   live values, readiness or a saved plan.
