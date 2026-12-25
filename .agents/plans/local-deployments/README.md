@@ -56,6 +56,8 @@ library, package names and consumer checkout contract stable.
 
 ## Decisions
 
+- Use one compensation plan for execution and receipt checks. After partial
+  preparation, defer even route-only items until the shared barrier passes.
 - Keep the first brokered rollback receipt. Validate it before retry or
   continuation; never replace it to cover new writer history. A confirmed source
   job can establish deployment-first authority, not supersede an active manager

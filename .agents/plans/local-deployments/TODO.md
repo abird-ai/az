@@ -105,9 +105,12 @@ implementation. Continue with the next unblocked change.
 21. [x] Resume a brokered rollback after source activation without replaying the
         barrier or reporting failure after completing the route. Check the
         retained receipt against the required compensation before proceeding.
-22. [ ] Keep route-only items behind the shared rollback barrier when other
+22. [x] Keep route-only items behind the shared rollback barrier when other
         items need source activation. Match each item's evidence to its actual
         compensation and the evaluated projection. Preserve reverse wave order.
+23. [ ] Compose an inspection-only gateway route and DNS publication for the
+        same public domain. Reuse the origin, claim and grant model; keep
+        independent routes and DNS offers available.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -134,12 +137,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
-- [x] Brokered rollback: 60 focused offline tests, CLI Clippy and workspace
-      rustfmt passed. Across a projection retry, only the retained route
-      successor ran. Missing authorization, a journal gap, changed job evidence
-      and a newly required reverse copy blocked resume. A trusted source
-      activation could be adopted once, but not over a pending rollback job.
-      Synthetic agents only.
+- [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
+      rustfmt passed. The mixed service move sent no route before the receipt;
+      resume ran the retained retry and the route-only sibling in reverse wave
+      order. Inconsistent evidence or writer history blocked resume. Trusted
+      adoption preserved pending work. Synthetic agents only.
 - [x] Published rollback: 58 focused offline tests, CLI Clippy and workspace
       rustfmt passed. Two attempts against a missing receipt barrier retained
       the late writer without adopting a job or changing the rollback. Direct

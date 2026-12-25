@@ -525,6 +525,22 @@ impl PhaseProjection {
             .with_context(|| format!("move projection lacks endpoint {id:?}"))
     }
 
+    pub fn rollback_activates_source(&self, item: &str) -> Result<bool> {
+        let source = self.move_endpoint(item, "source")?;
+        let target = self.move_endpoint(item, "target")?;
+        let transaction = format!("{}--{item}", self.projection_id);
+        if source.desired_state != DesiredResourceState::Active
+            || target.desired_state != DesiredResourceState::Held
+            || target.transaction_id.as_ref() != Some(&transaction)
+            || target.hold_epoch.as_deref().is_none_or(str::is_empty)
+            || source.hold_epoch.is_some() != source.activation_job_id.is_some()
+            || source.hold_epoch.is_some() && source.transaction_id.as_ref() != Some(&transaction)
+        {
+            bail!("invalid rollback endpoints for item {item:?}");
+        }
+        Ok(source.activation_job_id.is_some())
+    }
+
     pub fn move_phase(&self) -> Result<MovePhase> {
         if self.intent_kind != "move" {
             bail!("phase projection intent kind is not move");
@@ -779,11 +795,14 @@ impl MoveProjectionObservation {
         if rollback.move_phase()? != MovePhase::RolledBack {
             bail!("rollback validation requires a rolled-back projection");
         }
-        if !self.rollback_requires_barrier()
-            && !rollback.resources.iter().any(|resource| {
-                resource.role == "source" && resource.endpoint.activation_job_id.is_some()
-            })
-        {
+        let mut activates = false;
+        for id in self.items.keys() {
+            activates |= rollback.rollback_activates_source(id)?;
+        }
+        if !self.rollback_requires_barrier() && !activates {
+            if rollback.activation_requirement.is_some() {
+                bail!("route-only rollback cannot satisfy an activation requirement");
+            }
             return Ok(());
         }
         let previous = previous.context("rollback has no retained pre-rollback projection")?;
@@ -811,13 +830,10 @@ impl MoveProjectionObservation {
             if !observed.needs_source_activation() {
                 continue;
             }
-            let transaction = format!("{}--{id}", rollback.projection_id);
             let source = rollback.move_endpoint(id, "source")?;
             let held = previous.move_endpoint(id, "source")?;
-            if source.desired_state != DesiredResourceState::Active
-                || held.desired_state != DesiredResourceState::Held
+            if held.desired_state != DesiredResourceState::Held
                 || source.activation_job_id.is_none()
-                || source.transaction_id.as_ref() != Some(&transaction)
                 || !same_writer(source, held)
                 || source.hold_epoch.as_deref().is_none_or(str::is_empty)
                 || source.hold_epoch != held.hold_epoch
@@ -826,10 +842,7 @@ impl MoveProjectionObservation {
             }
             let target = rollback.move_endpoint(id, "target")?;
             let prior = previous.move_endpoint(id, "target")?;
-            if target.desired_state != DesiredResourceState::Held
-                || target.transaction_id.as_ref() != Some(&transaction)
-                || !same_writer(target, prior)
-                || target.hold_epoch.as_deref().is_none_or(str::is_empty)
+            if !same_writer(target, prior)
                 || observed.target_ever_started && target.hold_epoch == prior.hold_epoch
             {
                 bail!("rollback lacks a safe target hold epoch for item {id:?}");
@@ -1013,7 +1026,7 @@ impl MoveProjector {
         for value in evidence {
             let item: MoveActivationEvidence = serde_json::from_value(value.clone())
                 .context("invalid retained move activation evidence")?;
-            let expected_operations = if item.target_started {
+            let expected_operations = if item.target_started.unwrap_or(false) {
                 [
                     "hold-source",
                     "hold-target",
@@ -1080,23 +1093,19 @@ impl MoveProjector {
             .map(|item| item.id().to_owned())
             .collect::<BTreeSet<_>>();
         let mut actual_items = BTreeSet::new();
+        let mut has_activation = false;
         for value in evidence {
             let item: MoveActivationEvidence = serde_json::from_value(value.clone())
                 .context("invalid retained move rollback evidence")?;
-            let expected_operations = if item.target_started {
-                [
-                    "hold-target",
-                    "assert-target-stopped",
-                    "reverse-transfer",
-                    "verify-reverse",
-                ]
-                .as_slice()
-            } else {
-                ["hold-target", "assert-target-stopped"].as_slice()
+            let activates = projection.rollback_activates_source(&item.item_id)?;
+            has_activation |= activates;
+            let started = item
+                .target_started
+                .context("rollback evidence lacks writer history")?;
+            if started && !activates {
+                bail!("rollback cannot omit compensation for a potential target writer");
             }
-            .iter()
-            .map(|operation| (*operation).to_owned())
-            .collect::<BTreeSet<_>>();
+            let expected_operations = crate::rollback_compensation(activates, started);
             let mut operations = BTreeSet::new();
             for job in item.jobs {
                 validate_digest(&job.result_sha256, "move rollback evidence result")?;
@@ -1106,9 +1115,17 @@ impl MoveProjector {
                     bail!("move rollback evidence has an empty or duplicate job identity");
                 }
             }
-            if operations != expected_operations || !actual_items.insert(item.item_id) {
+            if operations.len() != expected_operations.len()
+                || !expected_operations
+                    .iter()
+                    .all(|op| operations.contains(*op))
+                || !actual_items.insert(item.item_id)
+            {
                 bail!("move rollback evidence lacks its exact safety job set");
             }
+        }
+        if !has_activation {
+            bail!("route-only rollback does not authorize source activation");
         }
         if actual_items != expected_items {
             bail!("move rollback evidence does not cover every immutable move item exactly once");
@@ -1121,8 +1138,7 @@ impl MoveProjector {
 #[serde(deny_unknown_fields)]
 struct MoveActivationEvidence {
     item_id: String,
-    #[serde(default)]
-    target_started: bool,
+    target_started: Option<bool>,
     jobs: Vec<MoveActivationJobEvidence>,
 }
 
@@ -1898,11 +1914,13 @@ mod tests {
 
         // Even a successful check reporting inactive must have required it.
         let temp = tempfile::tempdir().unwrap();
-        let record = crate::workflow_runtime::TransactionRecord::new(
+        let mut record = crate::workflow_runtime::TransactionRecord::new(
             spec(),
             temp.path().join("config.json"),
         )
         .unwrap();
+        let child = record.items.get_mut("item-001").unwrap();
+        child.completed_steps.insert("prepare:hold-source".into());
         let child = &record.items["item-001"];
         let mut inventory = config();
         let target = inventory.hosts.get_mut("target").unwrap();

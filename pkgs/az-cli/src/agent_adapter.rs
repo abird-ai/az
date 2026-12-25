@@ -3479,16 +3479,7 @@ impl<'a> WorkflowItemAdapter<'a> {
         transaction: &Transaction,
         generations: &[&PhaseProjection],
     ) -> Result<Value> {
-        let operations = if transaction.target_ever_started {
-            vec![
-                "hold-target",
-                "assert-target-stopped",
-                "reverse-transfer",
-                "verify-reverse",
-            ]
-        } else {
-            vec!["hold-target", "assert-target-stopped"]
-        };
+        let operations = transaction.rollback_compensation();
         let jobs = match self.item {
             MoveItem::Instance { source, policy, .. } => {
                 let host = policy.executor(source).to_owned();

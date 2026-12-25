@@ -257,6 +257,13 @@ impl Transaction {
         (!self.completed_steps.contains(&id) && !self.overridden_steps.contains(&id)).then_some(id)
     }
 
+    pub fn rollback_compensation(&self) -> &'static [&'static str] {
+        rollback_compensation(
+            self.completed_steps.contains("prepare:hold-source"),
+            self.target_ever_started,
+        )
+    }
+
     pub fn action_steps(&self, action: Action) -> Result<Vec<&'static str>> {
         validate_action_request(self, action)?;
         Ok(steps_for(action, self))
@@ -436,6 +443,13 @@ pub fn execute_action_until<A: Adapter>(
     store.save(transaction)?;
 
     let steps = steps_for(action, transaction);
+    // A route-only sibling must wait for the same workflow receipt.
+    let stop_before = match (action, stop_before) {
+        (Action::Rollback, Some("activate-source")) if !steps.contains(&"activate-source") => {
+            Some("deploy-rollback")
+        }
+        _ => stop_before,
+    };
     for operation in steps {
         let Some(step_id) = transaction.pending_step_id(action, operation) else {
             continue;
@@ -781,8 +795,22 @@ fn validate_transition(transaction: &Transaction, action: Action) -> Result<()> 
     Ok(())
 }
 
+fn rollback_compensation(source_held: bool, target_started: bool) -> &'static [&'static str] {
+    if target_started {
+        &[
+            "hold-target",
+            "assert-target-stopped",
+            "reverse-transfer",
+            "verify-reverse",
+        ]
+    } else if source_held {
+        &["hold-target", "assert-target-stopped"]
+    } else {
+        &[]
+    }
+}
+
 fn steps_for(action: Action, transaction: &Transaction) -> Vec<&'static str> {
-    let source_is_held = transaction.completed_steps.contains("prepare:hold-source");
     match action {
         Action::Plan => vec!["probe"],
         Action::Setup => vec![
@@ -823,23 +851,16 @@ fn steps_for(action: Action, transaction: &Transaction) -> Vec<&'static str> {
             "verify-target-ready",
             "deploy-cutover",
         ],
-        Action::Rollback if transaction.target_ever_started => vec![
-            "hold-target",
-            "assert-target-stopped",
-            "reverse-transfer",
-            "verify-reverse",
-            "activate-source",
-            "verify-source-ready",
-            "deploy-rollback",
-        ],
-        Action::Rollback if source_is_held => vec![
-            "hold-target",
-            "assert-target-stopped",
-            "activate-source",
-            "verify-source-ready",
-            "deploy-rollback",
-        ],
-        Action::Rollback => vec!["deploy-rollback"],
+        Action::Rollback => {
+            let compensation = transaction.rollback_compensation();
+            let mut steps = Vec::with_capacity(compensation.len() + 3);
+            if !compensation.is_empty() {
+                steps.extend_from_slice(compensation);
+                steps.extend(["activate-source", "verify-source-ready"]);
+            }
+            steps.push("deploy-rollback");
+            steps
+        }
         Action::Close if transaction.phase == Phase::Cutover => vec!["release-source"],
         Action::Close => vec!["release-target"],
     }

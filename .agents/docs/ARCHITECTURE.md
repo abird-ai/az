@@ -84,7 +84,9 @@
   steps and reproduce the receipt from confirmed jobs. An activation retry may
   reuse those proofs from its rollback lineage with the same requirement and
   hold epochs. The shared activation ID alone cannot turn a brokered attempt
-  into a trusted deployment override.
+  into a trusted deployment override. A route-only item stops before routing.
+  Its receipt entry has no jobs only if neither the journal nor the projection
+  requires source activation.
 - [Reviewed retries](../../pkgs/az-cli/src/main.rs) bind the retained projection
   digest and the next pending action. Validate the frozen command and all
   [child journals](../../pkgs/az-cli/src/workflow_runtime.rs) before allocating
