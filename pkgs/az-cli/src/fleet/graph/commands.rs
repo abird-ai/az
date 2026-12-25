@@ -140,9 +140,9 @@ enum Inspection {
         /// Trace downstream consumers of the selected roots instead of prerequisites.
         #[arg(long, group = "trace", conflicts_with = "allow")]
         impact: bool,
-        /// Trace one declared export of a single producer instead of the whole target.
+        /// Trace a declared export of one producer. Repeat to trace several outputs together.
         #[arg(long, requires = "trace", value_name = "NAME")]
-        from_output: Option<String>,
+        from_output: Vec<String>,
         /// Show dependency waves, owned services and resources, selectors, outputs and readiness.
         #[arg(long, conflicts_with = "impact")]
         details: bool,
@@ -427,11 +427,12 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
             let spec = input.load(nix)?;
             roots.resolve(&spec)?;
             let mut graph = spec.graph(&roots.target, roots.stack.as_deref(), &roots.allow)?;
+            let outputs = from_output.iter().map(String::as_str).collect();
             if let Some(id) = why {
-                return show_reason(graph.why(&spec, &id, from_output.as_deref())?);
+                return show_reason(graph.why(&spec, &id, outputs)?);
             }
             if impact {
-                return show_impact(spec.impact(graph.roots, from_output.as_deref())?);
+                return show_impact(spec.impact(graph.roots, outputs)?);
             }
             if details {
                 graph.add_details(&spec)?;
@@ -516,10 +517,14 @@ fn show_reason(reason: SelectionReason<'_>) -> Result<()> {
         return report(reason);
     }
     println!("Why {} is selected (inspection only)", reason.target);
-    if let Some(name) = reason.from_output {
+    for name in &reason.from_outputs {
         println!("From output: {name}");
-        if reason.roots.is_empty() {
+    }
+    if reason.roots.is_empty() && !reason.from_outputs.is_empty() {
+        if reason.from_outputs.len() == 1 {
             println!("No selected roots depend on this output");
+        } else {
+            println!("No selected roots depend on these outputs");
         }
     }
     for root in reason.roots {
@@ -554,7 +559,7 @@ fn show_impact(impact: Impact<'_>) -> Result<()> {
             }
         }
     }
-    if let Some(name) = impact.from_output {
+    for name in impact.from_outputs {
         println!("From output: {name}");
     }
     if impact.by_root.is_empty() && impact.consumers.is_empty() {
@@ -954,7 +959,7 @@ mod tests {
         let spec = scoped_spec();
         let roots = ["production/worker", "production/www"].map(str::to_owned);
         let graph = spec.graph(&roots, None, &[]).unwrap();
-        let reason = graph.why(&spec, "platform/dns", None).unwrap();
+        let reason = graph.why(&spec, "platform/dns", [].into()).unwrap();
         assert_eq!(json!(reason.roots), json!(roots));
         assert_eq!(
             json!(reason)["check_only"],
@@ -980,26 +985,35 @@ mod tests {
             }})
         );
         // Worker orders after www, but does not select it.
-        let direct = graph.why(&spec, "production/www", None).unwrap();
+        let direct = graph.why(&spec, "production/www", [].into()).unwrap();
         assert_eq!(json!(direct.roots), json!(["production/www"]));
         assert!(direct.dependencies.is_empty());
         assert!(json!(direct).get("inputs").is_none());
-        assert!(graph.why(&spec, "production/docs", None).is_err());
-        let selected = graph.why(&spec, "platform/edge", Some("address")).unwrap();
+        assert!(graph.why(&spec, "production/docs", [].into()).is_err());
+        let selected = graph
+            .why(&spec, "platform/edge", ["address"].into())
+            .unwrap();
         assert_eq!(json!(selected.roots), json!(["production/www"]));
         assert_eq!(json!(selected)["from_output"], "address");
         assert_eq!(json!(selected.check_only), json!(["platform/edge"]));
-        assert!(
-            Inspection::try_parse_from([
-                "fleet",
-                "graph",
-                "--why",
-                "platform/edge",
-                "--from-output",
-                "address"
-            ])
-            .is_ok()
-        );
+        let Inspection::Graph { from_output, .. } = Inspection::try_parse_from([
+            "fleet",
+            "graph",
+            "--why",
+            "platform/edge",
+            "--from-output",
+            "ready",
+            "--from-output",
+            "address",
+        ])
+        .unwrap() else {
+            unreachable!()
+        };
+        let names = from_output.iter().map(String::as_str).collect();
+        let both = graph.why(&spec, "platform/edge", names).unwrap();
+        assert_eq!(json!(both)["from_outputs"], json!(["address", "ready"]));
+        assert_eq!(both.readiness_outputs["platform/edge"], "ready");
+        assert_eq!(json!(both.inputs), json!(selected.inputs));
         assert!(
             Inspection::try_parse_from([
                 "fleet",
@@ -1023,7 +1037,7 @@ mod tests {
             .requires
             .insert("platform/edge".into());
         let graph = spec.graph(&[], None, &[]).unwrap();
-        let impact = spec.impact(graph.roots, None).unwrap();
+        let impact = spec.impact(graph.roots, [].into()).unwrap();
         assert_eq!(
             json!(impact)["requires"]["production/www"],
             json!(["platform/edge"])
@@ -1054,14 +1068,15 @@ mod tests {
         let targets = ["platform/edge".to_owned()];
         let graph = spec.graph(&targets, None, &[]).unwrap();
         assert_eq!(
-            json!(spec.impact(graph.roots, None).unwrap().consumers),
+            json!(spec.impact(graph.roots, [].into()).unwrap().consumers),
             json!({
                 "production/www": ["platform/edge"]
             })
         );
         let producers = ["platform/dns", "platform/edge", "production/docs"].map(str::to_owned);
         let roots = spec.graph(&producers, None, &[]).unwrap().roots;
-        let combined = spec.impact(roots, None).unwrap();
+        assert!(spec.impact(roots.clone(), ["address"].into()).is_err());
+        let combined = spec.impact(roots, [].into()).unwrap();
         assert_eq!(
             json!(combined)["by_root"],
             json!({
@@ -1083,7 +1098,7 @@ mod tests {
         worker.requires.insert("platform/edge".into());
         worker.resources.insert("job".into());
         let roots = spec.graph(&targets, None, &[]).unwrap().roots;
-        let address = spec.impact(roots.clone(), Some("address")).unwrap();
+        let address = spec.impact(roots.clone(), ["address"].into()).unwrap();
         assert_eq!(json!(address)["from_output"], "address");
         assert!(json!(address).get("readiness_outputs").is_none());
         assert!(json!(address).get("requires").is_none());
@@ -1096,7 +1111,7 @@ mod tests {
             json!(address.consumers),
             json!({"production/www": ["platform/edge"]})
         );
-        let ready = spec.impact(roots.clone(), Some("ready")).unwrap();
+        let ready = spec.impact(roots.clone(), ["ready"].into()).unwrap();
         assert!(ready.consumers.contains_key("production/worker"));
         assert!(ready.requires["production/www"].contains("platform/edge"));
         assert_eq!(
@@ -1108,11 +1123,17 @@ mod tests {
             ["production/job"]
         );
         assert!(json!(ready).get("inputs").is_none());
-        assert!(spec.impact(roots, Some("unknown")).is_err());
+        let both = spec
+            .impact(roots.clone(), ["address", "ready"].into())
+            .unwrap();
+        assert_eq!(both.consumers, ready.consumers);
+        assert_eq!(both.requires, ready.requires);
+        assert_eq!(json!(both.inputs), downstream);
+        assert!(spec.impact(roots, ["address", "unknown"].into()).is_err());
 
         let selected = ["platform/edge", "production/worker"].map(str::to_owned);
         let graph = spec.graph(&selected, None, &[]).unwrap();
-        let why = |name| graph.why(&spec, "platform/edge", Some(name)).unwrap();
+        let why = |name| graph.why(&spec, "platform/edge", [name].into()).unwrap();
         assert!(why("address").roots.is_empty());
         let ready = why("ready");
         assert_eq!(json!(ready.roots), json!(["production/worker"]));
@@ -1120,7 +1141,9 @@ mod tests {
 
         // Without the explicit edge root, worker imports it but never reads its address.
         let worker = spec.graph(&selected[1..], None, &[]).unwrap();
-        let unused = worker.why(&spec, "platform/edge", Some("address")).unwrap();
+        let unused = worker
+            .why(&spec, "platform/edge", ["address"].into())
+            .unwrap();
         assert!(unused.check_only.is_empty());
         assert!(
             Inspection::try_parse_from(["fleet", "graph", "--from-output", "address"]).is_err()

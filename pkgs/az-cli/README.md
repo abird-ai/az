@@ -624,11 +624,15 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   `az fleet graph --why platform/dns --from-output zone`. A producer doesn't
   consume its own output. If no selected root needs the export, `roots` is
   empty. To check all consumers instead, select exactly one producer:
-  `az fleet graph --impact --target platform/dns --from-output zone`. Both use
-  the declared output name, not a Nix output selector, and report it in
-  `from_output`. AZ starts with direct references (including `connection.host`),
-  then follows all hard dependencies downstream. A Terraform readiness output
-  gates every hard dependent, even those that don't read its value.
+  `az fleet graph --impact --target platform/dns --from-output zone`. Use the
+  declared output name, not a Nix output selector.
+- Repeat `--from-output` with either trace to see who depends on **any** of
+  several exports, e.g. `--from-output address --from-output ready`. JSON
+  reports one distinct name in `from_output` or several in a sorted
+  `from_outputs` list. AZ starts with matching reads (including
+  `connection.host`), then follows all hard dependencies downstream. Selecting a
+  Terraform readiness output includes every hard dependent, but doesn't list
+  unrelated reads.
 - Both traces name these gates separately from `inputs`. For example,
   `readiness_outputs: {"platform/edge": "ready"}` means dependents require
   `platform/edge.ready` to be true, not that it was checked. Tracing a different

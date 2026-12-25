@@ -28,11 +28,10 @@
   multiple producers, `by_root` traces through other selected producers while
   the combined `consumers` map excludes them. Both traces distinguish explicit
   `requires`, typed `inputs` and `readiness_outputs` on traced links, never
-  values or grants. A link can have multiple reasons. `--from-output` filters
-  only at the named producer. An ordinary output keeps just matching reads
-  there. A readiness output gates every hard dependent, even one that only lists
-  the producer in `requires`. Selecting the producer itself does not count as
-  consuming an output.
+  values or grants. Repeated `--from-output` names form one set at a single
+  producer. Keep only matching reads there. If the set includes readiness,
+  follow every hard edge there, even a bare `requires`. Downstream links are
+  unfiltered. Selecting the producer itself does not count as reading an output.
 - Flake plans and the artifact driver share package output selection and store
   path validation. Both implicit `out` and named outputs must carry the selected
   derivation and output in their Nix string context. Build that exact output.

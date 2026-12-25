@@ -474,9 +474,12 @@ implementation. Continue with the next unblocked change.
 144. [x] Project PostgreSQL calls for router planning and forwarding from bound
          allocations. Include only services with both listener admission and a
          provisioned database role, without exposing SQL identities.
-145. [ ] Trace several changed outputs of one producer together in graph `--why`
+145. [x] Trace several changed outputs of one producer together in graph `--why`
          and `--impact`. Keep direct input matches distinct from readiness gates
          and downstream hard dependencies.
+146. [ ] Derive listener-side firewall sources from named calls. Group the
+         admitted callers' source CIDRs by private listener, protocol and
+         address family without including unrelated services.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -511,9 +514,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 - [x] Offline graph tests, CLI Clippy and rustfmt passed. Conflicts named both
       owners without state identities. Details showed scoped imports and tied
       wave setters (`hard` vs `after`), not earlier prerequisites. Cycle reports
-      excluded blocked consumers. Traces distinguished inputs, explicit
-      dependencies and readiness gates. Impact preserved the combined view
-      across overlapping roots. Root details listed transitive imports but
+      excluded blocked consumers. Both traces combined address reads and
+      readiness gates without conflating them. Impact preserved the combined
+      view across overlapping roots. Root details listed transitive imports but
       excluded ordering-only links and independently selected targets. Nix-only
       previews kept host references unresolved and rejected NixOS exports. Saved
       status attributed a database change and local profile drift to the web

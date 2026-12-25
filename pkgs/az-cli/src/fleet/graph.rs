@@ -48,27 +48,44 @@ struct Graph<'a> {
 #[derive(Clone, Copy)]
 struct OutputFilter<'a> {
     producer: &'a str,
-    name: &'a str,
+    names: &'a BTreeSet<&'a str>,
     readiness: bool,
 }
 
 impl OutputFilter<'_> {
     // Readiness gates every hard dependent, even without a value binding.
     fn follows(self, producer: &str, output: Option<&str>) -> bool {
-        self.readiness || producer != self.producer || output == Some(self.name)
+        self.readiness
+            || producer != self.producer
+            || output.is_some_and(|name| self.names.contains(name))
     }
 
     fn includes(self, producer: &str, output: &str) -> bool {
-        producer != self.producer || output == self.name
+        producer != self.producer || self.names.contains(output)
     }
+}
+
+// Preserve the original single-output field in both trace formats.
+fn serialize_outputs<S: serde::Serializer>(
+    names: &BTreeSet<&str>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::ser::SerializeMap;
+    let mut fields = serializer.serialize_map(None)?;
+    match names.len() {
+        0 => {}
+        1 => fields.serialize_entry("from_output", &names.first())?,
+        _ => fields.serialize_entry("from_outputs", names)?,
+    }
+    fields.end()
 }
 
 #[derive(Serialize)]
 struct SelectionReason<'a> {
     inspection_only: bool,
     target: &'a str,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    from_output: Option<&'a str>,
+    #[serde(flatten, serialize_with = "serialize_outputs")]
+    from_outputs: BTreeSet<&'a str>,
     roots: BTreeSet<&'a str>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     check_only: BTreeSet<&'a str>,
@@ -86,15 +103,13 @@ impl<'a> Graph<'a> {
         &self,
         spec: &'a DeploymentSpec,
         id: &str,
-        from_output: Option<&'a str>,
+        from_outputs: BTreeSet<&'a str>,
     ) -> Result<SelectionReason<'a>> {
         let mut nodes = self.targets.iter();
         let target = nodes
             .find(|node| node.id == id)
             .with_context(|| format!("{id}: target is not in the selected graph"))?;
-        let filter = from_output
-            .map(|name| spec.output_filter(target.id, name))
-            .transpose()?;
+        let filter = spec.output_filter(target.id, &from_outputs)?;
 
         // Dependencies precede consumers. Keep only direct links reaching the
         // requested ID, including all branches of a shared dependency.
@@ -132,17 +147,17 @@ impl<'a> Graph<'a> {
             .iter()
             .copied()
             .filter(|&root| {
-                (root == target.id && from_output.is_none()) || dependencies.contains_key(root)
+                (root == target.id && filter.is_none()) || dependencies.contains_key(root)
             })
             .collect();
         Ok(SelectionReason {
             inspection_only: true,
             target: target.id,
-            from_output,
             roots,
             check_only,
             requires: spec.traced_requires(&dependencies, filter),
             readiness_outputs: spec.traced_readiness(&dependencies, filter),
+            from_outputs,
             dependencies,
             inputs,
         })
@@ -214,8 +229,8 @@ impl<'a> Graph<'a> {
 struct Impact<'a> {
     inspection_only: bool,
     roots: BTreeSet<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    from_output: Option<&'a str>,
+    #[serde(flatten, serialize_with = "serialize_outputs")]
+    from_outputs: BTreeSet<&'a str>,
     // Producer -> all affected targets, including other selected producers.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     by_root: DependencyLinks<'a>,
@@ -518,17 +533,28 @@ impl DeploymentSpec {
         })
     }
 
-    fn output_filter<'a>(&self, id: &'a str, name: &'a str) -> Result<OutputFilter<'a>> {
+    fn output_filter<'a>(
+        &self,
+        id: &'a str,
+        names: &'a BTreeSet<&'a str>,
+    ) -> Result<Option<OutputFilter<'a>>> {
+        if names.is_empty() {
+            return Ok(None);
+        }
         let producer = &self.targets[id];
-        ensure!(
-            producer.outputs.contains_key(name),
-            "{id}: no declared output {name}"
-        );
-        Ok(OutputFilter {
+        for &name in names {
+            ensure!(
+                producer.outputs.contains_key(name),
+                "{id}: no declared output {name}"
+            );
+        }
+        Ok(Some(OutputFilter {
             producer: id,
-            name,
-            readiness: producer.readiness_output() == Some(name),
-        })
+            names,
+            readiness: producer
+                .readiness_output()
+                .is_some_and(|name| names.contains(name)),
+        }))
     }
 
     fn traced_requires<'a>(
@@ -569,16 +595,15 @@ impl DeploymentSpec {
     fn impact<'a>(
         &'a self,
         roots: BTreeSet<&'a str>,
-        from_output: Option<&'a str>,
+        from_outputs: BTreeSet<&'a str>,
     ) -> Result<Impact<'a>> {
-        let filter = if let Some(name) = from_output {
-            ensure!(
-                roots.len() == 1,
-                "--from-output requires exactly one producer"
-            );
-            Some(self.output_filter(roots.first().expect("one producer"), name)?)
-        } else {
-            None
+        ensure!(
+            from_outputs.is_empty() || roots.len() == 1,
+            "--from-output requires exactly one producer"
+        );
+        let filter = match roots.first() {
+            Some(id) => self.output_filter(id, &from_outputs)?,
+            None => None,
         };
 
         let mut downstream: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -628,10 +653,10 @@ impl DeploymentSpec {
         Ok(Impact {
             inspection_only: true,
             roots,
-            from_output,
             by_root,
             requires: self.traced_requires(&consumers, filter),
             readiness_outputs: self.traced_readiness(&consumers, filter),
+            from_outputs,
             consumers,
             selectors,
             inputs,
