@@ -135,7 +135,15 @@
           // {
             deployment =
               if builtins.isFunction definition.deployment
-              then definition.deployment {inherit (definition) publicDomains;}
+              then let
+                args = {inherit (definition) publicDomains;};
+                requested = builtins.functionArgs definition.deployment;
+              in
+                definition.deployment (
+                  if requested ? serviceRegistry
+                  then builtins.intersectAttrs requested (args // {inherit (registryStack) serviceRegistry;})
+                  else args
+                )
               else definition.deployment;
           }
       else projection;

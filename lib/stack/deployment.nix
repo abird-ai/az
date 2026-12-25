@@ -1,4 +1,4 @@
-# Bind only the supported public HTTPS and DNS contracts. No provider I/O.
+# Project provider ownership and public HTTPS/DNS contracts. No provider I/O.
 {validation}: let
   inherit (validation) isDnsName toLower;
   inherit (validation.mk "invalid deployment route") require;
@@ -7,6 +7,59 @@
       toLower domain.name;
   httpsClaim = domain: "https:${hostname domain}/";
 in {
+  # Mirror the native for_each keys, not the values (assets, policy, credentials).
+  # Workers and buckets may live in different roots or share a logical name.
+  cloudflareState = {
+    module,
+    workers ? {},
+    r2_buckets ? {},
+  }: let
+    inherit (validation.mk "invalid Cloudflare state projection") require uniqueStrings;
+    index = resource: key:
+      assert require (builtins.isString key && key != "" && !builtins.hasContext key) "expected a stable resource key"; "module.${module}.${resource}[${builtins.toJSON key}]";
+    children = owner: kind: resource: entries:
+      map (entry: index resource "${owner}/${kind}/${entry.key}") entries;
+    worker = name: spec:
+      uniqueStrings "Worker ${name}" (
+        map (resource: index resource name) [
+          "cloudflare_worker.worker"
+          "cloudflare_worker_version.version"
+          "cloudflare_workers_deployment.deployment"
+        ]
+        ++ (
+          if (spec.cron_triggers or []) == []
+          then []
+          else [(index "cloudflare_workers_cron_trigger.cron_trigger" name)]
+        )
+        ++ children name "route" "cloudflare_workers_route.route" (spec.routes or [])
+        ++ children name "domain" "cloudflare_workers_custom_domain.domain" (spec.custom_domains or [])
+      );
+    bucket = name: spec: let
+      options = {
+        cors = "cloudflare_r2_bucket_cors.cors";
+        lifecycle = "cloudflare_r2_bucket_lifecycle.lifecycle";
+        lock = "cloudflare_r2_bucket_lock.lock";
+        managed_domain = "cloudflare_r2_managed_domain.managed_domain";
+        sippy = "cloudflare_r2_bucket_sippy.sippy";
+      };
+    in
+      uniqueStrings "R2 bucket ${name}" (
+        [(index "cloudflare_r2_bucket.bucket" name)]
+        ++ builtins.concatMap (
+          option:
+            if spec.${option} or null == null
+            then []
+            else [(index options.${option} name)]
+        ) (builtins.attrNames options)
+        ++ children name "custom-domain" "cloudflare_r2_custom_domain.custom_domain" (spec.custom_domains or [])
+        ++ children name "event-notification" "cloudflare_r2_bucket_event_notification.event_notification" (spec.event_notifications or [])
+      );
+  in
+    assert require (builtins.isString module && !builtins.hasContext module && builtins.match "[A-Za-z_][A-Za-z0-9_-]*" module != null) "expected a Terraform module name"; {
+      workers = builtins.mapAttrs worker workers;
+      r2_buckets = builtins.mapAttrs bucket r2_buckets;
+    };
+
   # The edge can route this canonical website, not remap its trust boundary.
   websiteOrigin = {
     domain,

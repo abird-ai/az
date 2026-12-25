@@ -3,7 +3,7 @@
   cli,
   pkgs,
 }: let
-  inherit (ab.stack.deployment) httpsRoute publicCname websiteOrigin;
+  inherit (ab.stack.deployment) cloudflareState httpsRoute publicCname websiteOrigin;
   project = directory: provider: {
     type = "terraform";
     directory = "tf/${directory}";
@@ -152,20 +152,32 @@
     state = "cloudflare-platform";
     directory = "tf/cloudflare-platform";
   };
+  appState = cloudflareState {
+    module = "cloudflare_apps";
+    workers.site = {
+      routes = [{key = "www";}];
+      custom_domains = [{key = "apex";}];
+    };
+  };
+  platformState = cloudflareState {
+    module = "cloudflare_platform";
+    r2_buckets.assets = {};
+  };
   workerAddresses = [
     ''module.cloudflare_apps.cloudflare_worker.worker["site"]''
     ''module.cloudflare_apps.cloudflare_worker_version.version["site"]''
     ''module.cloudflare_apps.cloudflare_workers_deployment.deployment["site"]''
     ''module.cloudflare_apps.cloudflare_workers_route.route["site/route/www"]''
+    ''module.cloudflare_apps.cloudflare_workers_custom_domain.domain["site/domain/apex"]''
   ];
   bucketAddress = ''module.cloudflare_platform.cloudflare_r2_bucket.bucket["assets"]'';
   annotated = override {
-    website = apps // {stateAddresses.worker = workerAddresses;};
+    website = apps // {stateAddresses.worker = appState.workers.site;};
   };
   shared =
     platform
     // {
-      cloudflare-platform = storage // buckets // {stateAddresses.assets = [bucketAddress];};
+      cloudflare-platform = storage // buckets // {stateAddresses.assets = platformState.r2_buckets.assets;};
     };
   compared = fold annotated shared;
   legacy = fold (override {website = apps;}) (platform // {cloudflare-platform = storage // buckets;});
@@ -306,6 +318,49 @@
   };
   hostGraph = (fold viaProxy platform).deployment;
   changeRoute = fields: pkgs.lib.recursiveUpdate viaProxy {targets.edge.bindings.site = fields;};
+  # The backup consumer needs the registry's authorized endpoint and the
+  # bucket grant. Neither changes the host connection or exports credentials.
+  backup = granted: {serviceRegistry}:
+    override {
+      store = {
+        type = "nixos";
+        provider = "garage";
+        configuration = "store";
+        connection.host = "store";
+        provides.archive = {
+          kind = "bucket";
+          s3 = {
+            bucket = "controller-backups";
+            region = "garage";
+          };
+          operations.backup."production/proxy" = {
+            identity = "backup-client";
+            policy = "verified-snapshots";
+            endpoint = serviceRegistry.clientEndpointForService {
+              client = "backup";
+              service = "garage";
+              portName = "s3";
+            };
+            scheme = "http";
+            prefix = "controller-prod";
+            verbs = granted;
+          };
+        };
+      };
+      proxy =
+        proxy
+        // {
+          bindings.archive = {
+            verbs = ["list" "get" "put" "delete"];
+            resource = "archive";
+            kind = "bucket";
+            provider = "garage";
+            operation = "backup";
+          };
+        };
+    };
+  archived = fold (backup ["list" "get" "put" "delete"]) platform;
+  archive = archived.deploymentBindings."production/proxy".archive.s3;
   # A tool registration grants only the operation explicitly selected.
   tools = operation:
     (override {
@@ -437,9 +492,15 @@ in
   assert rejects (override {worker = pkgs.lib.recursiveUpdate (worker "compute") {bindings."connection.host".kind = "bucket";};})
   (pkgs.lib.recursiveUpdate machines {machine.provides.worker.kind = "bucket";});
   assert !(hostGraph.stacks.production.targets.edge ? inputs);
+  assert "s3:${archive.scheme}://${archive.endpoint.host}:${toString archive.endpoint.port}/${archive.bucket}/${archive.prefix}"
+  == "s3:http://10.10.1.40:3900/controller-backups/controller-prod";
+  assert archived.deployment.stacks.production.targets.proxy.connection == proxy.connection;
+  assert rejects (backup ["list" "get" "put"]) platform;
     pkgs.runCommand "deployment-bindings" {nativeBuildInputs = [cli pkgs.jq];} ''
       set -euo pipefail
       graph() { az --json fleet graph --manifest ${manifestFor graph} "$@"; }
+      az --json fleet graph --manifest ${manifestFor archived.deployment} --target production/proxy |
+        jq -e '.result | .inspection_only and [.targets[].id] == ["production/store","production/proxy"]'
       az --json fleet graph --manifest ${manifestFor hostGraph} --target production/edge |
         jq -e '.result | .inspection_only and [.targets[].id] == ["production/proxy","production/edge"]'
       az --json fleet graph --manifest ${manifestFor resolved.deployment} --target production/worker |

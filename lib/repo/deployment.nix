@@ -49,6 +49,23 @@
     builtins.listToAttrs (concatMap stateOwnersFor
       (builtins.filter (entry: entry.target ? stateAddresses) targets));
 
+  # An S3 client receives the endpoint visible to that caller, not an
+  # administrator URL. Credentials stay with the application's runtime.
+  validVerbs = context: allowed: verbs:
+    require (uniqueStrings context verbs != [] && builtins.all (verb: elem verb allowed) verbs) "${context}: missing or unsupported S3 permissions";
+  validS3Grant = context: grant: let
+    endpoint = grant.endpoint or {};
+    host = endpoint.host or null;
+    port = endpoint.port or null;
+    prefix = grant.prefix or null;
+  in
+    require (builtins.isAttrs endpoint) "${context}: expected a service endpoint"
+    && requireOnly ["host" "port"] endpoint context
+    && require (label host && builtins.isInt port && port >= 1 && port <= 65535) "${context}: expected an S3 host and port"
+    && require (elem (grant.scheme or null) ["https" "http"]) "${context}: expected an explicit S3 transport"
+    && require (builtins.isString prefix && !builtins.hasContext prefix && (prefix == "" || builtins.match "[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*" prefix != null)) "${context}: expected an explicit bucket prefix"
+    && validVerbs context ["list" "get" "put" "delete"] (grant.verbs or []);
+
   # Only explicit offers export capabilities. A v1 selection label is not one.
   offer = id: owner: declaration: let
     managed = owner != null;
@@ -61,19 +78,27 @@
     output = declaration.output or null;
     operations = declaration.operations or {};
     native = declaration.native or false;
+    s3 = declaration.s3 or null;
     fields =
       ["kind" "operations" "native" "requiredClaim"]
       ++ (
         if !managed
-        then ["provider"]
+        then ["provider" "s3"]
         else if host
-        then []
+        then ["s3"]
         else ["output"]
       );
     validGrant = consumer: grant:
       require (elem consumer targetIds) "${id}: unknown consumer ${consumer}"
       && require (builtins.isAttrs grant) "${id}: invalid grant to ${consumer}"
-      && requireOnly ["identity" "policy"] grant "${id}: grant to ${consumer}"
+      && requireOnly (["identity" "policy"]
+        ++ (
+          if s3 == null
+          then []
+          else ["endpoint" "scheme" "prefix" "verbs"]
+        ))
+      grant "${id}: grant to ${consumer}"
+      && (s3 == null || validS3Grant "${id}: grant to ${consumer}" grant)
       && require (label (grant.identity or null) && label (grant.policy or null)) "${id}: ${consumer} needs identity and policy references";
     validOperation = operation: let
       grants = operations.${operation};
@@ -86,6 +111,12 @@
     assert require (requiredClaim == null || (validation.isNonEmptyString requiredClaim && !builtins.hasContext requiredClaim)) "${id}: invalid claim";
     assert require (builtins.isBool native) "${id}: native must be a boolean";
     assert require (label (declaration.kind or null) && label provider) "${id}: missing kind or provider instance";
+    assert !(declaration ? s3)
+    || (
+      require (declaration.kind == "bucket" && builtins.isAttrs s3) "${id}: S3 needs a bucket declaration"
+      && requireOnly ["bucket" "region"] s3 id
+      && require (label (s3.region or null) && label (s3.bucket or null)) "${id}: expected S3 region and bucket"
+    );
     assert require (builtins.isAttrs operations && operations != {} && builtins.all validOperation (attrNames operations)) "${id}: invalid operations";
     assert require (!managed
       || host
@@ -97,7 +128,7 @@
         && label (owner.target.readiness or null)
         && owner.target.outputs.${owner.target.readiness} or null == "bool"
       )) "${id}: expected a Terraform string output and boolean readiness"; {
-      inherit native operations output provider requiredClaim;
+      inherit native operations output provider requiredClaim s3;
       kind = declaration.kind;
       owner =
         if managed
@@ -136,10 +167,11 @@
     source = resources.${qualified} or null;
     operation = binding.operation or null;
     grant = source.operations.${operation}.${consumer} or null;
+    objectStore = (source.s3 or null) != null;
     host = target.type or null == "nixos";
   in
     assert require (builtins.isAttrs binding) "${context}: expected a binding";
-    assert requireOnly ["resource" "provider" "kind" "operation" "claim"] binding context;
+    assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs"] binding context;
     assert require (label input && label kind && label operation) "${context}: invalid binding";
     assert require (builtins.isString qualified && source != null) "${context}: unknown resource or missing capability";
     assert require (source.kind == kind && source.provider == (binding.provider or target.provider)) "${context}: incompatible kind or provider instance for ${qualified}";
@@ -147,20 +179,37 @@
     assert require (source.owner != consumer) "${context}: use native references inside one root";
     assert require (grant != null) "${context}: ${operation} not granted by ${qualified}";
     assert require (source.requiredClaim == null || source.requiredClaim == (binding.claim or null)) "${context}: claim does not match ${qualified}";
-    assert if host
+    assert require (!host || (target.inputs or {}) == {}) "${context}: NixOS only accepts connection.host at runtime";
+    assert require (objectStore == (binding ? verbs)) "${context}: specify verbs only for S3 bindings";
+    assert !objectStore || validVerbs context grant.verbs binding.verbs;
+    assert if input == "connection.host"
     then
-      require (input == "connection.host" && kind == "host-address" && operation == "resolve" && source.output != null) "${context}: expected a managed connection.host address"
+      require (host && kind == "host-address" && operation == "resolve" && source.output != null) "${context}: expected a managed connection.host address"
       && require (!(target.connection or {} ? host)) "${context}: binding shadows a connection host"
-      && require ((target.inputs or {}) == {}) "${context}: NixOS only accepts connection.host at runtime"
     else
-      require (input != "connection.host") "${context}: connection.host is reserved for NixOS"
-      && require (!(target.inputs or {} ? ${input})) "${context}: binding shadows an input"; {
-      inherit kind operation;
-      inherit (source) owner output provider;
-      inherit (grant) identity policy;
-      resource = qualified;
-      claim = binding.claim or null;
-    };
+      require (!host || objectStore) "${context}: unsupported NixOS binding"
+      && require (!(target.inputs or {} ? ${input})) "${context}: binding shadows an input";
+      {
+        inherit kind operation;
+        inherit (source) owner output provider;
+        inherit (grant) identity policy;
+        resource = qualified;
+        claim = binding.claim or null;
+      }
+      // (
+        if !objectStore
+        then {}
+        else {
+          s3 =
+            source.s3
+            // {
+              inherit (binding) verbs;
+              inherit (grant) endpoint scheme prefix;
+              addressingStyle = "path";
+              auth = "sigv4";
+            };
+        }
+      );
   deploymentBindings = builtins.listToAttrs (concatMap (entry: let
     inherit (entry) id scope target;
   in

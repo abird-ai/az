@@ -32,6 +32,7 @@ ab.repo.config {
         priority = 1;
       };
       instances.proxy = {};
+      instances.store = {};
       endpointGroups.live.weight = 1;
       tunnels = {};
       deployment = deployment;
@@ -45,7 +46,15 @@ ab.repo.config {
         host = "web";
         octet = 20;
       };
-      services = {};
+      roles.store = {
+        host = "store";
+        octet = 40;
+      };
+      services.proxy.backup = {};
+      services.store.garage.ports.s3 = {
+        port = 3900;
+        allowedServices = ["backup"];
+      };
       domains = {};
       limits = {};
       tunnelDomains = [];
