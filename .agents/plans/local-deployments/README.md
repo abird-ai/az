@@ -88,6 +88,8 @@ library, package names and consumer checkout contract stable.
   and flakes. Selection, grants and backend admission stay separate. Trace
   downstream impact from the requested roots only, not their prerequisites:
   sharing a producer does not make two consumers depend on each other.
+- Resolve desired systems and package outputs from flake metadata, not execution
+  drivers. Saved host observations apply only to NixOS systems.
 - Preserve progress when a driver stops. A failure before a mutation and a
   change without verification call for different recovery decisions. Report what
   was observed, not live values, provider output or a reusable approval.

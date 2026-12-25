@@ -2,66 +2,39 @@ use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Result, ensure};
-use serde::Deserialize;
 
 use super::{Driver, Values};
-use crate::fleet::build::NixStorePath;
+use crate::fleet::graph::flake::{ArtifactPlan, NixPackage};
 use crate::fleet::graph::manifest::OutputType;
 use crate::programs::nix::Nix;
-
-#[derive(Deserialize, Eq, PartialEq)]
-struct Output {
-    drv: String,
-    path: String,
-}
 
 pub(super) struct Package<'a> {
     project: &'a Path,
     nix: Nix,
-    installable: String,
-    output: Option<Output>,
-    exports: &'a BTreeMap<String, OutputType>,
+    package: NixPackage<'a>,
+    output: Option<ArtifactPlan<'a>>,
 }
 
 impl<'a> Package<'a> {
     pub fn new(
         project: &'a Path,
         nix: &Path,
-        package: &str,
+        package: &'a str,
         exports: &'a BTreeMap<String, OutputType>,
     ) -> Result<Self> {
-        ensure!(
-            exports.values().all(|kind| *kind == OutputType::Path),
-            "local Nix packages export paths only"
-        );
-        ensure!(
-            package
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b)),
-            "expected a local package attribute"
-        );
         Ok(Self {
             project,
+            package: NixPackage::new(package, exports)?,
             nix: Nix::new(nix)?,
-            installable: format!(".#{package}"),
             output: None,
-            exports,
         })
-    }
-
-    fn resolve(&self) -> Result<Output> {
-        let output: Output = serde_json::from_value(self.nix.eval_metadata_at(self.project, &self.installable,
-            "p: assert p.type == \"derivation\" && p.outputName == \"out\"; { drv = p.drvPath; path = p.outPath; }")?)?;
-        NixStorePath::derivation(&output.drv)?;
-        NixStorePath::closure_output(&output.path)?;
-        Ok(output)
     }
 }
 
 impl Driver for Package<'_> {
     fn assess(&mut self, _: &Values) -> Result<Option<Values>> {
-        let output = self.resolve()?;
-        let present = self.nix.has_output(&output.path)?;
+        let output = self.package.resolve(&self.nix, self.project)?;
+        let present = self.nix.has_output(output.output_path.as_str())?;
         self.output = Some(output);
         if present {
             Ok(Some(self.verify()?))
@@ -72,28 +45,30 @@ impl Driver for Package<'_> {
 
     fn commit(&mut self) -> Result<()> {
         let output = self.output.as_ref().expect("prepared package");
-        let installable = NixStorePath::derivation(&output.drv)?.output_installable();
+        let installable = output.drv_path.output_installable();
         let built = self
             .nix
             .build_output(self.project, &installable)
             .map_err(|_| anyhow::anyhow!("local Nix artifact build failed"))?;
         ensure!(
-            built == Path::new(&output.path),
+            built == Path::new(output.output_path.as_str()),
             "Nix returned a different artifact"
         );
         Ok(())
     }
 
     fn verify(&mut self) -> Result<Values> {
-        let fresh = self.resolve()?;
+        let fresh = self.package.resolve(&self.nix, self.project)?;
         ensure!(
-            self.output.as_ref() == Some(&fresh) && self.nix.has_output(&fresh.path)?,
+            self.output.as_ref() == Some(&fresh)
+                && self.nix.has_output(fresh.output_path.as_str())?,
             "Nix artifact changed or unavailable"
         );
         Ok(self
+            .package
             .exports
             .keys()
-            .map(|k| (k.clone(), fresh.path.clone().into()))
+            .map(|k| (k.clone(), fresh.output_path.as_str().into()))
             .collect())
     }
 }

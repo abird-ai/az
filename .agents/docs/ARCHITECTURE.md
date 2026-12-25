@@ -10,6 +10,9 @@
 - [Graph commands](../../pkgs/az-cli/src/fleet/graph/commands.rs) expose the
   selection. `graph --impact` reverses only hard edges from the resolved roots
   and reports consumer IDs without producing executable nodes or grants.
+- Flake plans share package attribute and store path validation with the
+  artifact driver. The final inventory check runs even for packages alone. Only
+  execution checks output presence or builds.
   [Local execution](../../pkgs/az-cli/src/fleet/graph/execution.rs) rechecks
   hard ancestors in graph order before use and before committing a change. A
   driver error preserves earlier outcomes and traces known blockers through hard

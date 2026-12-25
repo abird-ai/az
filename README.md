@@ -141,7 +141,8 @@ az fleet deploy --flake . --target web --target worker \
 ```
 
 [Host inventory](pkgs/az-cli/README.md#read-a-nix-flake) ·
-[Compare with saved status](pkgs/az-cli/README.md#plan-nixos-systems-locally) ·
+[Compare with saved status](pkgs/az-cli/README.md#plan-nixos-systems-and-packages-locally)
+·
 [Switch and reversal](pkgs/az-cli/README.md#plain-nixos-deployment-and-reversal)
 
 ## The deployment graph
@@ -341,11 +342,12 @@ az fleet graph --flake .                              # production/web and its d
 az fleet graph --flake . --target staging/web         # just preview
 az fleet graph --flake . --service production/website # DNS, bundle and site
 az fleet graph --flake . --stack production           # both production branches
+az fleet plan --flake . --target production/web --target production/bundle
 ```
 
-The project default and each stack's roots are separate. Use `graph` for the
-mixed selection: the local `plan --flake` requires a NixOS-only selection with
-no unresolved inputs.
+The project default and each stack's roots are separate. The last command shows
+the desired systems and package output without building them. Use `graph` if the
+selection includes Terraform or unresolved inputs.
 
 **What changed for the database?** It now belongs to the platform team. With
 `--stack production`, AZ checks `platform/db` and rejects

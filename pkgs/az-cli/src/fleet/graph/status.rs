@@ -91,9 +91,16 @@ fn read_status(path: &Path) -> Result<BTreeMap<String, (String, Reading)>> {
 
 impl Graph<'_> {
     pub fn compare_status(&mut self, spec: &DeploymentSpec, path: &Path) -> Result<()> {
+        ensure!(
+            self.targets.iter().any(|node| node.nixos.is_some()),
+            "--status-file requires a selected NixOS system"
+        );
         let mut rows =
             read_status(path).with_context(|| format!("read fleet status {}", path.display()))?;
         for node in &mut self.targets {
+            if node.artifact.is_some() {
+                continue;
+            }
             let system = node.nixos.as_mut().context("expected a NixOS plan")?;
             let id = node.id;
             let reading = match rows.remove(id) {

@@ -616,7 +616,7 @@ include a database and make the web host the default root:
   non-NixOS systems set `AZ_NIX` to the absolute path to Nix or pass
   `--nix-program` before `fleet`.
 
-#### Plan NixOS systems locally
+#### Plan NixOS systems and packages locally
 
 ```console
 az fleet plan --flake . --host web
@@ -624,20 +624,22 @@ az --json fleet plan --flake . --target web
 ```
 
 With the inventory above, both commands list `db` before `web`. Only
-`plan --flake DIR` uses this local NixOS planner. Without either explicit
+`plan --flake DIR` uses this metadata-only planner. Without either explicit
 source, `plan` still uses the managed host workflow and can contact hosts.
 
 - Use graph defaults, one exact `--host` from a host inventory, repeatable
-  `--target` IDs or one `--stack`. The same `--inventory` choices apply. Every
-  selected target must be NixOS with no unresolved input bindings. Use `graph`
-  to inspect mixed dependencies.
-- AZ evaluates only selected
-  `nixosConfigurations.<configuration>.config.system.build.toplevel` values. No
-  custom plan metadata, builds or SSH. A changed inventory between selection and
-  evaluation invalidates the plan.
-- Each JSON target adds `nixos.configuration`, `nixos.drv_path` and
-  `nixos.system_path` (desired output, not necessarily built). By default
-  `nixos.transition` is `not_assessed` and there is no generation comparison.
+  `--target` IDs or one `--stack`. The same `--inventory` choices apply. Select
+  NixOS systems, Nix package artifacts or both. Use `graph` for selections with
+  Terraform or unresolved input bindings.
+- AZ resolves only selected derivations and rechecks the inventory before
+  reporting. It does not build, check output presence or contact hosts.
+- For NixOS, JSON reports `nixos.configuration`, `nixos.drv_path` and
+  `nixos.system_path` for the configuration's `system.build.toplevel`. By
+  default `nixos.transition` is `not_assessed` and there is no generation
+  comparison.
+- For a local package, `artifact.package`, `artifact.drv_path` and
+  `artifact.output_path` describe its desired `out` output. Only `path` exports
+  are supported.
 
 To compare with an existing v1 `az --json fleet status` report, supply the saved
 file explicitly. Keep the report outside the flake source. The local planner
@@ -648,7 +650,8 @@ separate, authenticated operation.
 az --json fleet plan --flake . --host web --status-file ../status.json
 ```
 
-- Use a trusted report from the intended fleet. Match each target by exact ID
+- `--status-file` requires a selected NixOS system and skips package artifacts.
+  Use a trusted report from the intended fleet. Match each system by exact ID
   and configuration, not address or stack-local name. Duplicate hosts and
   mismatched configurations are errors. Saved facts can be stale.
 - `nixos.comparison` shows the running (`current`) and persistent (`profile`)

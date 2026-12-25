@@ -81,6 +81,8 @@ struct Node<'a> {
     inputs: BTreeMap<&'a str, Input<'a>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     nixos: Option<flake::SystemPlan<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    artifact: Option<flake::ArtifactPlan<'a>>,
 }
 
 #[derive(Serialize)]
@@ -232,6 +234,7 @@ impl DeploymentSpec {
                 },
                 requires: &target.requires,
                 nixos: None,
+                artifact: None,
                 after: target
                     .after
                     .iter()

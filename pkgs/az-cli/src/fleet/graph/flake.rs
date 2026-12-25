@@ -3,11 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Context, Result, bail, ensure};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
-use super::{Graph, manifest::DeploymentSpec, status::Comparison};
+use super::manifest::{DeploymentSpec, Implementation, OutputType};
+use super::{Graph, status::Comparison};
 use crate::fleet::build::NixStorePath;
 use crate::fleet::deploy::SystemGeneration;
 use crate::fleet::inventory::Inventory;
@@ -44,7 +45,7 @@ in {
 }
 "#;
 
-// The second evaluation must see the inventory that selected these names.
+// The final evaluation must see the inventory that selected these names.
 // A subsequent switch also checks the selected derivation and exact output.
 const READ_SYSTEMS: &str = r#"
 read: key: names: flake:
@@ -83,6 +84,83 @@ pub(super) struct SystemPlan<'a> {
     pub transition: Transition,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub comparison: Option<Comparison>,
+}
+
+#[derive(Eq, PartialEq, Serialize)]
+pub(super) struct ArtifactPlan<'a> {
+    pub package: &'a str,
+    pub drv_path: NixStorePath,
+    pub output_path: NixStorePath,
+}
+
+// Shared by the metadata-only planner and the local artifact driver.
+pub(super) struct NixPackage<'a> {
+    name: &'a str,
+    installable: String,
+    pub exports: &'a BTreeMap<String, OutputType>,
+}
+
+impl<'a> NixPackage<'a> {
+    pub fn new(package: &'a str, exports: &'a BTreeMap<String, OutputType>) -> Result<Self> {
+        ensure!(
+            exports.values().all(|kind| *kind == OutputType::Path),
+            "local Nix packages export paths only"
+        );
+        ensure!(
+            package
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b)),
+            "expected a local package attribute"
+        );
+        Ok(Self {
+            name: package,
+            installable: format!(".#{package}"),
+            exports,
+        })
+    }
+
+    pub fn resolve(&self, nix: &Nix, root: &Path) -> Result<ArtifactPlan<'a>> {
+        self.plan(nix.eval_metadata_at(
+            root,
+            &self.installable,
+            r#"p: assert p.type == "derivation" && p.outputName == "out"; { drv = p.drvPath; path = p.outPath; }"#,
+        )?)
+    }
+
+    fn plan(&self, metadata: serde_json::Value) -> Result<ArtifactPlan<'a>> {
+        #[derive(Deserialize)]
+        struct Output {
+            drv: String,
+            path: String,
+        }
+        let output: Output = serde_json::from_value(metadata)?;
+        Ok(ArtifactPlan {
+            package: self.name,
+            drv_path: NixStorePath::derivation(&output.drv)?,
+            output_path: NixStorePath::closure_output(&output.path)?,
+        })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn package_plan_reports_validated_metadata_without_a_build() {
+    use serde_json::json;
+
+    let exports = BTreeMap::from([("bundle".into(), OutputType::Path)]);
+    let package = NixPackage::new("site", &exports).unwrap();
+    let drv = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-site.drv";
+    let path = "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-site";
+    let plan = package.plan(json!({"drv": drv, "path": path})).unwrap();
+    assert_eq!(
+        json!(plan),
+        json!({"package": "site", "drv_path": drv, "output_path": path})
+    );
+    assert!(
+        package
+            .plan(json!({"drv": drv, "path": "/tmp/site"}))
+            .is_err()
+    );
 }
 
 pub(super) struct Flake<'a> {
@@ -126,28 +204,46 @@ impl<'a> Flake<'a> {
         grants: &[String],
     ) -> Result<Graph<'g>> {
         let mut graph = self.spec.graph(targets, stack, grants)?;
-        let mut configurations = Vec::with_capacity(graph.targets.len());
-        for node in &graph.targets {
-            let configuration = self.spec.targets[node.id]
-                .configuration()
-                .with_context(|| {
-                    format!("{}: --flake planning supports only NixOS targets", node.id)
-                })?;
+        let mut configurations = Vec::new();
+        let mut packages = Vec::new();
+        for node in &mut graph.targets {
+            let target = &self.spec.targets[node.id];
             ensure!(
                 node.inputs.is_empty(),
                 "{}: cannot plan with unresolved inputs",
                 node.id
             );
-            configurations.push(configuration);
+            match &target.implementation {
+                Implementation::Nixos { configuration, .. } => {
+                    configurations.push((node, configuration.as_str()));
+                }
+                Implementation::Artifact { package, .. } => {
+                    let package = NixPackage::new(package, &target.outputs)
+                        .with_context(|| format!("{}: invalid Nix artifact", node.id))?;
+                    packages.push((node, package));
+                }
+                Implementation::Terraform(_) => bail!(
+                    "{}: --flake planning supports only NixOS and Nix artifacts",
+                    node.id
+                ),
+            }
         }
+        for (node, package) in packages {
+            node.artifact = Some(
+                package
+                    .resolve(&self.nix, self.root)
+                    .with_context(|| format!("{}: resolve Nix artifact", node.id))?,
+            );
+        }
+        // Even an artifact-only selection must recheck the inventory key.
         let systems = read_systems(
             &self.nix,
             self.root,
             Some(self),
-            configurations.iter().copied(),
+            configurations.iter().map(|(_, name)| *name),
         )?;
 
-        for (node, configuration) in graph.targets.iter_mut().zip(configurations) {
+        for (node, configuration) in configurations {
             let top = &systems[configuration];
             node.nixos = Some(SystemPlan {
                 configuration,

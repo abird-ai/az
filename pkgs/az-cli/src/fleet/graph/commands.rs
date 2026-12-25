@@ -126,7 +126,7 @@ enum Inspection {
         #[command(flatten)]
         roots: Roots,
     },
-    /// Resolve selected flake systems or plan a standalone manifest without applying.
+    /// Resolve flake systems and packages or plan a standalone manifest without applying.
     Plan {
         #[command(flatten)]
         input: Input,
@@ -435,6 +435,11 @@ fn print_graph(graph: Graph<'_>) {
                 Outcome::NotAttempted => "not attempted",
             };
             println!("  {detail}");
+        }
+        if let Some(artifact) = node.artifact {
+            println!("  package: {}", artifact.package);
+            println!("  derivation: {}", artifact.drv_path.as_str());
+            println!("  desired: {}", artifact.output_path.as_str());
         }
         if let Some(system) = node.nixos {
             println!("  configuration: {}", system.configuration);
