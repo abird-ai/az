@@ -411,9 +411,12 @@ implementation. Continue with the next unblocked change.
 123. [x] Show which prerequisites hold up selected roots in local cold plans and
          stopped runs. Trace waiting links to the original outcomes, not
          ordering edges or work skipped only because execution stopped.
-124. [ ] Trace an admitted service connection to matching fabric grants by
+124. [x] Trace an admitted service connection to matching fabric grants by
          placement, protocol and listener port. Distinguish registry admission
          from declared network access without claiming reachability.
+125. [ ] Compose a NixOS nginx gateway from a resolved HTTPS route and an
+         independently admitted registry caller. Require the same private
+         listener and use the claimed public name for the vhost, Host and SNI.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -583,6 +586,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       passed. The router plan traced both families to one grant and identified
       the missing east attachment when narrowed. Guest coverage distinguished
       the role's reservation from both guests covered by the subnet grant.
+      Service traces matched the cold role and reverse subnet grants, returned
+      no grant for UDP and rejected a denied caller.
 - [x] Offline component and extraction evaluations passed. The Incus comparison
       distinguished a missing guest, a state change and extra declarations on
       another controller.

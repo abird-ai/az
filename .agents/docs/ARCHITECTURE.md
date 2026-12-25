@@ -234,6 +234,11 @@ checkout, not AZ.
   expand on their own. `guestsForAccess` groups projected endpoints by concrete
   fabric. Subnet selectors cover the group; role selectors match addresses in
   every enabled family. Raw networks stay outside this projection.
+- [Service access traces](../../lib/stack/fabric/access.nix) require registry
+  admission before matching directional grants. Use each service's role and
+  placement, checking its address against the contract's preferred family. A
+  container host alias is not a fabric identity. Matches describe explicit
+  grants, not firewall installation.
 - [Incus routing inputs](../../lib/stack/fabric/incus.nix) bind concrete
   segments to a local bridge and project both families into existing firewall
   rules. The router plan retains every expanded grant in contract order,

@@ -212,7 +212,37 @@
     registryFor = minimalRegistryFor;
   };
   split = mkFabricStack splitArgs;
-  splitApp = (split.endpointGroupsFor splitDefinition).live.roles.app;
+  splitGroups = split.endpointGroupsFor splitDefinition;
+  splitApp = splitGroups.live.roles.app;
+  serviceRegistry = stackComponent.registry.mkServiceRegistry {
+    endpointGroups = splitGroups;
+    dnsRouteDomains = [];
+    internalDomain = "app.test";
+    roleHosts.app = "app";
+    roleOctets.app = 20;
+    serviceSpecs = {
+      standby = {
+        role = "app";
+        placement = "cold";
+        ports.ssh = {
+          port = 22;
+          allowedServices = ["web"];
+        };
+      };
+      web = {
+        role = "app";
+        ports.https = {
+          port = 443;
+          allowedServices = ["standby" "web"];
+        };
+      };
+    };
+  };
+  trace = client: service: portName: protocol:
+    stackComponent.fabric.access.forService {
+      inherit (split) contract;
+      inherit serviceRegistry client service portName protocol;
+    };
   v6Args = splitArgs // {addressBases = {inherit (splitArgs.addressBases) ipv6;};};
   v6Only = mkFabricStack v6Args;
   splitDependency = endpoint:
@@ -421,6 +451,11 @@ in
   assert pkgs.lib.any (check: !check.assertion && pkgs.lib.hasInfix "destinaton" check.message) misspelled.assertions;
   assert !(pkgs.lib.hasInfix "tcp dport 8443 accept" misspelled.nftablesTable.incusManagedFabricPolicy.content);
   assert pkgs.lib.any (check: !check.assertion) malformedSubnet.assertions;
+  assert map (edge: edge.id) (trace "standby" "web" "https" "tcp").grants == ["self:app-cold"];
+  assert map (edge: edge.logicalEdge) (trace "web" "standby" "ssh" "tcp").grants == ["whole"];
+  assert (trace "web" "web" "https" "tcp").sameFabric;
+  assert (trace "standby" "web" "https" "udp").grants == [];
+  assert !(builtins.tryEval (trace "standby" "standby" "ssh" "tcp")).success;
   assert map (edge: [edge.logicalEdge edge.sourceGuests edge.destinationGuests]) coverage
   == [
     ["admin" [] ["app"]]

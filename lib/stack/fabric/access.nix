@@ -31,6 +31,44 @@ in rec {
     in
       assert require (values != []) "${context} must not be empty"; values;
 
+  # Admission comes from the registry. Trace the assigned roles, not a
+  # co-located container's host alias or the registry's active group.
+  forService = {
+    contract,
+    serviceRegistry,
+    client,
+    service,
+    portName,
+    protocol,
+  }: let
+    listener = serviceRegistry.clientEndpointForService {inherit client service portName;};
+    placement = name: let
+      role = serviceRegistry.roleForService name;
+      group = serviceRegistry.placementForService name;
+      inherit (serviceRegistry.hostIdentityForGroup role group) fabric;
+      address = contract.roles.${role}.addresses.${fabric}.${contract.preferredServiceFamily} or null;
+      assigned = fabric != null && address != null && address == serviceRegistry.ipForService name;
+    in
+      assert require assigned "service ${name} needs a matching fabric assignment"; {
+        inherit role group fabric;
+      };
+    source = placement client;
+    destination = placement service;
+    matches = side: selector:
+      side.fabric == selector.fabric && (selector.role == null || side.role == selector.role);
+    covers = edge:
+      matches source edge.source
+      && matches destination edge.destination
+      && builtins.elem listener.port (edge."${protocol}Ports" or []);
+  in
+    assert require (builtins.elem protocol ["tcp" "udp"]) "service access protocol must be tcp or udp";
+      builtins.deepSeq [listener.port source destination] {
+        inherit source destination protocol;
+        inherit (listener) port;
+        sameFabric = source.fabric == destination.fabric;
+        grants = map (edge: {inherit (edge) id logicalEdge;}) (builtins.filter covers contract.access);
+      };
+
   # Every source reaches every destination, with exactly the declared ports.
   expand = endpointKey: edge:
     assert require (builtins.isAttrs edge && edge ? from && edge ? to) "access requires from and to";

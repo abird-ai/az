@@ -1092,6 +1092,25 @@ a fleet projected from that contract. Match rows to the router plan by `id`.
 reservations, even without an inventory entry. An empty list means no matching
 projected guest, not that the grant blocks traffic.
 
+To check which grants cover an admitted service call, use the registry built
+from the same fabric contract:
+
+```nix
+ab.stack.fabric.access.forService {
+  inherit contract serviceRegistry;
+  client = "web";
+  service = "search";
+  portName = "http";
+  protocol = "tcp";
+}
+```
+
+A denied caller or mismatched placement fails evaluation. Otherwise, inspect
+`source`, `destination` and the resolved `port`. Each match in `grants` names
+the `logicalEdge` and router plan `id`. An empty list means no declared match
+for that direction, port and protocol. Check `sameFabric` before looking for a
+router rule. This doesn't test reachability.
+
 Each custom `forwardRules` entry takes `from`, `to` and at least one nonempty
 list of `tcpPorts` or `udpPorts`. Optional `source` and `destination` addresses
 must belong to the same enabled family. Unknown fields invalidate the rule.
