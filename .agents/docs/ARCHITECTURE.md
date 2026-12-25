@@ -291,6 +291,9 @@ checkout, not AZ.
   checks the named client's admitted upstream against the route endpoint before
   exposing any proxy fields. The gateway supplies certificate trust; a route
   grant authorizes neither private access nor users.
+  `mkEdgeProtectedHttpsGateway` adds the composer's auth listener and returns
+  the callback URL for that claim. The renderer owns the `/oauth2/` location
+  through `authRequest.publicOrigin`; a separate route would duplicate it.
 - [Instance proxies and routes](../../lib/services/nginx/podman-projection.nix)
   use `nginxDefaultHost` and the exposed port unless the port supplies
   `upstreams`. Both bracket IPv6 once and leave explicit upstreams unchanged.

@@ -1479,11 +1479,13 @@ host and port. Keep the public hostname for HTTPS.
 To build the NixOS gateway proxy with the package-bound library:
 
 ```nix
-(ab.services.nginx.ingressComposerFor serviceRegistry).mkHttpsGatewayProxy {
+composer = ab.services.nginx.ingressComposerFor serviceRegistry;
+gatewayArgs = {
   route = config.deploymentBindings."production/edge".manual;
   client = "edge";
   serviceName = "manual";
-}
+};
+proxy = composer.mkHttpsGatewayProxy gatewayArgs;
 ```
 
 The route's whole-host claim sets the only server name, HTTP Host and TLS SNI.
@@ -1498,8 +1500,7 @@ variants), `mkTcpServiceProxy` and `mkUdpServiceProxy` check `allowedServices`
 on `upstreamPortName` (default: `portName`). A co-located Podman client uses
 `host.containers.internal`. Listener ports, SNI and public names don't change.
 
-With `composer = ab.services.nginx.ingressComposerFor serviceRegistry;`, choose
-the OAuth2 proxy independently of the application upstream:
+Choose the OAuth2 proxy independently of the application upstream:
 
 - `composer.withEdgeAuthClient "edge"` checks the registry caller against
   `oauth2-proxy.http`.
@@ -1507,9 +1508,22 @@ the OAuth2 proxy independently of the application upstream:
   uses the resolved private `connect` binding for the OAuth2 listener instead.
 - With neither, edge auth uses `host.containers.internal`.
 
-Use the same composer for `mkEdgeProtectedProxy`, `mkEdgeProtectedRoute` and
-`mkOauth2ProxyRoute` so auth requests and callbacks reach the same endpoint.
-Don't override `authRequest` or the callback's `upstreams`.
+For edge authentication, replace the plain proxy above with:
+
+```nix
+edge = composer.withEdgeAuthBinding config.deploymentBindings."production/edge".auth;
+gateway = edge.mkEdgeProtectedHttpsGateway gatewayArgs;
+```
+
+Use `gateway.proxy` as the vhost and `gateway.callback` as the OAuth2 redirect
+URI (`https://<claimed-host>/oauth2/callback`). The vhost already forwards
+`/oauth2/` to the auth listener. Don't add a second route for it. The gateway
+still verifies the origin's certificate. User authorization stays with the
+application.
+
+If a separate host needs `mkOauth2ProxyRoute`, use the same composer as for
+`mkEdgeProtectedProxy` or `mkEdgeProtectedRoute`. Don't override `authRequest`
+or the callback's `upstreams`.
 
 For logout, set `client` or `binding` on `mkLogoutChainRoute` or on individual
 hops in `mkLogoutChainRoutes`. Each hop uses its own service listener. The

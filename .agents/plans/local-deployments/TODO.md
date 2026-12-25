@@ -426,9 +426,12 @@ implementation. Continue with the next unblocked change.
 128. [x] Explain which direct predecessors set each wave in graph and flake plan
          details. Distinguish hard dependencies from ordering alone without
          changing the schedule or selection.
-129. [ ] Compose an edge-protected HTTPS gateway and OAuth2 callback on the
+129. [x] Compose an edge-protected HTTPS gateway and OAuth2 callback on the
          claimed host. Keep the auth listener independent of the admitted
          origin, preserving upstream TLS verification.
+130. [ ] Show fabric access for every admitted caller of one named listener.
+         Identify missing cross-fabric grants without treating local calls as
+         missing or claiming reachability.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -500,7 +503,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       without assigning routes to unrelated aliases. Graph-only reads named both
       bindings on exact claim and cross-zone CNAME conflicts. The nginx gateway
       kept one public name and rejected a denied caller, a different admitted
-      port and a route without a private listener.
+      port and a route without a private listener. The protected vhost rendered
+      OAuth2 on a separate IPv6 listener and kept HTTPS verification for the
+      application. No live traffic.
 - [x] Offline service-client, AI projection, inference and module, extraction
       and component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. HTTPS and TCP proxies used the

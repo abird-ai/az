@@ -257,6 +257,16 @@ rec {
       == [(hostPort route.endpoint)]
       || throw "HTTPS route listener differs from the admitted ${serviceName}.${portName} endpoint"; proxy;
 
+    # authRequest already renders the callback namespace on this vhost.
+    mkEdgeProtectedHttpsGateway = args: let
+      gateway = mkHttpsGatewayProxy args;
+      authRequest = mkEdgeAuth null // {publicOrigin = "https://${gateway.upstreamHost}";};
+    in
+      builtins.deepSeq authRequest {
+        proxy = gateway // {inherit authRequest;};
+        callback = "${authRequest.publicOrigin}${authRequest.prefix}/callback";
+      };
+
     mkHttpsServiceRoute = args @ {hostName, ...}: let
       routeArgs = {portName = "https";} // without args ["hostName"];
     in
@@ -456,6 +466,7 @@ rec {
         mkIngressModel
         mkCspServiceProxy
         mkEdgeAuth
+        mkEdgeProtectedHttpsGateway
         mkEdgeProtectedProxy
         mkEdgeProtectedRoute
         mkHttpsGatewayProxy

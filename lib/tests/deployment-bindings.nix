@@ -505,14 +505,15 @@
       };
     }).gpu;
   routed = fold (viaListener "edge") platform;
-  gatewayProxy = overrides:
-    composer.mkHttpsGatewayProxy ({
-        route = routed.deploymentBindings."production/edge".site;
-        client = "edge";
-        serviceName = "manual";
-      }
-      // overrides);
+  gatewayArgs = {
+    route = routed.deploymentBindings."production/edge".site;
+    client = "edge";
+    serviceName = "manual";
+  };
+  gatewayProxy = overrides: composer.mkHttpsGatewayProxy (gatewayArgs // overrides);
   routedProxy = gatewayProxy {};
+  protectedGateway = boundAuth.mkEdgeProtectedHttpsGateway gatewayArgs;
+  gatewayConfig = nginx.renderProxyServers {manual = protectedGateway.proxy;};
   hostGraph = (fold viaProxy platform).deployment;
   changeRoute = fields: pkgs.lib.recursiveUpdate viaProxy {targets.edge.bindings.site = fields;};
   storeHost = {
@@ -849,6 +850,13 @@ in
   };
   assert routedProxy.serverNames == [domain.name] && routedProxy.upstreams == ["10.10.1.20:8443"];
   assert routedProxy.upstreamProtocol == "https" && routedProxy.upstreamHost == domain.name && routedProxy.upstreamTlsName == domain.name;
+  assert protectedGateway.callback == "${manual.origin}/oauth2/callback";
+  assert builtins.all (directive: pkgs.lib.hasInfix directive gatewayConfig) [
+    "auth_request /oauth2/auth;"
+    "location ^~ /oauth2/ {"
+    "proxy_pass http://[fd42::20]:8443;"
+    "proxy_ssl_verify on;"
+  ];
   assert builtins.all (args: !(builtins.tryEval (gatewayProxy args).serverNames).success) [
     {client = "backup";}
     {portName = "web";}
