@@ -1197,8 +1197,9 @@ when joining an IPv6 address to a port.
 
 Pass the result directly to `ab.services.ai.projection.mkConsumers`, for example
 `mkConsumers { ollamaEndpoints = [apis.ollama apis.gpu]; }`. An explicit `url`
-takes precedence over the service's `baseUrl`. Only host/port entries without a
-URL use `defaultHost` when the host is omitted.
+takes precedence over the service's `baseUrl`. Consumers keep the native URL
+unchanged: `https://host/prefix/` yields `https://host/prefix/v1` for OpenAI.
+Only host/port entries without a URL use `defaultHost` when the host is omitted.
 
 An alias can declare a `device` class and `modelIds` (unique, nonempty client
 model IDs) independently. Here `consumers.ollama.byDevice.rocm` and

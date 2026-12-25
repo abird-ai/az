@@ -310,9 +310,12 @@ implementation. Continue with the next unblocked change.
 89. [x] Let an admitted registry listener name its inference instance. Pass the
         resolved endpoint to existing catalog-based role selection without
         rebuilding URLs or weakening model admission.
-90. [ ] Join native inference URLs to `/v1` consistently. Preserve explicit
+90. [x] Join native inference URLs to `/v1` consistently. Preserve explicit
         native paths and avoid a double slash in consumer URLs when a base ends
         in `/`.
+91. [ ] Let protected aliases request HTTPS to the admitted upstream listener.
+        Use each alias's domain for the Host header and TLS name. Keep the fixed
+        edge policy, HTTP default and listener selection independent.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -385,7 +388,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       and endpoint overrides. Access to the default listener did not authorize
       the GPU port, device or model IDs. Device and model groups kept HTTPS over
       IPv6 and endpoint order. Catalog selection used the named listener's HTTPS
-      URL and admitted model alias. Mixed host and Podman sources split by
+      URL and admitted model alias. Consumers kept `/prefix/` natively and
+      derived `/prefix/v1` for OpenAI. Mixed host and Podman sources split by
       family; IPv4-only lookup rejected the mix. Ingress declarations kept
       application and OAuth callers separate. They rejected denied listeners,
       role overrides, unused auth callers and callback routes with an

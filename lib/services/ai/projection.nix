@@ -573,7 +573,7 @@ in rec {
       if urls == []
       then throw "AI consumers: no ${backend} endpoint is deployed on this host"
       else builtins.head urls;
-    asOpenai = builtins.map (url: "${url}/v1");
+    asOpenai = builtins.map inferenceLib.openAiBaseUrl;
     openaiGroups = builtins.mapAttrs (_: asOpenai);
     build = backend: endpoints: let
       resolved = builtins.map resolve endpoints;
@@ -627,7 +627,7 @@ in rec {
       api = port: baseUrl:
         {
           inherit port baseUrl;
-          openAiBaseUrl = "${baseUrl}/v1";
+          openAiBaseUrl = inferenceLib.openAiBaseUrl baseUrl;
         }
         // selectAttrs listener ["instance" "device" "modelIds"];
     in

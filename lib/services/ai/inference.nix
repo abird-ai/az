@@ -61,6 +61,7 @@ let
     else [];
 in rec {
   validRef = ref;
+  openAiBaseUrl = url: "${stripSlash url}/v1";
 
   # API metadata is not a runtime gateway or an app-contract registry.
   resolveInference = {
@@ -153,7 +154,7 @@ in rec {
         then
           {
             openai = {
-              baseUrl = "${stripSlash endpoint.url}/v1";
+              baseUrl = openAiBaseUrl endpoint.url;
               model = wireModel;
             };
           }

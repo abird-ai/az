@@ -89,7 +89,7 @@
     ollamaEndpoints = [(registryApi // {modelIds = ["chat"];})];
     llamaEndpoints = [
       {
-        url = "http://registry:11436";
+        url = "https://registry:11436/prefix/";
         baseUrl = "http://unused";
       }
     ];
@@ -506,7 +506,8 @@ in
     url = registryApi.baseUrl;
   };
   assert registryConsumers.ollama.openaiDefault == registryApi.openAiBaseUrl;
-  assert registryConsumers.llama.openaiDefault == "http://registry:11436/v1";
+  assert registryConsumers.llama.default == "https://registry:11436/prefix/";
+  assert registryConsumers.llama.openaiDefault == "https://registry:11436/prefix/v1";
     pkgs.runCommand "ai-projection-test" {} ''
       touch $out
     ''
