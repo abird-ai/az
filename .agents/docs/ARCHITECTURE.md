@@ -203,7 +203,9 @@ checkout, not AZ.
   follow the active group; service upstreams and private URLs follow the service
   placement. `upstreamForClient` and `urlPrivateForClient` render the endpoint
   admitted by `clientEndpointForService`. Only the rendered host-port pair
-  brackets IPv6.
+  brackets IPv6. `ab.stack.deployment.listenerGrants` calls that lookup per
+  deployment target, replacing each explicit `client` with its `endpoint`. The
+  fold still validates identity, policy and operation-specific fields.
 - [Ingress declarations](../../lib/stack/ingress-declarations.nix) resolve a
   named client's service listener during normalization. They retain the client
   name, not the endpoint.

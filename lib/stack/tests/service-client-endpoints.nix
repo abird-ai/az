@@ -71,11 +71,11 @@
   };
   fixture = overrides: ab.stack.registry.mkServiceRegistry (fixtureArgs // overrides);
   base = fixture {};
-  smtpClient = client: {
-    inherit client;
+  smtpListener = {
     service = "mail";
     portName = "smtp";
   };
+  smtpClient = client: smtpListener // {inherit client;};
   endpoint = registry: client: registry.clientEndpointForService (smtpClient client);
   cidrs = registry: registry.allowedClientIpv4CidrsFor "mail" "smtp";
   fails = value: !(builtins.tryEval (builtins.deepSeq value true)).success;
@@ -83,6 +83,23 @@
     roleHosts = fixtureArgs.roleHosts // {client = "server";};
     roleOctets = fixtureArgs.roleOctets // {client = 60;};
   };
+  submit = {
+    identity = "mailer";
+    policy = "submit";
+  };
+  smtpGrants = batch:
+    ab.stack.deployment.listenerGrants (smtpListener
+      // {
+        serviceRegistry = colocated;
+        grants."prod/web" = submit // {client = "app";};
+        grants."prod/batch" = batch;
+      });
+  batchGrant = {
+    client = "native";
+    identity = "reports";
+    policy = "relay";
+  };
+  grants = smtpGrants batchGrant;
   ai = ab.services.ai.projection.mkProjection {
     apiServices.ollama = "inference";
     apiServices.gpu = {
@@ -245,7 +262,10 @@ in
   };
   assert cidrs base == ["10.10.30.62/32"];
   assert colocated.upstreamForClient (smtpClient "app") == "host.containers.internal:10026";
-  assert (endpoint colocated "native").host == "10.10.30.60";
+  assert grants."prod/web" == submit // {endpoint = endpoint colocated "app";};
+  assert grants."prod/batch".endpoint.host == "10.10.30.60";
+  assert fails (smtpGrants (batchGrant // {client = "denied";}));
+  assert fails (smtpGrants (batchGrant // {endpoint = endpoint colocated "app";}));
   assert cidrs colocated == ["10.89.3.0/24" "10.10.30.60/32"];
   assert (api base "app").ollama
   == {

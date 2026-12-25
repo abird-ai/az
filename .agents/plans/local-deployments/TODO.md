@@ -283,9 +283,12 @@ implementation. Continue with the next unblocked change.
 80. [x] Let gateways require a declared public website root. Distinguish a
         public base policy from a bare URL, keep separately protected mounts
         valid and preserve named whole-site requirements.
-81. [ ] Derive grants for multiple consumers from one named registry listener.
+81. [x] Derive grants for multiple consumers from one named registry listener.
         Check each caller independently and keep deployment identity separate
         from the service name. Reuse the existing grant shape.
+82. [ ] Carry a separate edge-auth caller through ingress declarations for
+        protected proxies, routes and OAuth callbacks. Check the auth listener
+        independently of the application and keep the local default.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -348,13 +351,15 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       Registry and AI clients used the Podman host or bracketed IPv6. Instance
       proxies and routes both bracketed the IPv6 default host. Edge auth and
       callbacks shared an admitted IPv6 endpoint and rejected overrides. A
-      denied caller could not obtain a private URL. Access to the default
-      listener did not authorize the GPU port or its model IDs. Consumer URLs
-      kept HTTPS over IPv6 and grouped the alias's declared model IDs in
-      endpoint order. Mixed host and Podman sources split by family; IPv4-only
-      lookup rejected the mix. Ingress declarations retained the admitted client
-      and rejected denied listeners, role overrides and edge-auth targets with a
-      client. No build or live traffic.
+      denied caller could not obtain a private URL. Shared listener grants
+      resolved distinct Podman and native endpoints and rejected denied clients
+      and endpoint overrides. Access to the default listener did not authorize
+      the GPU port or its model IDs. Consumer URLs kept HTTPS over IPv6 and
+      grouped the alias's declared model IDs in endpoint order. Mixed host and
+      Podman sources split by family; IPv4-only lookup rejected the mix. Ingress
+      declarations retained the admitted client and rejected denied listeners,
+      role overrides and edge-auth targets with a client. No build or live
+      traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

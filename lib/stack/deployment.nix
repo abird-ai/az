@@ -1,4 +1,4 @@
-# Project provider ownership and public HTTPS/DNS contracts. No provider I/O.
+# Project provider ownership, private listeners and public routes. No provider I/O.
 {validation}: let
   inherit (validation) isDnsName toLower;
   inherit (validation.mk "invalid deployment route") require;
@@ -109,6 +109,26 @@ in {
       workers = builtins.mapAttrs worker workers;
       r2_buckets = builtins.mapAttrs bucket r2_buckets;
     };
+
+  # The registry caller is independent of the deployment target and identity.
+  listenerGrants = {
+    serviceRegistry,
+    service,
+    portName,
+    grants,
+  }: let
+    inherit (validation.mk "invalid listener grant") require;
+    resolve = target: grant: let
+      endpoint = serviceRegistry.clientEndpointForService {
+        inherit service portName;
+        inherit (grant) client;
+      };
+    in
+      assert require (builtins.isAttrs grant && validation.isNonEmptyString (grant.client or null)) "${target} needs a client service";
+      assert require (!(grant ? endpoint)) "${target} cannot override the listener endpoint";
+        builtins.seq endpoint (builtins.removeAttrs grant ["client"] // {inherit endpoint;});
+  in
+    builtins.mapAttrs resolve grants;
 
   # The edge can route this canonical website, not remap its trust boundary.
   websiteOrigin = {

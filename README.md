@@ -1063,21 +1063,26 @@ the host only checks the cross-stack producer; it cannot apply it. See the
 
 ### Bind a private service listener
 
-A website can depend on a search service without publishing it. In the
-`production` stack's deployment function, use `serviceRegistry` to extend two
-NixOS targets:
+A website and an indexer can share a private search listener. In the
+`production` stack's deployment function, grant access to each NixOS target:
 
 ```nix
 api.provider = "hosts";
 api.provides.search = {
   kind = "service-endpoint";
-  operations.connect."production/proxy" = {
-    identity = "proxy";
-    policy = "search-client";
-    endpoint = serviceRegistry.clientEndpointForService {
-      client = "proxy";
-      service = "search";
-      portName = "http";
+  operations.connect = ab.stack.deployment.listenerGrants {
+    inherit serviceRegistry;
+    service = "search";
+    portName = "http";
+    grants."production/proxy" = {
+      client = "web";
+      identity = "website";
+      policy = "query";
+    };
+    grants."production/jobs" = {
+      client = "indexer";
+      identity = "catalog";
+      policy = "update";
     };
   };
 };
@@ -1089,7 +1094,11 @@ proxy.bindings.search = {
 };
 ```
 
-The registry admits the calling service; the grant names its deployment target.
+Each target binds separately, as shown for `proxy`. The registry checks each
+`client` against `search.http` and replaces it with that caller's `endpoint`. It
+doesn't infer the caller from the target, identity or policy. To supply an
+endpoint directly, write the grant without `listenerGrants`.
+
 Inspect `config.deploymentBindings."production/proxy".search.endpoint` for
 `host` and `port`. An IPv6 host is a bare address, for example
 `{ host = "fd42::20"; port = 8443; }`, not a URL or subnet. The inspection-only
@@ -1259,9 +1268,10 @@ grants."production/edge".endpoint = serviceRegistry.clientEndpointForService {
 };
 ```
 
-The registry checks listener access. To reject a route without that listener,
-set `requireEndpoint = true;` on the NixOS edge's `httpsGateway` or
-`httpsRoute`. Only an endpoint on this edge's route grant counts. Inspect
+For multiple NixOS edges, use `listenerGrants` above as the value of `grants`.
+To reject a route without a listener, set `requireEndpoint = true;` on the NixOS
+edge's `httpsGateway` or `httpsRoute`. Only an endpoint on this edge's route
+grant counts. Inspect
 `config.deploymentBindings."production/edge".manual.endpoint` for the private
 host and port. Keep the public hostname for HTTPS.
 
