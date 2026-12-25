@@ -381,9 +381,12 @@ implementation. Continue with the next unblocked change.
 113. [x] Let website backends use a resolved private listener binding without
          repeating registry selection. Retain the publisher's HTTP and access
          settings. A public route grant is not a private connection grant.
-114. [ ] Show which declared grants have no matching direct binding. Group by
+114. [x] Show which declared grants have no matching direct binding. Group by
          resource and operation, naming only consumers. Do not infer live use,
          change grants or add grant data to the execution graph.
+115. [ ] Trace a public hostname from its DNS binding through the same gateway
+         to the HTTPS origin. Report only connected declarations. Do not infer a
+         route from an alias or change claim admission.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -454,10 +457,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       resource names without changing the graph or reading live state. Conflicts
       named the targets or resources. Repeating an address within one resource
       failed; reuse in a different state passed. Direct consumers included the
-      external zone binding and all DNS aliases, not an unused website grant.
-      Claim lookup identified the edge route and the delegated zone's DNS
-      binding. Graph-only reads named both bindings on exact claim and
-      cross-zone CNAME conflicts.
+      external zone binding and all DNS aliases. Unbound grants identified the
+      unused website route, database client and a second operation on the same
+      external zone. Claim lookup identified the edge route and the delegated
+      zone's DNS binding. Graph-only reads named both bindings on exact claim
+      and cross-zone CNAME conflicts.
 - [x] Offline service-client, AI projection, inference and module, extraction
       and component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. Logout kept its public redirect.

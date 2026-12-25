@@ -214,6 +214,10 @@
       identity = "reader";
       policy = "check-only";
     };
+    operations.list."production/edge" = {
+      identity = "reader";
+      policy = "list-records";
+    };
   };
   customerEdge =
     builtins.removeAttrs production.targets.edge ["provides"]
@@ -666,6 +670,7 @@ in
   assert rejects (pkgs.lib.recursiveUpdate annotated {targets.website.stateAddresses.origin = [(builtins.head workerAddresses)];}) shared;
   assert external.deployment.inspectionOnly && external.deploymentBindings."production/edge".zone.owner == null;
   assert external.deploymentResourceConsumers."production/zone" == {"production/edge".zone = "verify";};
+  assert external.deploymentUnusedGrants == {"production/zone".list = ["production/edge"];};
   assert !(external.deployment.stacks.production.targets ? dns);
   assert external.deployment.stacks.production.targets.website == graph.stacks.production.targets.website;
   assert !(external.deployment.stacks.production.targets.edge.inputs ? zone);
@@ -804,6 +809,11 @@ in
   assert denied {scheme = "https";};
   assert reports.deployment.inspectionOnly && app.requires == ["production/store"];
   assert !(reports.deploymentResourceConsumers ? "production/manual");
+  assert reports.deploymentUnusedGrants
+  == {
+    "production/manual".route = ["production/edge"];
+    "production/reporting".connect = ["platform/data"];
+  };
   assert app.connection == proxy.connection && !(app ? inputs);
   assert reports.deploymentBindings."production/proxy".reports.postgres
   == {

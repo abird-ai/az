@@ -821,6 +821,12 @@ returns `{ "production/site".assets = "read"; }`. Each target lists its binding
 names and requested operations. This includes direct bindings to external
 resources, not unused grants, ordinary inputs or transitive users.
 
+To find grants without a matching binding, inspect
+`config.deploymentUnusedGrants`. If the bucket also grants `write` to
+`production/site`, `deploymentUnusedGrants."platform/assets".write` lists
+`["production/site"]` even though the site binds `read`. Fully bound operations
+and resources are omitted. This compares declarations, not live usage or IAM.
+
 For the [gateway example](#route-a-host-backed-website), if the domain is
 `docs.example.test`, `config.deploymentClaimOwners."https:docs.example.test/"`
 returns `{ consumer = "production/edge"; binding = "manual"; }`. Follow that

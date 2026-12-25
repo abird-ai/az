@@ -164,6 +164,8 @@ checkout, not AZ.
   selection, never the address. `deploymentResourceConsumers` groups resolved
   bindings by resource, consumer and binding name. It reports only the
   operation, including for external resources with no graph target.
+  `deploymentUnusedGrants` compares declared grants with that index by resource,
+  operation and consumer. It lists only unbound target IDs, outside v1.
   `deploymentClaimOwners` maps each exact claim to the consuming target and
   binding name. Check exact claims, then case-folded public CNAMEs across zones.
   Report competing bindings even when only the graph is requested.

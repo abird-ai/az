@@ -380,6 +380,35 @@
   deploymentBindings;
   byConsumer = _: uses:
     mapAttrs (_: builtins.listToAttrs) (builtins.groupBy (use: use.consumer) uses);
+  deploymentResourceConsumers = mapAttrs byConsumer (builtins.groupBy (use: use.resource) bindingUses);
+
+  # A consumer may bind several operations on the same resource.
+  unusedGrants = name: resource: let
+    consumers = deploymentResourceConsumers.${name} or {};
+    unused = operation: grants: let
+      unbound =
+        builtins.filter
+        (consumer: !elem operation (attrValues (consumers.${consumer} or {})))
+        (attrNames grants);
+    in
+      if unbound == []
+      then []
+      else [
+        {
+          name = operation;
+          value = unbound;
+        }
+      ];
+    operations = collect unused (resource.operations or {});
+  in
+    if operations == []
+    then []
+    else [
+      {
+        inherit name;
+        value = builtins.listToAttrs operations;
+      }
+    ];
 
   soleBinding = kind: key:
     soleOwner "${kind} '${key}' claimed by multiple bindings" (use: "${use.consumer}.${use.name}");
@@ -471,7 +500,8 @@ in
           };
         })
         claimed);
-      deploymentResourceConsumers = mapAttrs byConsumer (builtins.groupBy (use: use.resource) bindingUses);
+      inherit deploymentResourceConsumers;
+      deploymentUnusedGrants = builtins.listToAttrs (collect unusedGrants resources);
       deploymentStateOwners = stateOwners;
       inherit deploymentStateResources;
       # v1 cannot verify external facts or enforce workload policy at execution.
