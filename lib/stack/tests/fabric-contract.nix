@@ -284,6 +284,10 @@
   };
   managed = policy.mkManagedFabricPolicy attachments;
   disabledFamily = policy.mkManagedFabricPolicy (attachments // {enabledFamilies = ["ipv4"];});
+  misspelled = policy.mkManagedFabricPolicy (attachments
+    // {
+      forwardRules = map (rule: (builtins.removeAttrs rule ["destination"]) // {destinaton = rule.destination;}) attachments.forwardRules;
+    });
   malformedSubnet = policy.mkManagedFabricPolicy (pkgs.lib.recursiveUpdate attachments {
     routedFabrics.east.subnets.ipv6 = "fd42::1::20/64";
   });
@@ -401,6 +405,8 @@ in
   assert split.trustedPrefixes == fabricStack.trustedPrefixes;
   assert pkgs.lib.all (check: check.assertion) managed.assertions;
   assert pkgs.lib.any (check: !check.assertion) disabledFamily.assertions;
+  assert pkgs.lib.any (check: !check.assertion && pkgs.lib.hasInfix "destinaton" check.message) misspelled.assertions;
+  assert !(pkgs.lib.hasInfix "tcp dport 8443 accept" misspelled.nftablesTable.incusManagedFabricPolicy.content);
   assert pkgs.lib.any (check: !check.assertion) malformedSubnet.assertions;
   assert builtins.length attachments.forwardRules == 2;
   assert pkgs.lib.hasInfix "ip saddr 10.20.1.0/24 ip daddr 10.20.3.0/24 tcp dport 8443 accept" rules;

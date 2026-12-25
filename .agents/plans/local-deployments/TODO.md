@@ -373,8 +373,11 @@ implementation. Continue with the next unblocked change.
 110. [x] Reject explicit forwarding addresses from a disabled family in an Incus
          fabric policy. Keep addressless rules and enabled-family projections
          unchanged.
-111. [ ] Reject unknown fields in Incus forwarding rules so a misspelled address
+111. [x] Reject unknown fields in Incus forwarding rules so a misspelled address
          selector cannot silently widen a grant. Identify the offending fields.
+112. [ ] Distinguish explicit `requires` links from typed inputs in
+         `graph --why` and `--impact`. Show both reasons when they share a link
+         and respect output filters and readiness gates.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -527,7 +530,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       assertions for interface and routed subnets, preserved prefixes and
       forwarding rules. Disabled-family addresses failed routed and interface
       policy checks. Interface rules still rendered with omitted or enabled
-      addresses.
+      addresses. A misspelled destination was named and neither family rendered
+      the invalid grant.
 - [x] Memory budgets: component boundaries, stack assembly, deployment bindings
       and external stack and repo passed. The physical budget listed both
       stopped guests by assignment name. Only the nested budget charged the

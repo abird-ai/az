@@ -588,6 +588,9 @@
     validForwardAddress = family: address:
       family != null && builtins.elem family enabledFamilies && validAddressForFamily family address;
 
+    unknownForwardFields = rule:
+      lib.subtractLists ["from" "to" "source" "destination" "tcpPorts" "udpPorts"] (builtins.attrNames rule);
+
     validForwardRule = rule: let
       sourceFamily =
         if builtins.isAttrs rule && rule ? source && builtins.isString rule.source
@@ -599,6 +602,7 @@
         else null;
     in
       builtins.isAttrs rule
+      && unknownForwardFields rule == []
       && builtins.isString (rule.from or null)
       && builtins.isString (rule.to or null)
       && builtins.elem rule.from managedFabricNames
@@ -613,9 +617,13 @@
     invalidForwardRules = lib.filter (rule: !validForwardRule rule) forwardRules;
     validForwardRules = lib.filter validForwardRule forwardRules;
 
-    describeForwardRule = rule:
+    describeForwardRule = rule: let
+      unknown = unknownForwardFields rule;
+    in
       if builtins.isAttrs rule
-      then "${rule.from or "<missing>"} -> ${rule.to or "<missing>"}"
+      then
+        "${rule.from or "<missing>"} -> ${rule.to or "<missing>"}"
+        + lib.optionalString (unknown != []) " (unknown fields: ${lib.concatStringsSep ", " unknown})"
       else builtins.toJSON rule;
 
     renderPortSet = ports:
