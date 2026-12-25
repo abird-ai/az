@@ -547,8 +547,14 @@ inputs.zone = { from = "platform/dns", output = "zone" }
 
 - Without stacks use `[targets.NAME]` and plain IDs. Stack-local references stay
   local. Use `stack/name` for imports, project roots and CLI selection. `graph`
-  uses project roots unless given one `--stack`, repeatable `--target` IDs,
-  binding selectors or provider labels. Missing roots never select everything.
+  uses project roots unless given one `--stack`, `--all-stacks`, repeatable
+  `--target` IDs, binding selectors or provider labels.
+- `az fleet graph --all-stacks --details` combines the roots declared by each
+  stack. Here only `production/site` is a root. The platform stack declares no
+  roots, so DNS remains a check-only import. If no stack declares roots, AZ
+  stops rather than selecting project defaults or all targets. Use this
+  graph-only option with `--why` or `--impact` too, but not with another root
+  selector or `--allow`.
 - `az fleet graph --provider edge --impact` traces consumers of every target
   declaring `provider = "edge"` across all stacks, even targets without service
   or resource bindings. Here the only matching root is `production/site`. Repeat

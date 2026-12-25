@@ -53,6 +53,15 @@ struct Binding<'a> {
 }
 
 impl DeploymentSpec {
+    fn all_stack_roots(&self) -> Result<Vec<String>> {
+        let roots: Vec<_> = self.stacks.values().flatten().cloned().collect();
+        // An empty explicit selection would fall back to the project defaults.
+        if roots.is_empty() {
+            bail!("--all-stacks requires at least one declared stack root");
+        }
+        Ok(roots)
+    }
+
     // Providers label whole targets, including those without any bindings.
     fn provider_targets(&self, providers: &[String]) -> Result<Vec<String>> {
         let mut labels: BTreeMap<_, _> = providers.iter().map(|label| (label, false)).collect();
@@ -152,6 +161,9 @@ enum Inspection {
     Bindings(Input),
     /// Explain dependencies in order without evaluating providers or applying changes.
     Graph {
+        /// Inspect the declared roots of every stack together, instead of project roots.
+        #[arg(long, conflicts_with_all = ["allow", "stack", "target", "resource", "service", "provider"])]
+        all_stacks: bool,
         /// Inspect every target with this exact provider label across stacks. Repeat for more labels.
         #[arg(long, value_name = "LABEL", conflicts_with_all = ["allow", "stack", "target", "resource", "service"])]
         provider: Vec<String>,
@@ -440,6 +452,7 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
         Inspection::Graph {
             input,
             mut roots,
+            all_stacks,
             provider,
             why,
             impact,
@@ -447,10 +460,12 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
             details,
         } => {
             let spec = input.load(nix)?;
-            if provider.is_empty() {
-                roots.resolve(&spec)?;
-            } else {
+            if all_stacks {
+                roots.target = spec.all_stack_roots()?;
+            } else if !provider.is_empty() {
                 roots.target = spec.provider_targets(&provider)?;
+            } else {
+                roots.resolve(&spec)?;
             }
             let mut graph = spec.graph(&roots.target, roots.stack.as_deref(), &roots.allow)?;
             let outputs = from_output.iter().map(String::as_str).collect();
@@ -830,6 +845,43 @@ mod tests {
         assert_eq!(graph.targets.len(), 4);
         assert!(select("production/website").is_err());
         assert!(select("manual").is_err());
+    }
+
+    #[test]
+    fn all_stacks_traces_declared_roots_without_falling_back_to_project_roots() {
+        let mut spec = scoped_spec();
+        assert!(spec.all_stack_roots().is_err());
+        spec.stacks
+            .insert("platform".into(), ["platform/edge".into()].into());
+        spec.stacks
+            .insert("production".into(), ["production/www".into()].into());
+        let Inspection::Graph {
+            all_stacks: true,
+            why: Some(id),
+            ..
+        } = Inspection::try_parse_from(["fleet", "graph", "--all-stacks", "--why", "platform/dns"])
+            .unwrap()
+        else {
+            unreachable!()
+        };
+        let roots = spec.all_stack_roots().unwrap();
+        let graph = spec.graph(&roots, None, &[]).unwrap();
+        assert_eq!(graph.targets.len(), 3);
+        let reason = graph.why(&spec, &id, [].into()).unwrap();
+        assert_eq!(
+            json!(reason.roots),
+            json!(["platform/edge", "production/www"])
+        );
+        assert!(
+            Inspection::try_parse_from([
+                "fleet",
+                "graph",
+                "--all-stacks",
+                "--allow",
+                "apply:platform/edge"
+            ])
+            .is_err_and(|e| e.kind() == clap::error::ErrorKind::ArgumentConflict)
+        );
     }
 
     #[test]

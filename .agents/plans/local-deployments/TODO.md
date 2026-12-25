@@ -501,9 +501,12 @@ implementation. Continue with the next unblocked change.
 153. [x] Protect a declared static site and its mounts with a named OAuth2
          caller. Use the admitted listener for nginx and include the call in
          ingress network planning without inventing an application backend.
-154. [ ] Inspect all stacks' declared roots together in `graph` and its traces.
+154. [x] Inspect all stacks' declared roots together in `graph` and its traces.
          Keep project defaults, unselected targets and execution grants out of
          this explicit selection.
+155. [ ] Show which selected roots need each prerequisite in graph and flake
+         plan details. Follow hard dependencies across stacks, not ordering
+         edges. Keep this separate from the full downstream impact trace.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -549,7 +552,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       unrelated skipped work. Synthetic Nix evaluation accepted default and
       named outputs but rejected foreign or switched paths. Provider selection
       included unbound targets across stacks and rejected unknown labels and
-      grants. No package build, CLI or provider invocation.
+      grants. All-stack inspection traced a shared prerequisite to both roots
+      and rejected an empty union despite project defaults. No package build,
+      CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
       matching bucket grant requirement preserved the graph; either a different
       identity or policy failed. Routing and DNS rejected mismatched grants
