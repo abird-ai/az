@@ -116,6 +116,43 @@
   };
   standaloneRuntimeFact = runtimeSystem.config._ab.runtime.podman.facts."probe-web";
   instanceFact = runtimeAb.runtime.podman.projection.forInstance runtimeSystem.config "probe";
+  incusFleet = runtimeAb.runtime.incus.helpers.projectFleet {
+    targets = {
+      local = {
+        manager = "parent";
+        controller = "controller-a";
+      };
+      lab = {
+        manager = "parent";
+        controller = "controller-a";
+        project = "lab";
+      };
+    };
+    instances = {
+      web = {
+        target = "local";
+        machine = {
+          autoStart = false;
+          network.ipv4.address = "10.0.0.10";
+          state = "stopped";
+          waitForSsh = false;
+        };
+      };
+      lab-guest = {
+        target = "lab";
+        key = "vm";
+        host.groups = [];
+        machine = {
+          name = "guest";
+          autoStart = false;
+          kind = "vm";
+          network.ipv4.address = "10.0.0.11";
+          state = "stopped";
+          waitForSsh = false;
+        };
+      };
+    };
+  };
   incusSystem = runtimeEvalConfig {
     system = plainPkgs.stdenv.hostPlatform.system;
     pkgs = plainPkgs;
@@ -143,22 +180,7 @@
           projects = [];
           storage_pools = [];
         };
-        services.incus-manager = {
-          default.instances.web = {
-            autoStart = false;
-            network.ipv4.address = "10.0.0.10";
-            state = "stopped";
-            waitForSsh = false;
-          };
-          lab.instances.vm = {
-            name = "guest";
-            autoStart = false;
-            kind = "vm";
-            network.ipv4.address = "10.0.0.11";
-            state = "stopped";
-            waitForSsh = false;
-          };
-        };
+        services.incus-manager = incusFleet.managers.parent;
       }
     ];
   };
@@ -718,6 +740,16 @@ in
   assert builtins.attrNames runtimeAb.runtime.incus.scripts == ["certs" "manager"];
   assert builtins.attrNames runtimeAb.runtime.network == ["tunnels" "wireguard"];
   assert builtins.attrNames runtimeAb.runtime.network.tunnels == ["cloudflare" "managed" "rathole"];
+  assert incusFleet.hosts
+  == {
+    lab-guest = {
+      target = "10.0.0.11";
+      parent = "parent";
+      proxyJump = "parent";
+      resourceId = "lab.vm";
+      groups = [];
+    };
+  };
   assert map (a: [a.manager a.controller a.logicalName a.project a.instance a.state]) assignments
   == [
     ["local" "controller-a" "web" "default" "web" "stopped"]

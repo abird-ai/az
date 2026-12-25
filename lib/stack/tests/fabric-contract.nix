@@ -185,6 +185,66 @@
         };
     };
   };
+  splitDefinition = pkgs.lib.recursiveUpdate definitions.app {
+    # An unused segment can be routed before placing any member on it.
+    network.segments.west.subnetId = 4;
+    access.admin = {
+      from = {};
+      to = {
+        stack = "app";
+        segment = "east";
+      };
+      tcp = [8443];
+    };
+    network.segments.east = {
+      subnetId = 3;
+      project = "prod";
+      roles = ["app"];
+    };
+  };
+  split = mkFabricStack {
+    addressBases = {
+      ipv4 = "10.20";
+      ipv6 = "fd42:20:20";
+    };
+    definitions.app = splitDefinition;
+    registryFor = minimalRegistryFor;
+  };
+  splitApp = (split.endpointGroupsFor splitDefinition).live.roles.app;
+  splitDependency = endpoint:
+    split.resolveDependencyEndpoint {
+      name = "app";
+      definition = splitDefinition;
+      declaration = {
+        stack = "app";
+        inherit endpoint;
+      };
+    };
+  incus = import ../../runtime/incus/lib.nix {inherit (pkgs) lib;};
+  fleet = incus.projectFleet {
+    targets.east = {
+      controller = "controller";
+      manager = "parent";
+      fabric = split.contract.fabrics.${splitApp.fabric};
+    };
+    instances.app = {
+      target = "east";
+      member = "app";
+      machine = {};
+      host = {};
+    };
+  };
+  policy = stackComponent.fabric.incus {inherit (pkgs) lib;};
+  attachments = policy.projectManagedFabrics {
+    contract = split.contract;
+    defaultFabric = "app";
+    routed = {
+      east = "app";
+      west = "app";
+    };
+  };
+  managed = policy.mkManagedFabricPolicy attachments;
+  rules = managed.nftablesTable.incusManagedFabricPolicy.content;
   contract = fabricStack.contract;
   endpoints = fabricStack.endpointGroupsFor definitions.app;
   dependency = fabricStack.resolveDependencyEndpoint {
@@ -263,6 +323,23 @@
   };
   rejectsRule = rule: !(builtins.tryEval (builtins.deepSeq (withAccess {bad = rule;}) true)).success;
 in
+  assert split.contract.fabrics.app.members == {};
+  assert splitApp.address == "10.20.3.20" && fleet.hosts.app.target == splitApp.address;
+  assert fleet.managers.parent.prod.instances.app.network.ipv6
+  == {
+    address = "fd42:20:20:3::20";
+    filtering = true;
+  };
+  assert fleet.hosts.app.resourceId == "prod.app";
+  assert (splitDependency {}).addresses == splitApp.addresses;
+  assert !(builtins.tryEval (splitDependency {address = "10.20.1.20";})).success;
+  assert (builtins.head (builtins.filter (edge: edge.logicalEdge == "self") split.contract.access)).destination.addresses == splitApp.addresses;
+  assert split.trustedPrefixes == fabricStack.trustedPrefixes;
+  assert pkgs.lib.all (check: check.assertion) managed.assertions;
+  assert builtins.length attachments.forwardRules == 2;
+  assert pkgs.lib.hasInfix "ip saddr 10.20.1.0/24 ip daddr 10.20.3.0/24 tcp dport 8443 accept" rules;
+  assert pkgs.lib.hasInfix "ip6 saddr fd42:20:20:1::/64 ip6 daddr fd42:20:20:3::/64 tcp dport 8443 accept" rules;
+  assert pkgs.lib.hasInfix "deny west -> east" rules;
   assert flows grouped == flows explicit;
   assert builtins.length grouped.access == 4;
   assert ids grouped == ids reordered;

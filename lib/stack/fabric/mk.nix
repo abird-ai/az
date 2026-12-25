@@ -104,6 +104,7 @@
       "project"
       "reservations"
       "routerHost"
+      "segments"
       "state"
       "subnetId"
     ]
@@ -176,28 +177,65 @@
         then {state = fabricDefinition.state;}
         else {}
       );
-  fabricEntries =
-    builtins.concatMap (
-      stackName: let
-        definition = definitions.${stackName};
-        primaryName = primaryFabricName definition;
-        networkGroups = builtins.filter (
-          group: definition.endpointGroups.${group} ? network
-        ) (builtins.attrNames definition.endpointGroups);
-      in
+  # Split existing membership, never replicate a role or allocate new IDs.
+  networkEntries = definition: name: network: let
+    base = normalizeFabric definition (builtins.removeAttrs network ["segments"]);
+    segments = network.segments or {};
+    extras = map (id: let
+      segment = checkedAttrs "segment ${id}" ["kind" "project" "roles" "routerHost" "subnetId"] segments.${id};
+      memberRoles = segment.roles or [];
+    in
+      if builtins.match "[a-zA-Z0-9][a-zA-Z0-9._-]*" id == null || !builtins.isList memberRoles || !builtins.all (role: builtins.elem role base.memberRoles) memberRoles
+      then throw "Invalid segment ${id} or unknown member roles on ${name}"
+      else {
+        name = id;
+        value =
+          (normalizeFabric definition ({
+              kind = "routed";
+              project = base.project;
+            }
+            // builtins.removeAttrs segment ["roles"]))
+          // {inherit memberRoles;};
+      })
+    (builtins.attrNames segments);
+    placed = builtins.concatMap (s: s.value.memberRoles) extras;
+    reserved = map (reservation: reservation.role or null) (builtins.attrValues base.reservations);
+  in
+    if builtins.length placed != builtins.length (unique placed) || builtins.any (role: builtins.elem role reserved) placed
+    then throw "A role cannot occupy multiple segments of ${name}"
+    else {
+      inherit name;
+      entries =
         [
           {
-            name = primaryName;
-            value = normalizeFabric definition definition.network;
+            inherit name;
+            value = base // {memberRoles = builtins.filter (role: !builtins.elem role placed) base.memberRoles;};
           }
         ]
-        ++ map (group: {
-          name = endpointFabricName definition group;
-          value = normalizeFabric definition definition.endpointGroups.${group}.network;
-        })
-        networkGroups
-    )
-    definitionNames;
+        ++ extras;
+    };
+  networks = builtins.concatMap (definition:
+    [(networkEntries definition (primaryFabricName definition) definition.network)]
+    ++ builtins.concatMap (group: let
+      endpoint = definition.endpointGroups.${group};
+    in
+      if endpoint ? network
+      then [(networkEntries definition (endpointFabricName definition group) endpoint.network)]
+      else [])
+    (builtins.attrNames definition.endpointGroups))
+  (builtins.attrValues definitions);
+  fabricEntries = builtins.concatMap (network: network.entries) networks;
+  networkFabrics = builtins.listToAttrs (map (network: {
+      inherit (network) name;
+      value = map (entry: entry.name) network.entries;
+    })
+    networks);
+  fabricForRole = base: role:
+    builtins.foldl' (selected: id:
+      if builtins.elem role fabrics.${id}.memberRoles
+      then id
+      else selected)
+    base (networkFabrics.${base} or [base]);
   fabricNames = map (entry: entry.name) fabricEntries;
   fabrics =
     if builtins.length (unique fabricNames) != builtins.length fabricNames
@@ -216,7 +254,7 @@
         then "source"
         else "destination"
       } ${id}";
-      selector = checkedAttrs context (["endpointGroup" "endpointGroups" "role"]
+      selector = checkedAttrs context (["endpointGroup" "endpointGroups" "role" "segment" "segments"]
         ++ (
           if source
           then []
@@ -230,7 +268,25 @@
         then definitions.${selector.stack}
         else throw "Unknown destination stack for ${context}";
       groups = accessSelectors.names context selector "endpointGroup" "endpointGroups" [target.activeEndpointGroup];
-      selectedFabrics = map (fabricForGroup target) groups;
+      # Existing subnet-wide grants stay on the original subnet. A role
+      # follows its placement, but new subnet-wide access must name it.
+      selectedFabrics =
+        if selector ? segment || selector ? segments
+        then let
+          base = fabricForGroup target (builtins.head groups);
+          ids = accessSelectors.names context selector "segment" "segments" [];
+        in
+          if selector ? role || builtins.length groups != 1 || !builtins.all (id: builtins.elem id networkFabrics.${base}) ids
+          then throw "${context} must name segments of one endpoint group without a role"
+          else ids
+        else
+          map (group: let
+            base = fabricForGroup target group;
+          in
+            if selector ? role
+            then fabricForRole base selector.role
+            else base)
+          groups;
     in
       (
         if !source && builtins.length selectedFabrics == 1
@@ -328,11 +384,23 @@
 in rec {
   inherit contract;
 
+  # Routing includes every segment. DNS and TLS trust do not.
+  trustedPrefixes = builtins.concatMap (family:
+    map (name: contract.fabrics.${name}.prefixes.${family}) (builtins.attrNames networkFabrics))
+  enabledFamilies;
+
   endpointGroupsFor = definition:
     builtins.mapAttrs (group: _endpoint: let
       hydrated = endpointFor definition group;
     in
-      hydrated // {roles = endpointRoleSpecs hydrated;})
+      hydrated
+      // {
+        roles = builtins.foldl' (result: id: let
+          extra = fabricFor id;
+        in
+          result // builtins.mapAttrs (_: member: member // {inherit (extra) fabric project prefixes;}) (endpointRoleSpecs extra))
+        (endpointRoleSpecs hydrated) (builtins.tail networkFabrics.${hydrated.fabric});
+      })
     definition.endpointGroups;
 
   resolveDependencyEndpoint = {
@@ -348,29 +416,24 @@ in rec {
     placementDefinition = definitions.${placement.stack};
     placementGroup = placement.endpointGroup or declaration.endpointGroup or placementDefinition.activeEndpointGroup;
     base = endpointFor placementDefinition placementGroup;
-    endpoint = hydrateEndpoint (base // (declaration.endpoint or {}));
-  in
-    {
-      address = contract.addressFor {
-        fabric = endpoint.fabric;
-        family = contract.preferredServiceFamily;
-        role = name;
-      };
-      addresses = builtins.listToAttrs (
-        map (family: {
-          name = family;
-          value = contract.addressFor {
-            inherit family;
-            fabric = endpoint.fabric;
-            role = name;
-          };
-        })
-        contract.enabledFamilies
-      );
+    selected = fabricForRole base.fabric name;
+    overrides = declaration.endpoint or {};
+    endpoint =
+      if selected == base.fabric
+      then hydrateEndpoint (base // overrides)
+      else base // fabricFor selected;
+    addresses = contract.roles.${name}.addresses.${endpoint.fabric};
+    resolved = {
+      inherit addresses;
+      address = addresses.${contract.preferredServiceFamily};
       inherit (endpoint) fabric prefixes project;
-      nodeLabel = endpoint.nodeLabel or placementGroup;
-    }
-    // (declaration.endpoint or {});
+    };
+  in
+    assert selected
+    == base.fabric
+    || builtins.intersectAttrs resolved overrides == builtins.intersectAttrs overrides resolved
+    || throw "Dependency ${name} conflicts with its assignment on ${selected}";
+      resolved // {nodeLabel = endpoint.nodeLabel or placementGroup;} // overrides;
 
   mkProjection = {
     dependencyRoles,
@@ -380,30 +443,28 @@ in rec {
   }: let
     network = endpointFor definition null;
     fabric = network.fabric;
-    addressForFamily = family: role:
-      contract.addressFor {inherit fabric family role;};
-    addressFor = addressForFamily contract.preferredServiceFamily;
-    resourceIdFor = role: "${network.project}.${ownedRoles.${role}.host}";
-    instances = builtins.mapAttrs (role: spec:
+    instances = builtins.mapAttrs (role: spec: let
+      selected = fabricForRole fabric role;
+      segment = fabricFor selected;
+      addresses = contract.roles.${role}.addresses.${selected};
+    in
       spec
       // {
-        inherit role;
-        address = addressFor role;
-        addresses = builtins.listToAttrs (
-          map (family: {
-            name = family;
-            value = addressForFamily family role;
-          })
-          contract.enabledFamilies
-        );
-        resourceId = resourceIdFor role;
-      })
+        inherit role addresses;
+        address = addresses.${contract.preferredServiceFamily};
+        resourceId = "${segment.project}.${spec.host}";
+      }
+      // (
+        if selected == fabric
+        then {}
+        else {inherit (segment) fabric;}
+      ))
     ownedRoles;
   in {
     network =
       network
       // {
-        access = builtins.filter (rule: rule.source.fabric == fabric) contract.access;
+        access = builtins.filter (rule: builtins.elem rule.source.fabric networkFabrics.${fabric}) contract.access;
         enabledFamilies = contract.enabledFamilies;
         preferredServiceFamily = contract.preferredServiceFamily;
       };

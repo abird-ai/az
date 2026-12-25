@@ -99,7 +99,8 @@
     assert stringList "${context} hostnames" (map (entry: toLower entry.name) (builtins.attrValues domains)); domains;
   validateNetwork = context: network:
     require (builtins.isAttrs network) "${context} must be an attribute set"
-    && requireOnly networkFields network context
+    && requireOnly (networkFields ++ ["segments"]) network context
+    && require (optional network "segments" builtins.isAttrs) "${context} segments must be an attribute set"
     && require (optional network "kind" isNonEmptyString) "${context} kind must be a non-empty string"
     && require (optional network "members" builtins.isAttrs) "${context} members must be an attribute set"
     && require (optional network "name" isNonEmptyString) "${context} name must be a non-empty string"
@@ -233,7 +234,7 @@
     preferredServiceFamily = validatedDefaults.fabric.preferredServiceFamily or "ipv4";
   };
   fabric = fabricStack.contract;
-  trustedCidrs = builtins.concatLists (builtins.attrValues fabric.internalPrefixes) ++ (validatedDefaults.trustedCidrs or []);
+  trustedCidrs = fabricStack.trustedPrefixes ++ (validatedDefaults.trustedCidrs or []);
   splitHorizonRole = validatedDefaults.splitHorizonRole or "proxy";
   secretRoot = secretDirectory + "/${secretNamespace}";
   secretLabel = "${secretLabelRoot}/${secretNamespace}";

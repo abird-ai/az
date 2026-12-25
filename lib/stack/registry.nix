@@ -381,10 +381,14 @@ in rec {
       hasExplicitRoleEndpoint role
       || !(endpointGroups.${group} ? memberRoles)
       || builtins.hasAttr role endpointGroups.${group}.roles;
-    endpointSpecFor = role: group:
-      (endpointGroupFor group)
-      // (endpointGroups.${group}.roles.${role} or {})
-      // (roleEndpoints.${role} or {});
+    endpointSpecFor = role: group: let
+      member = endpointGroups.${group}.roles.${role} or {};
+      overrides = roleEndpoints.${role} or {};
+    in
+      assert !(member ? fabric)
+      || builtins.intersectAttrs member overrides == builtins.intersectAttrs overrides member
+      || throw "Endpoint ${role} conflicts with its assignment on ${member.fabric}";
+        endpointGroupFor group // member // overrides;
 
     mkEndpoint = group: spec: {
       project = spec.project;

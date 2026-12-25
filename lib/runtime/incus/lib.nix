@@ -22,6 +22,14 @@
       (builtins.removeAttrs cfg ["global"])
     );
 
+  validId = value: builtins.isString value && !builtins.hasContext value && builtins.match "[^[:space:]]+" value != null;
+  controllerIdentity = assignment: [assignment.controller assignment.project assignment.instance];
+  uniqueAssignments = identity: assignments: let
+    conflicts = lib.filterAttrs (_: owners: builtins.length owners > 1) (builtins.groupBy (a: builtins.toJSON (identity a)) assignments);
+    describe = key: owners: "${key} claimed by ${lib.concatMapStringsSep ", " (a: "${a.manager}/${a.logicalName}") owners}";
+  in
+    lib.assertMsg (conflicts == {}) "Duplicate Incus assignments: ${lib.concatStringsSep "; " (lib.mapAttrsToList describe conflicts)}";
+
   # Compare evaluated manager declarations without conflating the management
   # host with the Incus controller or changing controller-local unit names.
   instanceAssignments = managers: let
@@ -29,7 +37,7 @@
       controller,
       config,
     }:
-      assert lib.assertMsg (builtins.isString controller && !builtins.hasContext controller && builtins.match "[^[:space:]]+" controller != null) "Incus manager ${manager} needs a controller identity";
+      assert lib.assertMsg (validId controller) "Incus manager ${manager} needs a controller identity";
         map (entry: {
           inherit manager controller;
           inherit (entry) logicalName;
@@ -37,11 +45,112 @@
           instance = entry.machine.name;
         }) (projectInstanceEntries config.services.incus-manager))
     managers);
-    identity = assignment: builtins.toJSON [assignment.controller assignment.project assignment.instance];
-    conflicts = lib.filterAttrs (_: owners: builtins.length owners > 1) (builtins.groupBy identity assignments);
-    describe = key: owners: "${key} claimed by ${lib.concatMapStringsSep ", " (a: "${a.manager}/${a.logicalName}") owners}";
   in
-    assert lib.assertMsg (conflicts == {}) "Duplicate Incus assignments: ${lib.concatStringsSep "; " (lib.mapAttrsToList describe conflicts)}"; assignments;
+    assert uniqueAssignments controllerIdentity assignments; assignments;
+
+  # The inventory name is stable across moves; the manager-local key and the
+  # provider instance name need not be the same. Only explicit hosts are exported.
+  projectFleet = {
+    targets,
+    instances,
+  }: let
+    place = name: {
+      target,
+      machine,
+      key ? name,
+      host ? null,
+      member ? null,
+      reservation ? null,
+    }: let
+      location = targets.${target} or (throw "Unknown Incus target ${target} for ${name}");
+      inherit (location) manager controller;
+      project = location.project or (location.fabric.project or "default");
+      logicalName = projectLogicalName project key;
+      family = location.family or "ipv4";
+      fabric = location.fabric or null;
+      endpoint =
+        if fabric == null
+        then null
+        else if member != null
+        then fabric.members.${member} or (throw "Unknown member ${member} on ${fabric.name}")
+        else fabric.reservations.${reservation} or (throw "Unknown reservation ${reservation} on ${fabric.name}");
+      attached =
+        if fabric == null
+        then machine
+        else
+          machine
+          // {
+            network =
+              lib.mapAttrs (_: address: {
+                inherit address;
+                filtering = true;
+              })
+              endpoint.addresses;
+          };
+      legacyAddress =
+        if family == "ipv4"
+        then machine.ipv4Address or null
+        else null;
+      address = attached.network.${family}.address or legacyAddress;
+      instance = machine.name or key;
+      parent = location.parent or manager;
+      jump = location.proxyJump or parent;
+    in
+      assert lib.assertMsg (
+        if fabric == null
+        then member == null && reservation == null
+        else (member == null) != (reservation == null)
+      ) "Incus placement ${name} must select exactly one fabric member or reservation on its target";
+      assert lib.assertMsg (fabric == null || !(machine ? network || machine ? ipv4Address)) "Incus placement ${name} already gets its addresses from ${fabric.name}";
+      assert lib.assertMsg (validId controller && validId manager && validId project && project != "global" && validId key && validId instance) "Invalid Incus placement for ${name}";
+      assert lib.assertMsg (host == null || (builtins.isAttrs host && !lib.any (field: builtins.hasAttr field host) ["target" "resourceId" "parent" "proxyJump"])) "Incus host ${name} cannot override its assignment";
+      assert lib.assertMsg (host == null || (validId name && parent != name && jump != name)) "Invalid Incus inventory host ${name}";
+      assert lib.assertMsg (host == null || (builtins.elem family ["ipv4" "ipv6"] && validId address)) "Incus host ${name} needs a ${family} address"; {
+        inherit name target controller manager project key logicalName instance;
+        machine = attached;
+        endpoint =
+          if fabric == null
+          then null
+          else {
+            fabric = fabric.name;
+            inherit (fabric) prefixes;
+            inherit (endpoint) addresses;
+          };
+        physicalHost = location.physicalHost or null;
+        state = machine.state or "running";
+        reconcilePolicy = machine.reconcilePolicy or "auto";
+        inventory =
+          if host == null
+          then null
+          else
+            host
+            // {
+              target = address;
+              resourceId = logicalName;
+            }
+            // lib.optionalAttrs (parent != null) {parent = parent;}
+            // lib.optionalAttrs (jump != null) {proxyJump = jump;};
+      };
+    placements = lib.mapAttrs place instances;
+    rows = builtins.attrValues placements;
+    managers = builtins.groupBy (row: row.manager) rows;
+    managerConfigs = lib.mapAttrs (_: managed: let
+      projects = builtins.groupBy (row: row.project) managed;
+    in
+      lib.mapAttrs (_: guests: {
+        instances = builtins.listToAttrs (map (row: lib.nameValuePair row.key row.machine) guests);
+      })
+      projects)
+    managers;
+  in
+    assert uniqueAssignments (row: [row.manager row.logicalName]) rows;
+    assert uniqueAssignments controllerIdentity rows;
+    assert uniqueAssignments (row: [row.endpoint.fabric row.endpoint.addresses]) (builtins.filter (row: row.endpoint != null) rows);
+    assert lib.assertMsg (lib.all (group: lib.all (row: row.controller == (builtins.head group).controller) group) (builtins.attrValues managers)) "An Incus manager cannot manage multiple controllers"; {
+      assignments = placements;
+      managers = managerConfigs;
+      hosts = lib.mapAttrs (_: row: row.inventory) (lib.filterAttrs (_: row: row.inventory != null) placements);
+    };
 
   defaultVideoGid =
     if config == null
@@ -237,6 +346,6 @@
         };
     };
 in {
-  inherit certsForUsers instanceAssignments mkCertDelegation mkGpuDevices mkIncusProxy mkLxc mkUserCertsForProjects projectInstanceEntries;
+  inherit certsForUsers instanceAssignments mkCertDelegation mkGpuDevices mkIncusProxy mkLxc mkUserCertsForProjects projectFleet projectInstanceEntries;
   certs = import ./certs.nix;
 }

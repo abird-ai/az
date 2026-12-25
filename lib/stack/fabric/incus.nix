@@ -45,6 +45,66 @@
       };
   };
 
+  # Select the fabrics attached to one router. Use concrete IDs, not project
+  # names: a project can exist on more than one Incus controller.
+  projectManagedFabrics = {
+    contract,
+    defaultFabric,
+    interfaces ? {},
+    routed ? {},
+  }: let
+    local = [defaultFabric] ++ builtins.attrNames interfaces;
+    selected = local ++ builtins.attrNames routed;
+    key = id:
+      if id == defaultFabric
+      then "default"
+      else id;
+    subnets = id: contract.fabrics.${id}.prefixes;
+    attached = id: builtins.elem id selected;
+    forward = edge: let
+      inherit (edge) source destination;
+    in
+      lib.optionals (source.fabric != destination.fabric && attached source.fabric && attached destination.fabric)
+      (map (family:
+        {
+          from = key source.fabric;
+          to = key destination.fabric;
+          source = source.addresses.${family};
+          destination = destination.addresses.${family};
+        }
+        // builtins.intersectAttrs {
+          tcpPorts = null;
+          udpPorts = null;
+        }
+        edge)
+      contract.enabledFamilies);
+  in
+    assert lib.assertMsg (lib.unique (map key selected) == map key selected) "A managed fabric must have exactly one attachment";
+    assert lib.assertMsg (lib.all (id: builtins.hasAttr id contract.fabrics && builtins.match "[a-zA-Z0-9][a-zA-Z0-9._-]*" id != null) selected) "Invalid managed fabric selection";
+    assert lib.assertMsg (lib.all (id: contract.fabrics.${id}.kind == "routed" && builtins.elem routed.${id} local) (builtins.attrNames routed)) "A routed fabric needs a local parent"; {
+      inherit (contract) enabledFamilies;
+      sourcePreservingPrefixes = contract.internalPrefixes;
+      defaultFabric.subnets = subnets defaultFabric;
+      defaultPolicy = fabricPolicyProfiles.quarantine;
+      projects =
+        lib.mapAttrs (id: name: {
+          network = {
+            inherit name;
+            subnets = subnets id;
+            policy = fabricPolicyProfiles.quarantine;
+          };
+        })
+        interfaces;
+      routedFabrics =
+        lib.mapAttrs (id: parent: {
+          parent = key parent;
+          subnets = subnets id;
+          policy = fabricPolicyProfiles.quarantine;
+        })
+        routed;
+      forwardRules = lib.concatMap forward contract.access;
+    };
+
   mkManagedFabricPolicy = {
     defaultFabric ? {},
     defaultInterface ? "incusbr0",
@@ -924,5 +984,5 @@
       };
   };
 in {
-  inherit allowToHostProfiles fabricPolicyProfiles mkManagedFabricPolicy;
+  inherit allowToHostProfiles fabricPolicyProfiles mkManagedFabricPolicy projectManagedFabrics;
 }
