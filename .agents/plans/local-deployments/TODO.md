@@ -133,10 +133,14 @@ implementation. Continue with the next unblocked change.
         caller's permitted service endpoint. Require explicit database, role and
         source service admission. Keep credentials and live database access out
         of deployment inspection.
-31. [ ] Bind a host-backed PostgreSQL database to an application host in the
+31. [x] Bind a host-backed PostgreSQL database to an application host in the
         existing deployment graph. Reuse the admitted client settings and
         require an explicit connection grant. Keep the graph inspection-only,
         without introducing a runtime input or changing SQL policy.
+32. [ ] Plan selected Nix package artifacts alongside NixOS systems from a local
+        flake. Show the derivation and desired output without building,
+        contacting hosts or invoking providers. Preserve inventory consistency
+        and keep saved host comparisons specific to NixOS.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -166,7 +170,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 - [x] PostgreSQL compiler and deployment binding assertions passed in offline
       Nix evaluation, with formatting and lint. A co-located client without SQL
       admission and an admitted client without listener access were both
-      refused. No build or live database access.
+      refused. The host dependency preserved SSH settings and rejected a missing
+      grant or extra client field. No build or live database access.
 - [x] Offline graph and inventory tests, CLI Clippy and workspace rustfmt
       passed. The same in-memory graph covered downstream impact and partial
       reports: an unconfirmed change blocked a typed consumer transitively;

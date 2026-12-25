@@ -96,7 +96,8 @@ library, package names and consumer checkout contract stable.
   or stale inputs.
 - Resolve PostgreSQL clients from the allocation's registry and the original
   service names, before HBA combines sources sharing an address. Ownership and
-  cluster-wide access do not grant application admission.
+  cluster-wide access do not grant application admission. Keep the deployment
+  target's `connect` grant separate from those service checks.
 - Keep a public CNAME exclusive across parent and delegated zones. Pair HTTPS
   and DNS claims only for a same-domain gateway; preserve explicit aliases. Host
   gateways use activation dependencies, not synthetic Terraform outputs. Resolve

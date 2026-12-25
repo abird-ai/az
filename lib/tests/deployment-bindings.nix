@@ -364,15 +364,18 @@
   routed = fold (viaListener "edge") platform;
   hostGraph = (fold viaProxy platform).deployment;
   changeRoute = fields: pkgs.lib.recursiveUpdate viaProxy {targets.edge.bindings.site = fields;};
+  storeHost = {
+    type = "nixos";
+    configuration = "store";
+    connection.host = "store";
+  };
   # The backup consumer needs the registry's authorized endpoint and the
   # bucket grant. Neither changes the host connection or exports credentials.
   backup = granted: {serviceRegistry}:
     override {
       store = {
-        type = "nixos";
+        inherit (storeHost) type configuration connection;
         provider = "garage";
-        configuration = "store";
-        connection.host = "store";
         provides.archive = {
           kind = "bucket";
           s3 = {
@@ -427,6 +430,34 @@
       database = "reporting";
       role = "reader";
     };
+  withReports = grants:
+    override {
+      store = {
+        inherit (storeHost) type configuration connection;
+        provider = "data";
+        provides.reporting = {
+          kind = "postgres";
+          operations.connect = grants;
+        };
+      };
+      proxy =
+        proxy
+        // {
+          bindings.reports = {
+            kind = "postgres";
+            resource = "reporting";
+            provider = "data";
+            operation = "connect";
+          };
+        };
+    };
+  reportGrant."production/proxy" = {
+    identity = "manual";
+    policy = "reports";
+    postgres = reader "manual";
+  };
+  reports = fold (withReports reportGrant) platform;
+  app = reports.deployment.stacks.production.targets.proxy;
   # A tool registration grants only the operation explicitly selected.
   tools = operation:
     (override {
@@ -583,13 +614,17 @@ in
   == "s3:http://10.10.1.40:3900/controller-backups/controller-prod";
   assert archived.deployment.stacks.production.targets.proxy.connection == proxy.connection;
   assert rejects (backup ["list" "get" "put"]) platform;
-  assert reader "manual"
+  assert reports.deployment.inspectionOnly && app.requires == ["production/store"];
+  assert app.connection == proxy.connection && !(app ? inputs);
+  assert reports.deploymentBindings."production/proxy".reports.postgres
   == {
     host = "10.10.1.40";
     port = 5432;
     database = "reporting";
     role = "reader";
   };
+  assert rejects (withReports {}) platform;
+  assert rejects (withReports (pkgs.lib.recursiveUpdate reportGrant {"production/proxy".postgres.url = "unexpected";})) platform;
   assert !(builtins.tryEval (reader "backup")).success;
   assert !(builtins.tryEval (reader "edge")).success;
     pkgs.runCommand "deployment-bindings" {nativeBuildInputs = [cli pkgs.jq];} ''

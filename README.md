@@ -841,6 +841,47 @@ prefix for the bucket root. The exported graph records the host dependency, not
 S3 client settings or credentials. The application still owns its runtime
 secrets, repository identity, retention and restore verification.
 
+### Bind a PostgreSQL database to an application host
+
+For two NixOS targets, use the
+[managed allocation](lib/services/postgres/README.md#resolve-a-client-connection)
+to supply the client settings for a `connect` grant:
+
+```nix
+{
+  store.provider = "data";
+  store.provides.reporting = {
+    kind = "postgres";
+    operations.connect."production/proxy" = {
+      identity = "grafana";
+      policy = "reports";
+      postgres = allocation.clientForService {
+        client = "grafana";
+        service = "postgres";
+        portName = "sql";
+        database = "reporting";
+        role = "report_reader";
+      };
+    };
+  };
+
+  proxy.provider = "hosts";
+  proxy.bindings.reports = {
+    resource = "reporting";
+    kind = "postgres";
+    provider = "data";
+    operation = "connect";
+  };
+}
+```
+
+The allocation checks SQL and listener admission for `grafana`. The deployment
+grant names the consuming target, `production/proxy`. Inspect
+`config.deploymentBindings."production/proxy".reports.postgres` for the host,
+port, database and role. No other client fields are accepted. The inspection
+graph adds `production/store` to the proxy's prerequisites without changing SSH
+or configuring PostgreSQL.
+
 ### Derive Incus instances and fleet hosts together
 
 Use `ab.runtime.incus.helpers.projectFleet` with named targets and the existing

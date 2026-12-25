@@ -56,6 +56,12 @@
     require (builtins.isAttrs endpoint) "${context}: expected a service endpoint"
     && requireOnly ["host" "port"] endpoint context
     && require (label (endpoint.host or null) && builtins.isInt port && port >= 1 && port <= 65535) "${context}: expected a service host and port";
+  # The allocator owns SQL admission. Only its four client fields cross hosts.
+  validPostgres = context: settings: let
+    identifier = value: builtins.isString value && !builtins.hasContext value && builtins.match "[a-z_][a-z0-9_]{0,62}" value != null;
+  in
+    require (builtins.isAttrs settings && identifier (settings.database or null) && identifier (settings.role or null)) "${context}: expected a PostgreSQL database and role"
+    && validEndpoint context (removeAttrs settings ["database" "role"]);
   validVerbs = context: allowed: verbs:
     require (uniqueStrings context verbs != [] && builtins.all (verb: elem verb allowed) verbs) "${context}: missing or unsupported S3 permissions";
   validS3Grant = context: grant: let
@@ -98,8 +104,11 @@
       && validation.isDnsName (builtins.head name);
     validGrant = operation: consumer: grant: let
       context = "${id}: grant to ${consumer}";
+      postgres = host && declaration.kind == "postgres" && operation == "connect" && targetTypes.${consumer} == "nixos";
       extra =
-        if s3 != null
+        if postgres
+        then ["postgres"]
+        else if s3 != null
         then ["endpoint" "scheme" "prefix" "verbs"]
         else if hostOrigin && operation == "route" && targetTypes.${consumer} == "nixos"
         then ["endpoint"]
@@ -110,6 +119,7 @@
       && requireOnly (["identity" "policy"] ++ extra) grant context
       && (s3 == null && !(grant ? endpoint) || validEndpoint context (grant.endpoint or null))
       && (s3 == null || validS3Grant context grant)
+      && (!postgres || validPostgres context (grant.postgres or null))
       && require (label (grant.identity or null) && label (grant.policy or null)) "${id}: ${consumer} needs identity and policy references";
     validOperation = operation: let
       grants = operations.${operation};
@@ -206,7 +216,7 @@
       require (host && kind == "host-address" && operation == "resolve" && source.output != null) "${context}: expected a managed connection.host address"
       && require (!(target.connection or {} ? host)) "${context}: binding shadows a connection host"
     else
-      require (!host || objectStore || hostRoute) "${context}: unsupported NixOS binding"
+      require (!host || objectStore || hostRoute || grant ? postgres) "${context}: unsupported NixOS binding"
       && require (!(target.inputs or {} ? ${input})) "${context}: binding shadows an input";
       {
         inherit kind operation;
@@ -223,6 +233,8 @@
       // (
         if hostRoute && grant ? endpoint
         then {inherit (grant) endpoint;}
+        else if grant ? postgres
+        then {inherit (grant) postgres;}
         else if !objectStore
         then {}
         else {

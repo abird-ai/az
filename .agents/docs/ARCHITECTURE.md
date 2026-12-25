@@ -164,8 +164,10 @@ checkout, not AZ.
   stay outside v1; the application supplies credentials and restore checks.
 - [PostgreSQL allocations](../../lib/services/postgres/README.md#resolve-a-client-connection)
   check the named service against both the active database role and registry
-  listener. Address-based HBA rules do not identify the application. Keep server
-  policy and credentials out of client settings.
+  listener. Address-based HBA rules do not identify the application. A separate
+  [connect grant](../../README.md#bind-a-postgresql-database-to-an-application-host)
+  binds host, port, database and role to a NixOS target. Only the host
+  dependency enters v1, never client settings, server policy or credentials.
 - [Address bindings](../../lib/repo/deployment.nix) project a granted
   `host-address` to the existing v1 `connection.host`. Switching a machine
   provider need not change the consuming NixOS identity. This is the only
