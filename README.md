@@ -1106,10 +1106,10 @@ ab.stack.fabric.access.forService {
 ```
 
 A denied caller or mismatched placement fails evaluation. Otherwise, inspect
-`source`, `destination` and the resolved `port`. Each match in `grants` names
-the `logicalEdge` and router plan `id`. An empty list means no declared match
-for that direction, port and protocol. Check `sameFabric` before looking for a
-router rule. This doesn't test reachability.
+`source`, `destination` and the admitted `endpoint`. Each match in `grants`
+names the `logicalEdge` and router plan `id`. An empty list means no declared
+match for that direction, port and protocol. Check `sameFabric` before looking
+for a router rule. This doesn't test reachability.
 
 Each custom `forwardRules` entry takes `from`, `to` and at least one nonempty
 list of `tcpPorts` or `udpPorts`. Optional `source` and `destination` addresses
@@ -1222,6 +1222,13 @@ Each target binds separately, as shown for `proxy`. The registry checks each
 `client` against `search.http` and replaces it with that caller's `endpoint`. It
 doesn't infer the caller from the target, identity or policy. To supply an
 endpoint directly, write the grant without `listenerGrants`.
+
+For fabric-backed services, add
+`requireFabricAccess = { inherit contract; protocol = "tcp"; };` inside
+`listenerGrants` to require a directional fabric grant for each caller crossing
+fabrics. Use `"udp"` for a UDP listener. Callers on the same fabric still need
+registry admission. This checks declarations, not live routing; omit the option
+for registry admission alone.
 
 Inspect `config.deploymentBindings."production/proxy".search.endpoint` for
 `host` and `port`. An IPv6 host is a bare address, for example

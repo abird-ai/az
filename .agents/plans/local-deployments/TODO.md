@@ -417,9 +417,12 @@ implementation. Continue with the next unblocked change.
 125. [x] Compose a NixOS nginx gateway from a resolved HTTPS route and an
          independently admitted registry caller. Require the same private
          listener and use the claimed public name for the vhost, Host and SNI.
-126. [ ] Let listener owners require a matching fabric grant for cross-fabric
+126. [x] Let listener owners require a matching fabric grant for cross-fabric
          clients when resolving deployment grants. Keep registry admission
          mandatory, same-fabric calls local and the existing grant shape intact.
+127. [ ] Break down multi-producer graph impact by root. Show overlap through
+         another selected producer without changing the combined consumer view
+         or treating ordering as impact.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -592,7 +595,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       the missing east attachment when narrowed. Guest coverage distinguished
       the role's reservation from both guests covered by the subnet grant.
       Service traces matched the cold role and reverse subnet grants, returned
-      no grant for UDP and rejected a denied caller.
+      no grant for UDP and rejected a denied caller. Offline listener and
+      binding evaluations passed. The opt-in check required a fabric grant only
+      across fabrics and preserved the admitted endpoint.
 - [x] Offline component and extraction evaluations passed. The Incus comparison
       distinguished a missing guest, a state change and extra declarations on
       another controller.

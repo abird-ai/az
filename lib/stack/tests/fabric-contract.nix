@@ -243,6 +243,19 @@
       inherit (split) contract;
       inherit serviceRegistry client service portName protocol;
     };
+  caller = {
+    identity = "probe";
+    policy = "private";
+  };
+  checkedGrant = client: service: portName: protocol:
+    (stackComponent.deployment.listenerGrants {
+      inherit serviceRegistry service portName;
+      requireFabricAccess = {
+        inherit (split) contract;
+        inherit protocol;
+      };
+      grants."app/probe" = caller // {inherit client;};
+    })."app/probe";
   v6Args = splitArgs // {addressBases = {inherit (splitArgs.addressBases) ipv6;};};
   v6Only = mkFabricStack v6Args;
   splitDependency = endpoint:
@@ -456,6 +469,17 @@ in
   assert (trace "web" "web" "https" "tcp").sameFabric;
   assert (trace "standby" "web" "https" "udp").grants == [];
   assert !(builtins.tryEval (trace "standby" "standby" "ssh" "tcp")).success;
+  assert checkedGrant "standby" "web" "https" "tcp"
+  == caller
+  // {
+    endpoint = {
+      host = splitApp.address;
+      port = 443;
+    };
+  };
+  assert !(builtins.tryEval (checkedGrant "standby" "web" "https" "udp")).success;
+  assert (checkedGrant "web" "web" "https" "udp").endpoint.host == splitApp.address;
+  assert !(builtins.tryEval (checkedGrant "standby" "standby" "ssh" "tcp")).success;
   assert map (edge: [edge.logicalEdge edge.sourceGuests edge.destinationGuests]) coverage
   == [
     ["admin" [] ["app"]]

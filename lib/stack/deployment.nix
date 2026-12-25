@@ -1,5 +1,8 @@
 # Project provider ownership, private listeners and public routes. No provider I/O.
-{validation}: let
+{
+  access,
+  validation,
+}: let
   inherit (validation) isDnsName toLower;
   inherit (validation.mk "invalid deployment route") require;
   hostname = domain:
@@ -119,13 +122,27 @@ in {
     service,
     portName,
     grants,
+    requireFabricAccess ? null,
   }: let
     inherit (validation.mk "invalid listener grant") require;
     resolve = target: grant: let
-      endpoint = serviceRegistry.clientEndpointForService {
+      listener = {
         inherit service portName;
         inherit (grant) client;
       };
+      checkedEndpoint = {
+        contract,
+        protocol,
+      }: let
+        trace = access.forService (listener // {inherit serviceRegistry contract protocol;});
+      in
+        assert require (trace.sameFabric || trace.grants != [])
+        "${target}: no fabric grant from ${grant.client} (${trace.source.fabric}) to ${service}.${portName} (${trace.destination.fabric}) on ${protocol}/${toString trace.port}";
+          trace.endpoint;
+      endpoint =
+        if requireFabricAccess == null
+        then serviceRegistry.clientEndpointForService listener
+        else checkedEndpoint requireFabricAccess;
     in
       assert require (builtins.isAttrs grant && validation.isNonEmptyString (grant.client or null)) "${target} needs a client service";
       assert require (!(grant ? endpoint)) "${target} cannot override the listener endpoint";

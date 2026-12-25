@@ -64,6 +64,7 @@ in rec {
     assert require (builtins.elem protocol ["tcp" "udp"]) "service access protocol must be tcp or udp";
       builtins.deepSeq [listener.port source destination] {
         inherit source destination protocol;
+        endpoint = listener;
         inherit (listener) port;
         sameFabric = source.fabric == destination.fabric;
         grants = map (edge: {inherit (edge) id logicalEdge;}) (builtins.filter covers contract.access);
