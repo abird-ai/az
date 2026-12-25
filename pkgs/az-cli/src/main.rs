@@ -18,8 +18,8 @@ use az_agent::sha256::digest_bytes;
 use az_agent::transfer::{TransferDefinition, transfer_with_excludes_progress};
 use az_cli::agent_adapter::{
     AgentInventory, JobSupersession, NativeAdapter, RenderedInventoryCommandFailure,
-    WorkflowItemAdapter, declared_data_roots, format_job_progress, instance_resource,
-    run_local_nixbot_deploy,
+    RepositoryActivation, WorkflowItemAdapter, declared_data_roots, format_job_progress,
+    instance_resource, run_local_nixbot_deploy,
 };
 use az_cli::backup_runtime::{
     ArtifactDeletionStatus, BackupArtifact, BackupPhase, BackupRecord, BackupStore,
@@ -4336,20 +4336,14 @@ fn close_transaction(
             if current_phase == MovePhase::Cutover {
                 let mut adapter = load_execution_adapter(&record.config, &execution)?;
                 adapter.bind_projection(current.clone())?;
-                if let Err(error) = adopt_repository_activation(
+                adopt_repository_activation(
                     &store,
                     &mut record,
-                    MovePhase::Cutover,
+                    ActivationAdoption::InterruptRun,
                     &current,
-                    &adapter,
-                ) {
-                    let terminal_failure =
-                        has_confirmed_job_failure(&store, &mut record, &mut adapter);
-                    if !terminal_failure {
-                        return Err(error)
-                            .context("cannot safely classify the interrupted target activation");
-                    }
-                }
+                    &mut adapter,
+                )
+                .context("cannot safely classify the interrupted target activation")?;
             }
             mark_interrupted_run_as_potential_writer(Some(&store), &mut record)?;
             record.fail_running_command_if(
@@ -4689,9 +4683,9 @@ fn close_transaction(
                 adopt_repository_activation(
                     &store,
                     &mut record,
-                    MovePhase::Cutover,
+                    ActivationAdoption::BeforeRollback,
                     &published,
-                    &adoption_adapter,
+                    &mut adoption_adapter,
                 )?;
             }
             let rollback = MoveProjector::derive_with_observation(
@@ -6915,9 +6909,9 @@ fn projected_transaction_phase(
         adopt_repository_activation(
             store,
             &mut record,
-            MovePhase::Cutover,
+            ActivationAdoption::BeforeRollback,
             &previous,
-            &adoption_adapter,
+            &mut adoption_adapter,
         )?;
     }
     let mut identity_adapter = load_execution_adapter(&record.config, &execution)?;
@@ -7804,7 +7798,13 @@ fn reconcile_projected_runtime(
         .clone()
         .context("projected reconciliation requires a current projection")?;
     adapter.bind_projection(projection.clone())?;
-    if adopt_repository_activation(store, record, desired_phase, &projection, adapter)? {
+    if adopt_repository_activation(
+        store,
+        record,
+        ActivationAdoption::Reconcile(desired_phase),
+        &projection,
+        adapter,
+    )? {
         actions = reconciliation_actions(record, desired_phase)?;
     }
     execute_projected_actions(store, record, &actions, adapter)?;
@@ -7882,20 +7882,36 @@ fn adopt_prior_cutover_activation(
         return Ok(());
     }
     adapter.bind_projection(previous.clone())?;
-    adopt_repository_activation(store, record, MovePhase::Cutover, &previous, adapter)?;
+    let adoption = adopt_repository_activation(
+        store,
+        record,
+        ActivationAdoption::BeforeRollback,
+        &previous,
+        adapter,
+    );
     adapter.bind_projection(current)?;
-    Ok(())
+    adoption.map(|_| ())
+}
+
+enum ActivationAdoption {
+    Reconcile(MovePhase),
+    BeforeRollback,
+    InterruptRun,
 }
 
 fn adopt_repository_activation(
     store: &WorkflowStore,
     record: &mut TransactionRecord,
-    desired_phase: MovePhase,
+    purpose: ActivationAdoption,
     projection: &PhaseProjection,
-    adapter: &NativeAdapter,
+    adapter: &mut NativeAdapter,
 ) -> Result<bool> {
     use az_cli::workflow_runtime::WorkflowPhase;
 
+    let desired_phase = match purpose {
+        ActivationAdoption::Reconcile(phase) => phase,
+        ActivationAdoption::BeforeRollback | ActivationAdoption::InterruptRun => MovePhase::Cutover,
+    };
     let (role, action) = match desired_phase {
         MovePhase::Cutover if record.phase != WorkflowPhase::Cutover => ("target", Action::Cutover),
         MovePhase::RolledBack if record.phase != WorkflowPhase::RolledBack => {
@@ -7903,8 +7919,34 @@ fn adopt_repository_activation(
         }
         _ => return Ok(false),
     };
-    let Some(evidence) = adapter.retained_repository_activation(role)? else {
-        return Ok(false);
+    let evidence = match adapter.retained_repository_activation(role)? {
+        RepositoryActivation::Absent => return Ok(false),
+        RepositoryActivation::Incomplete if matches!(purpose, ActivationAdoption::Reconcile(_)) => {
+            // Continue the same jobs through the normal receipt-gated path.
+            return Ok(false);
+        }
+        RepositoryActivation::Incomplete => {
+            bail!(
+                "prior target activation is partial or still in flight; reconcile cutover before rollback"
+            )
+        }
+        RepositoryActivation::Failed(ids) => {
+            // Only a confirmed failure of the interrupted jobs can take the
+            // potential-writer path. Never waive an unrelated lookup error.
+            if matches!(purpose, ActivationAdoption::InterruptRun)
+                && has_confirmed_job_failure(store, record, adapter)
+                && ids.iter().all(|id| {
+                    record.items.values().any(|child| {
+                        child.active_step.as_deref() == Some("activate-target")
+                            && child.active_job_id.as_ref() == Some(id)
+                    })
+                })
+            {
+                return Ok(false);
+            }
+            bail!("repository activation jobs {ids:?} failed and cannot be adopted")
+        }
+        RepositoryActivation::Succeeded(evidence) => evidence,
     };
     let requirement = projection
         .activation_requirement
@@ -11803,11 +11845,14 @@ mod tests {
     }
 
     fn cutover_projection() -> PhaseProjection {
-        let spec = projection_test_spec();
+        cutover_projection_for(&projection_test_spec())
+    }
+
+    fn cutover_projection_for(spec: &TransactionSpec) -> PhaseProjection {
         let config = projection_test_config();
-        let seeded = MoveProjector::derive(&spec, &config, MovePhase::Seeded, None, None).unwrap();
+        let seeded = MoveProjector::derive(spec, &config, MovePhase::Seeded, None, None).unwrap();
         let prepared = MoveProjector::derive(
-            &spec,
+            spec,
             &config,
             MovePhase::Prepared,
             Some(&seeded),
@@ -11815,7 +11860,7 @@ mod tests {
         )
         .unwrap();
         MoveProjector::derive(
-            &spec,
+            spec,
             &config,
             MovePhase::Cutover,
             Some(&prepared),
@@ -11891,6 +11936,17 @@ mod tests {
             &agent,
             r###"#!/bin/sh
 case "$*" in
+  "--json job _materialize "*)
+    printf '{"ok":true,"operation":"job_materialize","result":{"spec":{"schema_version":1,"job_id":"%s","transaction_id":"%s","resource":"%s","projection":%s,"operation":{"kind":"activate"},"expected_state":"any"}}}\n' "$5" "$7" "$9" "${11}"
+    ;;
+  "--json job show --job-id "*)
+    [ ! -e "$0.drop" ] || exit 255
+    [ -f "$0.$5" ] || exit 1
+    IFS= read -r reply < "$0.$5" && printf '%s\n' "$reply"
+    ;;
+  "--json job list")
+    IFS= read -r reply < "$0.list" && printf '%s\n' "$reply"
+    ;;
   "--json status")
     if [ -n "${TEST_DUPLICATE_DEFERRED_RESOURCE:-}" ]; then
       printf '{"ok":true,"operation":"agent_status","result":{"status_schema_version":3,"configuration_revision":"%s","deferred_resources":{"count":2,"resources":[{"resource":"%s","state":"active","transaction_id":"move--item","projection_id":"move","reason":"held","generation":1,"isolated":true},{"resource":"%s","state":"active","transaction_id":"move--item","projection_id":"move","reason":"held","generation":1,"isolated":true}]}}}\n' "$TEST_REVISION" "$TEST_DUPLICATE_DEFERRED_RESOURCE" "$TEST_DUPLICATE_DEFERRED_RESOURCE"
@@ -11953,6 +12009,115 @@ esac
                 .push(format!("TEST_DEFERRED_RESOURCE={resource}"));
         }
         (directory, config)
+    }
+
+    #[test]
+    fn prior_cutover_requires_reliable_absence_or_every_target_success() {
+        let (dir, config) = local_adoption_test_config(None);
+        let mut spec = projection_test_spec();
+        let mut second = spec.items[0].clone();
+        let MoveItem::Service { id, service, .. } = &mut second else {
+            unreachable!()
+        };
+        *id = "chat".into();
+        *service = "chat".into();
+        spec.items.push(second);
+        let cutover = cutover_projection_for(&spec);
+        let rollback = MoveProjector::derive(
+            &spec,
+            &config,
+            MovePhase::RolledBack,
+            Some(&cutover),
+            Some("cutover-revision".into()),
+        )
+        .unwrap();
+        let mut record = TransactionRecord::new(spec, dir.path().join("config.json")).unwrap();
+        record.set_projection(cutover.clone()).unwrap();
+        record.set_projection(rollback).unwrap();
+        let store = WorkflowStore::open(dir.path().join("state")).unwrap();
+        let mut adapter = NativeAdapter::from_config(config);
+        let jobs = cutover
+            .resources
+            .iter()
+            .filter(|resource| resource.role == "target")
+            .map(|resource| {
+                let ep = &resource.endpoint;
+                let job_id = ep.activation_job_id.as_ref().unwrap();
+                let job = json!({
+                    "spec": {
+                        "schema_version": 1, "job_id": job_id,
+                        "transaction_id": ep.transaction_id, "resource": ep.resource,
+                        "projection": cutover.job_binding(ep.hold_epoch.clone()),
+                        "operation": {"kind": "activate"}, "expected_state": "any"
+                    },
+                    "status": "succeeded", "attempts": 1,
+                    "accepted_at": {"seconds": 1, "nanoseconds": 0},
+                    "result": {"release": {
+                        "resource": ep.resource, "transaction_id": ep.transaction_id,
+                        "changed": true, "held": false, "services_started": true
+                    }, "services": [], "checks": []}
+                });
+                (dir.path().join(format!("agent.{job_id}")), job)
+            })
+            .collect::<Vec<_>>();
+        let write_list = |count: usize, jobs: Value| {
+            let reply =
+                json!({"ok":true,"operation":"job_list","result":{"count":count,"jobs":jobs}});
+            std::fs::write(dir.path().join("agent.list"), format!("{reply}\n")).unwrap();
+        };
+        let show = |index: usize, job: Value| {
+            let reply = json!({"ok":true,"operation":"job_status","result":job});
+            std::fs::write(&jobs[index].0, format!("{reply}\n")).unwrap();
+        };
+        let initial = serde_json::to_value(&record).unwrap();
+        write_list(1, json!([]));
+        assert!(adopt_prior_cutover_activation(&store, &mut record, &mut adapter).is_err());
+        write_list(1, json!([jobs[0].1]));
+        assert!(adopt_prior_cutover_activation(&store, &mut record, &mut adapter).is_err());
+        write_list(0, json!([]));
+        adopt_prior_cutover_activation(&store, &mut record, &mut adapter).unwrap();
+        let drop_path = dir.path().join("agent.drop");
+        std::fs::write(&drop_path, "").unwrap();
+        assert!(adopt_prior_cutover_activation(&store, &mut record, &mut adapter).is_err());
+        std::fs::remove_file(drop_path).unwrap();
+
+        // First job absent; the second may already be writing.
+        write_list(1, json!([jobs[1].1]));
+        for status in ["running", "succeeded"] {
+            let mut job = jobs[1].1.clone();
+            job["status"] = json!(status);
+            show(1, job);
+            let err =
+                adopt_prior_cutover_activation(&store, &mut record, &mut adapter).unwrap_err();
+            assert!(
+                err.to_string().contains("partial or still in flight"),
+                "{err}"
+            );
+            adapter.bind_projection(cutover.clone()).unwrap();
+            assert!(
+                !adopt_repository_activation(
+                    &store,
+                    &mut record,
+                    ActivationAdoption::Reconcile(MovePhase::Cutover),
+                    &cutover,
+                    &mut adapter
+                )
+                .unwrap()
+            );
+        }
+        show(0, json!({"status":"private-invalid-response"}));
+        let error = adopt_prior_cutover_activation(&store, &mut record, &mut adapter).unwrap_err();
+        assert!(!format!("{error:#}").contains("private-invalid-response"));
+        let mut invalid = jobs[0].1.clone();
+        invalid["result"]["release"]["held"] = json!(true);
+        show(0, invalid);
+        assert!(adopt_prior_cutover_activation(&store, &mut record, &mut adapter).is_err());
+        assert_eq!(serde_json::to_value(&record).unwrap(), initial);
+
+        show(0, jobs[0].1.clone());
+        adopt_prior_cutover_activation(&store, &mut record, &mut adapter).unwrap();
+        assert_eq!(record.activation_authorizations.len(), 1);
+        assert!(record.items.values().all(|child| child.target_ever_started));
     }
 
     #[test]

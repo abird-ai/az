@@ -377,9 +377,14 @@ projection, hold epoch, local resource allowlist, and unrelated holds.
 Run activates and verifies the target before applying the allowlisted route
 profile. Manager-brokered rollback from an activated target holds the target,
 reverse-copies and verifies data, persists a rollback receipt, and only then
-activates the source and restores its route. Before deriving that compensation,
-the manager adopts an exact deployment-first cutover job so a target start is
-not lost. The inactive endpoint remains held after run or rollback. Projected
+activates the source and restores its route. Before deriving compensation, the
+manager checks every projected target. Only matching successes for all targets
+can be adopted. A missing job needs confirmation from a complete agent job list.
+An unreadable, partial or in-flight cutover blocks rollback. Restore agent
+access or reconcile the cutover before retrying. In the same direction, missing
+or unfinished jobs still follow the normal receipt checks.
+
+The inactive endpoint remains held after run or rollback. Projected
 `transaction close` persists canonical placement and a deployed closeout
 reconciler, so an older controller cannot release the final safety hold. The
 exact closeout revision must then be deployed to the source, target, effect

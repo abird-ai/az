@@ -56,6 +56,10 @@ library, package names and consumer checkout contract stable.
 
 ## Decisions
 
+- Keep the agent protocol. On a failed job lookup, confirm absence by ID in the
+  complete job list, not by matching error text. Check every target before
+  changing direction. Never adopt a subset or let a failed job excuse an
+  unreadable one.
 - Accept retained service stop evidence only from a successful status job that
   required inactive services. Keep weaker historical observations inspectable
   without granting them activation authority.

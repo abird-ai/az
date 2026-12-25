@@ -92,9 +92,12 @@ implementation. Continue with the next unblocked change.
 17. [x] Require retained stopped-writer evidence to prove the requested inactive
         state. A successful status job with no expectation or an active
         expectation must not authorize activation.
-18. [ ] Distinguish absent repository activation from unreadable or in-flight
+18. [x] Distinguish absent repository activation from unreadable or in-flight
         evidence when reconciling a prior cutover before rollback. Do not let
         one missing job hide another target that may have started.
+19. [ ] Preserve rollback progress when rechecking a deployment-first cutover.
+        Prior target evidence must not reset a pending rollback job, rewind a
+        completed rollback or erase the retained failure on resume.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -121,6 +124,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
+- [x] Prior cutover: 45 focused offline tests, CLI Clippy and workspace rustfmt
+      passed. With two synthetic targets, one absent job could not hide a
+      running or successful peer. Transport loss, an inconsistent job list, a
+      malformed reply and a held release blocked adoption without changing the
+      journal. All-absent, same-direction resume and full success passed.
 - [x] Retained stops: 39 focused offline tests passed. With the same successful
       job and inactive result, missing, any, active and unknown expectations
       blocked rollback evidence. An inactive expectation produced a valid

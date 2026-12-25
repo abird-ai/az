@@ -250,6 +250,13 @@ pub enum JobSupersession {
     OperatorReviewed,
 }
 
+pub enum RepositoryActivation {
+    Absent,
+    Incomplete,
+    Failed(Vec<String>),
+    Succeeded(Vec<Value>),
+}
+
 pub struct NativeAdapter {
     config: AgentInventory,
     progress: ProgressReporter,
@@ -1179,9 +1186,16 @@ impl AgentInventory {
     }
 
     pub fn run_agent(&self, host_name: &str, agent_args: &[String]) -> Result<Value> {
+        ensure_success(
+            "host agent command",
+            self.agent_output(host_name, agent_args)?,
+        )
+    }
+
+    fn agent_output(&self, host_name: &str, agent_args: &[String]) -> Result<Output> {
         let host = self.operated_host(host_name)?;
         let remote_argv = agent_argv(host, agent_args);
-        let output = if host.local {
+        if host.local {
             Command::new(
                 remote_argv
                     .first()
@@ -1189,11 +1203,43 @@ impl AgentInventory {
             )
             .args(&remote_argv[1..])
             .output()
-            .with_context(|| format!("run local host agent for {host_name:?}"))?
+            .with_context(|| format!("run local host agent for {host_name:?}"))
         } else {
-            self.remote_output(host_name, &remote_argv)?
-        };
-        ensure_success("host agent command", output)
+            self.remote_output(host_name, &remote_argv)
+        }
+    }
+
+    fn activation_job(&self, host: &str, job_id: &str) -> Result<Option<Value>> {
+        let output = self.agent_output(
+            host,
+            &[
+                "--json".into(),
+                "job".into(),
+                "show".into(),
+                "--job-id".into(),
+                job_id.into(),
+            ],
+        )?;
+        // The agent exits 1 for both missing and unreadable jobs. Only a complete
+        // list can prove absence. Never use a listing to adopt a job.
+        if output.status.code() == Some(1) && output.stdout.is_empty() {
+            let list = self
+                .run_agent(host, &["--json".into(), "job".into(), "list".into()])
+                .map_err(|_| anyhow::anyhow!("cannot check activation job list on {host:?}"))?;
+            if job_list_confirms_absence(&list, job_id) {
+                return Ok(None);
+            }
+            bail!("cannot establish absence of activation job {job_id:?} on {host:?}");
+        }
+        let mut response = ensure_success("activation status", output)
+            .map_err(|_| anyhow::anyhow!("cannot read activation job {job_id:?} on {host:?}"))?;
+        if response["ok"] != true
+            || response["operation"] != "job_status"
+            || az_agent::job::JobRecord::deserialize(&response["result"]).is_err()
+        {
+            bail!("invalid activation job response for {job_id:?} on {host:?}");
+        }
+        Ok(Some(response["result"].take()))
     }
 
     pub fn run_agent_with_input(
@@ -1954,10 +2000,9 @@ impl NativeAdapter {
             .collect()
     }
 
-    /// Return exact succeeded activation jobs already materialized by the
-    /// repository desired-state reconciler. Absence is not authorization: it
-    /// merely tells the manager to follow its normal receipt-gated path.
-    pub fn retained_repository_activation(&self, role: &str) -> Result<Option<Vec<Value>>> {
+    /// Inspect all projected writers. Only a complete set of matching successes
+    /// can replace receipt-gated execution.
+    pub fn retained_repository_activation(&self, role: &str) -> Result<RepositoryActivation> {
         let projection = self
             .projection
             .as_ref()
@@ -1971,11 +2016,10 @@ impl NativeAdapter {
                     && resource.endpoint.hold_epoch.is_some()
             })
             .collect::<Vec<_>>();
-        if endpoints.is_empty() {
-            return Ok(None);
-        }
         let mut evidence = Vec::with_capacity(endpoints.len());
-        for projected in endpoints {
+        let mut in_flight = false;
+        let mut failed = Vec::new();
+        for projected in &endpoints {
             let endpoint = &projected.endpoint;
             let job_id = endpoint
                 .activation_job_id
@@ -1985,32 +2029,35 @@ impl NativeAdapter {
                 .transaction_id
                 .as_deref()
                 .context("active projected endpoint has no transaction identity")?;
-            let expected = self.materialize_profile_job_spec(
-                &endpoint.host,
-                job_id,
-                transaction_id,
-                &endpoint.resource,
-                &["--operation".to_owned(), "activate".to_owned()],
-            )?;
-            let Some(status) = self
-                .config
-                .run_agent(
+            let expected = self
+                .materialize_profile_job_spec(
                     &endpoint.host,
-                    &[
-                        "--json".to_owned(),
-                        "job".to_owned(),
-                        "show".to_owned(),
-                        "--job-id".to_owned(),
-                        job_id.to_owned(),
-                    ],
+                    job_id,
+                    transaction_id,
+                    &endpoint.resource,
+                    &["--operation".to_owned(), "activate".to_owned()],
                 )
-                .ok()
-            else {
-                return Ok(None);
+                .map_err(|_| {
+                    anyhow::anyhow!(
+                        "cannot verify activation job {job_id:?} on {:?}",
+                        endpoint.host
+                    )
+                })?;
+            let Some(job) = self.config.activation_job(&endpoint.host, job_id)? else {
+                continue;
             };
-            match checked_job_status(&endpoint.host, &status["result"], &expected)? {
+            match checked_job_status(&endpoint.host, &job, &expected)? {
                 JobStatus::Succeeded => {
-                    let result = status.pointer("/result/result").unwrap_or(&Value::Null);
+                    let result = &job["result"];
+                    let release = &result["release"];
+                    if !job["error"].is_null()
+                        || release["resource"] != endpoint.resource
+                        || release["transaction_id"] != transaction_id
+                        || release["held"] != false
+                        || release["services_started"] != true
+                    {
+                        bail!("activation job {job_id:?} has no matching successful release");
+                    }
                     evidence.push(json!({
                         "host": endpoint.host,
                         "job_id": job_id,
@@ -2018,13 +2065,23 @@ impl NativeAdapter {
                         "spec_sha256": digest_bytes(&serde_json::to_vec(&expected)?),
                     }));
                 }
-                JobStatus::Pending | JobStatus::Running => return Ok(None),
-                JobStatus::Failed => {
-                    bail!("repository activation job {job_id:?} failed and cannot be adopted")
-                }
+                JobStatus::Pending | JobStatus::Running => in_flight = true,
+                JobStatus::Failed => failed.push(job_id.to_owned()),
             }
         }
-        Ok(Some(evidence))
+        if !failed.is_empty() {
+            if in_flight {
+                bail!("repository activation has both failed and unsettled jobs");
+            }
+            return Ok(RepositoryActivation::Failed(failed));
+        }
+        if in_flight || (!evidence.is_empty() && evidence.len() != endpoints.len()) {
+            return Ok(RepositoryActivation::Incomplete);
+        }
+        if evidence.is_empty() {
+            return Ok(RepositoryActivation::Absent);
+        }
+        Ok(RepositoryActivation::Succeeded(evidence))
     }
 
     /// Break-glass completion deliberately does not manufacture run evidence.
@@ -4689,6 +4746,26 @@ fn default_connect_timeout_seconds() -> u32 {
 
 fn default_agent_poll_interval_ms() -> u64 {
     1_000
+}
+
+fn job_list_confirms_absence(list: &Value, job_id: &str) -> bool {
+    let Some(jobs) = list["result"]["jobs"].as_array() else {
+        return false;
+    };
+    if list["ok"] != true
+        || list["operation"] != "job_list"
+        || list["result"]["count"] != jobs.len()
+    {
+        return false;
+    }
+    let mut seen = BTreeSet::new();
+    jobs.iter().all(|job| {
+        let Ok(record) = az_agent::job::JobRecord::deserialize(job) else {
+            return false;
+        };
+        let id = record.spec.job_id;
+        !id.trim().is_empty() && !id.contains('\0') && id != job_id && seen.insert(id)
+    })
 }
 
 fn require_job_identity(spec: &Value, job_id: &str, transaction_id: &str) -> Result<()> {
