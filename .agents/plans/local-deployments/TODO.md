@@ -355,9 +355,12 @@ implementation. Continue with the next unblocked change.
 104. [x] Summarize the required hosts blocking a saved-status plan in text and
          JSON. Distinguish their own blockers from downstream targets waiting on
          dependencies. Preserve per-target comparisons and exit behavior.
-105. [ ] Provide an IPv6-safe S3 endpoint URL on resolved bucket bindings.
+105. [x] Provide an IPv6-safe S3 endpoint URL on resolved bucket bindings.
          Derive it from the granted scheme, host and port. Keep bucket, prefix
          and credentials out of the URL and the graph.
+106. [ ] Let backup clients require the offered S3 bucket and region together.
+         Reject a different destination under the same logical resource name
+         without changing grants, endpoints or graph selection.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -417,16 +420,17 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       policies. A public mount requirement rejected a protected mount.
       Unrequested mounts could not weaken site protection. A gateway requiring a
       listener rejected a route grant without one. Private grants kept bare IPv6
-      outside v1 and preserved SSH. Protected aliases kept the admitted port and
-      used their own domains for HTTPS. Invalid protocols, addresses, missing
-      grants and policy overrides failed. State and address resolved the Worker
-      and R2 resource names without changing the graph or reading live state.
-      Conflicts named the targets or resources. Repeating an address within one
-      resource failed; reuse in a different state passed. Direct consumers
-      included the external zone binding and all DNS aliases, not an unused
-      website grant. Claim lookup identified the edge route and the delegated
-      zone's DNS binding. Graph-only reads named both bindings on exact claim
-      and cross-zone CNAME conflicts.
+      outside v1 and preserved SSH. S3 URLs used the granted IPv4 or bracketed
+      IPv6 endpoint without changing the graph. Protected aliases kept the
+      admitted port and used their own domains for HTTPS. Invalid protocols,
+      addresses, missing grants and policy overrides failed. State and address
+      resolved the Worker and R2 resource names without changing the graph or
+      reading live state. Conflicts named the targets or resources. Repeating an
+      address within one resource failed; reuse in a different state passed.
+      Direct consumers included the external zone binding and all DNS aliases,
+      not an unused website grant. Claim lookup identified the edge route and
+      the delegated zone's DNS binding. Graph-only reads named both bindings on
+      exact claim and cross-zone CNAME conflicts.
 - [x] Offline service-client, AI projection, inference and module, extraction
       and component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. Logout kept its public redirect.

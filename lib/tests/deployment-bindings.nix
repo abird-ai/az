@@ -493,6 +493,14 @@
     };
   archived = fold (backup ["list" "get" "put" "delete"]) platform;
   archive = archived.deploymentBindings."production/proxy".archive.s3;
+  archivedV6 =
+    fold (pkgs.lib.recursiveUpdate archived.stacks.production.deployment {
+      targets.store.provides.archive.operations.backup."production/proxy" = {
+        endpoint.host = "fd42::40";
+        scheme = "https";
+      };
+    })
+    platform;
   backupWith = fields: pkgs.lib.recursiveUpdate archived.stacks.production.deployment {targets.proxy.bindings.archive = fields;};
   scopedBackup =
     fold (backupWith {
@@ -764,8 +772,10 @@ in
   assert builtins.all (host: rejects (privateAt host) {}) ["fd42::1::20" "[fd42::20]:8443" "fd42::/64"];
   assert rejects (privateSite {}) {};
   assert rejects (privateSite {"production/edge" = builtins.removeAttrs connect ["endpoint"];}) {};
-  assert "s3:${archive.scheme}://${archive.endpoint.host}:${toString archive.endpoint.port}/${archive.bucket}/${archive.prefix}"
+  assert "s3:${archive.endpointUrl}/${archive.bucket}/${archive.prefix}"
   == "s3:http://10.10.1.40:3900/controller-backups/controller-prod";
+  assert archivedV6.deployment == archived.deployment;
+  assert archivedV6.deploymentBindings."production/proxy".archive.s3.endpointUrl == "https://[fd42::40]:3900";
   assert archived.deployment.stacks.production.targets.proxy.connection == proxy.connection;
   assert rejects (backup ["list" "get" "put"]) platform;
   assert scopedBackup.deployment == archived.deployment;

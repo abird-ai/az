@@ -38,6 +38,14 @@ in {
   # ASCII case folding for component checks that run without a package set.
   toLower = builtins.replaceStrings (characters "ABCDEFGHIJKLMNOPQRSTUVWXYZ") (characters "abcdefghijklmnopqrstuvwxyz");
 
+  # Callers supply a bare host. IPv6 needs brackets in host:port.
+  hostPort = host: port: let
+    address =
+      if builtins.match ".*:.*" host != null
+      then "[${host}]"
+      else host;
+  in "${address}:${toString port}";
+
   isDnsName = value:
     builtins.isString value
     && builtins.stringLength value <= 253

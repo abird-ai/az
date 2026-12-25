@@ -870,6 +870,10 @@ The registry checks listener access. The fold checks the requested verbs and
 prefix against the grant, then exposes the path-style SigV4 client settings at
 `config.deploymentBindings."production/proxy".archive.s3`.
 
+Use `s3.endpointUrl` for the client endpoint, for example
+`http://10.10.1.40:3900` or `https://[fd42::40]:3900`. It includes the granted
+port but no bucket, prefix or credentials. `s3.endpoint.host` stays unbracketed.
+
 Set `proxy.bindings.archive.scheme = "https";` to require HTTPS. This would
 reject the HTTP grant above, not upgrade it. Omit `scheme` to accept the granted
 transport. The fold doesn't verify certificates or contact the server.

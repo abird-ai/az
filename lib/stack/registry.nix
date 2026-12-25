@@ -3,7 +3,7 @@
   mkBase,
   validation,
 }: let
-  inherit (validation) isDnsName toLower;
+  inherit (validation) hostPort isDnsName toLower;
   inherit (validation.mk "stack registry") fail mergeUniqueAttrs require requireOnly uniqueStrings;
 in rec {
   finalizeStack = import ./finalize.nix {validation = validation;};
@@ -350,12 +350,6 @@ in rec {
     trustedCidrs ? [],
   }: let
     isIpv6 = address: builtins.match ".*:.*" address != null;
-    upstream = address: port: let
-      host =
-        if isIpv6 address
-        then "[${address}]"
-        else address;
-    in "${host}:${toString port}";
     cidrsByFamily = cidrs: {
       ipv4 = builtins.filter (cidr: !isIpv6 cidr) cidrs;
       ipv6 = builtins.filter isIpv6 cidrs;
@@ -537,7 +531,7 @@ in rec {
               )
         )
         endpointGroups;
-      upstreamFor = role: port: upstream (serviceRegistry.addressFor role) port;
+      upstreamFor = role: port: hostPort (serviceRegistry.addressFor role) port;
       upstreamsFor = role: port: [(serviceRegistry.upstreamFor role port)];
       serviceFor = service: serviceRegistry.services.${service};
       roleForService = service: (serviceRegistry.serviceFor service).role;
@@ -588,12 +582,12 @@ in rec {
         };
       portSpecFor = service: portName: (serviceRegistry.serviceFor service).ports.${portName};
       portFor = service: portName: (serviceRegistry.portSpecFor service portName).port;
-      upstreamForService = service: portName: upstream (serviceRegistry.ipForService service) (serviceRegistry.portFor service portName);
+      upstreamForService = service: portName: hostPort (serviceRegistry.ipForService service) (serviceRegistry.portFor service portName);
       upstreamsForService = service: portName: [(serviceRegistry.upstreamForService service portName)];
       upstreamForClient = args: let
         endpoint = serviceRegistry.clientEndpointForService args;
       in
-        upstream endpoint.host endpoint.port;
+        hostPort endpoint.host endpoint.port;
       # Private URLs follow the service placement and named host port.
       urlPrivateFor = scheme: service: portName: "${scheme}://${serviceRegistry.upstreamForService service portName}";
       urlPrivateForClient = scheme: args: "${scheme}://${serviceRegistry.upstreamForClient args}";

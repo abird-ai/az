@@ -344,6 +344,7 @@
             // {
               inherit (binding) verbs;
               inherit (grant) endpoint scheme;
+              endpointUrl = "${grant.scheme}://${validation.hostPort grant.endpoint.host grant.endpoint.port}";
               prefix = binding.prefix or grant.prefix;
               addressingStyle = "path";
               auth = "sigv4";
