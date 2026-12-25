@@ -441,9 +441,12 @@ implementation. Continue with the next unblocked change.
 133. [x] Show which saved NixOS generation differences affect each selected root
          in flake previews. Distinguish changes from profile drift and keep both
          separate from blockers and execution authority.
-134. [ ] Compare PostgreSQL listener admission with provisioned database roles
+134. [x] Compare PostgreSQL listener admission with provisioned database roles
          by caller. Preserve service names across shared addresses without
          changing client grants, HBA or server policy.
+135. [ ] Show which verbs a bound S3 grant offers beyond those requested by the
+         consumer. Combine all bindings for the same resource, operation and
+         consumer without widening permissions or inferring live use.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -470,13 +473,12 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
-- [x] PostgreSQL compiler and deployment binding assertions passed in offline
-      Nix evaluation, with formatting and lint. A co-located client without SQL
-      admission and an admitted client without listener access were both
-      refused. One allocation resolved reader and archiver grants and rejected
-      listener overrides. A matching database and role requirement preserved the
-      graph and SSH settings. Wrong roles, wrong databases, missing grants and
-      extra client fields failed. No build or live database access.
+- [x] Offline PostgreSQL compiler, deployment binding, component and extraction
+      evaluations and Nix lint passed. Listener review kept co-located reader
+      and archiver roles distinct and showed SQL-only and listener-only callers.
+      Client lookup still required both admissions. Listener overrides, wrong
+      databases or roles, missing grants and extra client fields failed. No
+      build or live database access.
 - [x] Offline graph tests, CLI Clippy and rustfmt passed. Conflicts named both
       owners without state identities. Details showed scoped imports and tied
       wave setters (`hard` vs `after`), not earlier prerequisites. Cycle reports

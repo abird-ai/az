@@ -958,6 +958,27 @@ in
   assert rejects (reportsFor "other" "reader") platform;
   assert rejects (withReports {}) platform;
   assert rejects (withReports (pkgs.lib.recursiveUpdate reportGrant {"production/proxy".postgres.url = "unexpected";})) platform;
+  assert allocation.listenerAccess
+  == {
+    manual = {
+      listenerAllowed = true;
+      databases.reporting = ["reader"];
+    };
+    backup = {
+      listenerAllowed = true;
+      databases.reporting = ["archiver"];
+    };
+    edge = {
+      listenerAllowed = false;
+      databases.reporting = ["reader"];
+    };
+  };
+  assert (postgres.allocate (reporting
+    // {
+      listener = sql;
+      declarations = [];
+    })).listenerAccess.manual.databases
+  == {};
   assert (postgres.allocate reporting).clientForService (reader "manual" // sql) == reportGrant."production/proxy".postgres;
   assert reportGrant."platform/data".postgres.role == "archiver";
   assert rejects (withReports (reportGrants {role = "reader";})) platform;

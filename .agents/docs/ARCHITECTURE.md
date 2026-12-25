@@ -326,7 +326,9 @@ checkout, not AZ.
 - [PostgreSQL allocations](../../lib/services/postgres/README.md#resolve-a-client-connection)
   check the named service against both the active database role and registry
   listener. An owner-bound listener limits client lookups without changing
-  server policy. Address-based HBA rules do not identify the application. A
+  server policy. `allocation.listenerAccess` joins the listener's callers with
+  the original service names on active database connections. Neither side
+  implies the other. Address-based HBA rules do not identify the application. A
   separate
   [connect grant](../../README.md#bind-a-postgresql-database-to-an-application-host)
   binds host, port, database and role to a NixOS target.

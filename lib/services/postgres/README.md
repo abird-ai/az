@@ -63,6 +63,13 @@ A caller cannot substitute another service or port, even if that listener admits
 it. Without `listener`, pass both `service` and `portName` to each
 `clientForService` call.
 
+With a bound listener, inspect `allocation.listenerAccess` by service name. For
+example, `grafana.listenerAllowed` reports registry admission and
+`grafana.databases.reporting` lists its declared roles in that database. A
+service can have roles but no listener access, or listener access with an empty
+`databases` map. Shared addresses don't merge services. The view excludes
+unprovisioned databases, cluster-wide connections and credentials.
+
 Keep `allocation.policy` with the cluster administrator. It is the same server
 policy returned by `compile`, suitable for `mkReconciler`.
 

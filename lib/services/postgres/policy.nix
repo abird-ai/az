@@ -104,6 +104,22 @@
   active = lib.filterAttrs (_: db: db.provision) normalized;
   activeRoles = lib.unique (lib.concatMap dbRoles (builtins.attrValues active));
   connections = lib.concatMap (db: map (c: c // {database = db;}) (builtins.attrValues active.${db}.connections)) (builtins.attrNames active);
+  # Keep service identity before HBA deduplicates co-located addresses.
+  sourcesFor = database: role: databases.${database}.connections.${role}.from.services;
+  listenerAccess = let
+    allowed = lib.genAttrs (registry.allowedClientsFor listener.service listener.portName) (_: []);
+    byClient = builtins.groupBy (entry: entry.client) (lib.concatMap (c:
+      map (client: {
+        inherit client;
+        inherit (c) database role;
+      }) (sourcesFor c.database c.role))
+    connections);
+  in
+    builtins.mapAttrs (client: entries: {
+      listenerAllowed = allowed ? ${client};
+      databases = builtins.mapAttrs (_: builtins.catAttrs "role") (builtins.groupBy (entry: entry.database) entries);
+    }) (allowed // byClient);
+
   globals = lib.mapAttrsToList (role: raw: let
     spec = fields "cluster connection ${role}" ["databases" "from" "auth"] raw;
     targets = spec.databases;
@@ -172,8 +188,6 @@ in
         ident = lib.concatStringsSep "\n" (lib.unique (lib.concatMap (r: r.ident) rendered));
       };
 
-      # HBA collapses co-located services to one address. Check the declared
-      # caller before resolving its separate network admission.
       clientForService = {
         client,
         service ? listener.service or null,
@@ -183,7 +197,7 @@ in
       }: let
         endpoint = registry.clientEndpointForService {inherit client service portName;};
       in
-        assert require (active ? ${database}.connections.${role} && builtins.elem client databases.${database}.connections.${role}.from.services) "${client} has no managed connection to ${database} as ${role}";
+        assert require (active ? ${database}.connections.${role} && builtins.elem client (sourcesFor database role)) "${client} has no managed connection to ${database} as ${role}";
         assert require (lib.all (value: builtins.isString value && value != "") [service portName]) "client lookup needs a service and port name";
         assert require (listener == null || listener == {inherit service portName;}) "client lookup conflicts with the allocation listener";
           builtins.seq endpoint {
@@ -191,3 +205,4 @@ in
             inherit (endpoint) host port;
           };
     }
+    // lib.optionalAttrs (listener != null) {inherit listenerAccess;}
