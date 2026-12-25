@@ -12,10 +12,13 @@
   grant. On ordering failure, follow unresolved predecessors to the first
   repeat. Report that cycle separately from the full blocked set.
 - [Graph commands](../../pkgs/az-cli/src/fleet/graph/commands.rs) expose the
-  selection. `graph --details` and `plan --flake DIR --details` share the same
-  projection, including unplanned roots in mixed previews. Both use the scoped
-  service and resource names from `bindings` and show declared output types and
-  the Terraform readiness output name, not values. Keep these separate from the
+  selection. Only `graph --provider` expands exact provider labels to roots
+  across stacks. Match targets directly, not through bindings. Reject unknown
+  labels, mixed selectors and grants.
+- `graph --details` and `plan --flake DIR --details` share the same projection,
+  including unplanned roots in mixed previews. Both use the scoped service and
+  resource names from `bindings` and show declared output types and the
+  Terraform readiness output name, not values. Keep these separate from the
   selected Nix package output. Details reuse the ordering pass's one-based
   waves. `wave_set_by` names direct predecessors in the preceding wave, with
   hard dependencies taking precedence over `after`. Inspection and execution

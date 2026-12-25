@@ -547,8 +547,14 @@ inputs.zone = { from = "platform/dns", output = "zone" }
 
 - Without stacks use `[targets.NAME]` and plain IDs. Stack-local references stay
   local. Use `stack/name` for imports, project roots and CLI selection. `graph`
-  uses project roots unless given one `--stack`, repeatable `--target` IDs or
-  binding selectors. Missing roots never select everything.
+  uses project roots unless given one `--stack`, repeatable `--target` IDs,
+  binding selectors or provider labels. Missing roots never select everything.
+- `az fleet graph --provider edge --impact` traces consumers of every target
+  declaring `provider = "edge"` across all stacks, even targets without service
+  or resource bindings. Here the only matching root is `production/site`. Repeat
+  `--provider` to combine labels. Each must match exactly. Use with `--details`,
+  `--why` or `--impact`, not other root selectors or `--allow`. This is a
+  graph-only label lookup, not a provider query or execution grant.
 - Repeat or combine `--service` and `--resource` with exact scoped names. Every
   name must match its kind. Don't mix these with `--target`, `--stack` or
   `--host`. Here `--service production/website --resource production/worker`

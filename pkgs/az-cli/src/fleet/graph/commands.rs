@@ -53,6 +53,24 @@ struct Binding<'a> {
 }
 
 impl DeploymentSpec {
+    // Providers label whole targets, including those without any bindings.
+    fn provider_targets(&self, providers: &[String]) -> Result<Vec<String>> {
+        let mut labels: BTreeMap<_, _> = providers.iter().map(|label| (label, false)).collect();
+        let mut targets = Vec::new();
+        for (id, target) in &self.targets {
+            if let Some(label) = &target.provider
+                && let Some(found) = labels.get_mut(label)
+            {
+                *found = true;
+                targets.push(id.clone());
+            }
+        }
+        if let Some((label, _)) = labels.into_iter().find(|(_, found)| !found) {
+            bail!("unknown provider label {label}");
+        }
+        Ok(targets)
+    }
+
     fn bindings(&self) -> impl Iterator<Item = Binding<'_>> {
         self.targets.iter().flat_map(|(id, target)| {
             [
@@ -134,6 +152,9 @@ enum Inspection {
     Bindings(Input),
     /// Explain dependencies in order without evaluating providers or applying changes.
     Graph {
+        /// Inspect every target with this exact provider label across stacks. Repeat for more labels.
+        #[arg(long, value_name = "LABEL", conflicts_with_all = ["allow", "stack", "target", "resource", "service"])]
+        provider: Vec<String>,
         /// Explain which roots selected this exact target and through which dependencies.
         #[arg(long, value_name = "ID", group = "trace", conflicts_with_all = ["allow", "impact", "details"])]
         why: Option<String>,
@@ -419,13 +440,18 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
         Inspection::Graph {
             input,
             mut roots,
+            provider,
             why,
             impact,
             from_output,
             details,
         } => {
             let spec = input.load(nix)?;
-            roots.resolve(&spec)?;
+            if provider.is_empty() {
+                roots.resolve(&spec)?;
+            } else {
+                roots.target = spec.provider_targets(&provider)?;
+            }
             let mut graph = spec.graph(&roots.target, roots.stack.as_deref(), &roots.allow)?;
             let outputs = from_output.iter().map(String::as_str).collect();
             if let Some(id) = why {
@@ -804,6 +830,53 @@ mod tests {
         assert_eq!(graph.targets.len(), 4);
         assert!(select("production/website").is_err());
         assert!(select("manual").is_err());
+    }
+
+    #[test]
+    fn provider_labels_select_across_stacks_without_requiring_bindings() {
+        let mut spec = scoped_spec();
+        spec.targets.get_mut("production/worker").unwrap().provider = Some("edge".into());
+        spec.targets.get_mut("production/docs").unwrap().provider = Some("packages".into());
+        let Inspection::Graph { provider, .. } = Inspection::try_parse_from([
+            "fleet",
+            "graph",
+            "--impact",
+            "--provider",
+            "edge",
+            "--provider",
+            "packages",
+            "--provider",
+            "edge",
+        ])
+        .unwrap() else {
+            unreachable!()
+        };
+        let owners = spec.provider_targets(&provider).unwrap();
+        assert_eq!(
+            owners,
+            ["platform/edge", "production/docs", "production/worker"]
+        );
+        let graph = spec.graph(&owners, None, &[]).unwrap();
+        let impact = spec.impact(graph.roots, [].into()).unwrap();
+        assert_eq!(
+            json!(impact.consumers),
+            json!({"production/www": ["platform/edge"]})
+        );
+        assert!(
+            spec.provider_targets(&["edge".into(), "missing".into()])
+                .is_err()
+        );
+        assert!(
+            Inspection::try_parse_from([
+                "fleet",
+                "graph",
+                "--provider",
+                "edge",
+                "--allow",
+                "apply:platform/edge"
+            ])
+            .is_err_and(|e| e.kind() == clap::error::ErrorKind::ArgumentConflict)
+        );
     }
 
     #[test]

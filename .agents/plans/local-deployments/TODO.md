@@ -486,9 +486,12 @@ implementation. Continue with the next unblocked change.
 148. [x] Plan named calls across several Incus routers on one fabric contract.
          Project narrow forwarding rules only for unambiguous crossings. Report
          missing or competing attachments without choosing a live route.
-149. [ ] Inspect all targets declaring a provider label across stacks. Support
+149. [x] Inspect all targets declaring a provider label across stacks. Support
          repeatable exact labels in `graph` and its traces only, without grants
          or execution changes.
+150. [ ] Compose nginx redirect vhosts from normalized HTTP declarations.
+         Resolve the destination service's public HTTPS name and path, preserve
+         status and query strings, and keep private listeners out of redirects.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -532,8 +535,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       root without blocking it or including an ordering-only root. Cold plans
       and stopped runs traced blockers through dependencies, not ordering or
       unrelated skipped work. Synthetic Nix evaluation accepted default and
-      named outputs but rejected foreign or switched paths. No package build,
-      CLI or provider invocation.
+      named outputs but rejected foreign or switched paths. Provider selection
+      included unbound targets across stacks and rejected unknown labels and
+      grants. No package build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
       matching bucket grant requirement preserved the graph; either a different
       identity or policy failed. Routing and DNS rejected mismatched grants
