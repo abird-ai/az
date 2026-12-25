@@ -2625,13 +2625,14 @@ mod tests {
         crate::test_support::write_executable(
             &agent,
             r#"#!/bin/sh
-printf '%s\n' '{"ok":true,"result":{"status":"failed","outcome_unconfirmed":true,"spec":{"job_id":"move-refresh--chat-rollback-deploy-rollback"}}}'
+printf '%s\n' '{"ok":true,"result":{"status":"failed","outcome_unconfirmed":true,"spec":{"job_id":"move-refresh--chat-rollback-deploy-rollback","transaction_id":"move-refresh--chat"}}}'
 "#,
         )
         .unwrap();
         let mut adapter = NativeAdapter::from_config(serde_json::from_value(serde_json::json!({
             "schema_version": 1,
             "ssh": {"program": "/bin/false"},
+            "operation_routes": {"deploy-rollback": {"executor": "manager"}},
             "hosts": {"manager": {"local": true, "address": "localhost", "agent_program": agent, "agent_prefix": []}}
         })).unwrap());
         let error = supersede_failed_workflow_jobs(
@@ -2654,6 +2655,45 @@ printf '%s\n' '{"ok":true,"result":{"status":"failed","outcome_unconfirmed":true
             replacements[0].1,
             format!("{}-attempt-1", replacements[0].0)
         );
+    }
+
+    #[test]
+    fn reverse_transfer_recovery_requires_the_broker_and_exact_child_attempt() {
+        let state = TempDir::new().unwrap();
+        let agent = state.path().join("broker-agent");
+        crate::test_support::write_executable(
+            &agent,
+            r#"#!/bin/sh
+printf '%s\n' '{"ok":true,"result":{"status":"failed","spec":{"job_id":"copy","transaction_id":"move-back--chat"}}}'
+"#,
+        )
+        .unwrap();
+        let mut adapter = NativeAdapter::from_config(serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "ssh": {"program": "/bin/false"},
+            "transfer_broker": "broker",
+            "hosts": {"broker": {"local": true, "address": "localhost", "agent_program": agent, "agent_prefix": []}}
+        })).unwrap());
+        let item = service("chat", "zulip", "source", "target");
+        let mut child =
+            item_transaction("move-back", &item, Path::new("/tmp/config.json")).unwrap();
+        child.pending_action = Some(Action::Rollback);
+        child.active_step = Some("reverse-transfer".to_owned());
+        child.active_job_id = Some("copy".to_owned());
+        let item_adapter = WorkflowItemAdapter::new(&mut adapter, &item);
+        assert_eq!(
+            item_adapter.active_job_status(&child).unwrap(),
+            ("broker".to_owned(), "copy".to_owned(), "failed".to_owned()),
+        );
+
+        child.active_job_id = Some("copy-attempt-1".to_owned());
+        let error = item_adapter
+            .assert_active_job_failed(&child, JobSupersession::OperatorReviewed)
+            .unwrap_err();
+        assert!(error.to_string().contains("mismatched job or transaction"));
+        child.active_job_id = Some("copy".to_owned());
+        child.id = "other--chat".to_owned();
+        assert!(item_adapter.active_job_status(&child).is_err());
     }
 
     #[test]

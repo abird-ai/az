@@ -42,7 +42,10 @@
   command after dispatch can mean a lost reply or a partially changed fleet.
   Block retry and automatic supersession. Even a configured retry projection
   needs operator review of the target before
-  `transaction resume --supersede-failed-job`.
+  `transaction resume --supersede-failed-job`. The
+  [manager](../../pkgs/az-cli/src/agent_adapter.rs) checks the job and child
+  transaction IDs on the executor. Broker transfers use the broker host, never
+  the display label or a guessed endpoint.
 - [Local data jobs](../../pkgs/az-agent/src/cli.rs) derive the root plan,
   exclusions and transfers together at materialization and revalidate them from
   the current declaration. Quiesced backup, restore and wipe share the state

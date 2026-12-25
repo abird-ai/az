@@ -18,6 +18,12 @@ library, package names and consumer checkout contract stable.
   require target inspection before explicit supersession. Revisit automatic
   adoption only when target receipts can prove the result for that job. Resolve
   open interruptions before downgrading to workers that ignore the marker.
+- Match a failure to the job and child transaction on the actual executor.
+  Operator review can resolve uncertainty, not an identity mismatch. Never infer
+  failure of a compound instance step from just one sub-job.
+- Scope reviewed retries to the published action. Retry a failed rollback under
+  its existing intent, not as permission to publish or finish closeout. Keep
+  unprojected and already deployed closeouts on their normal recovery path.
 - Preserve the standard activation lock across hosts. A custom controller lock
   adds a recovery guard, not a new remote path. Revisit only if the fleet needs
   a coordinated lock migration.

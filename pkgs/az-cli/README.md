@@ -165,9 +165,10 @@ prepared or target_active --close--> closing_complete|closing_rollback
 
 Each command snapshots an ordered, versioned step plan in the transaction
 journal. Completed steps are adopted, ambiguous jobs are reconciled by exact ID,
-and explicitly repeating `run` automatically gives terminal failed jobs durable
-successor attempt IDs. `transaction resume` is a generic recovery convenience;
-commands reconcile their own incomplete executions.
+and explicitly repeating `run` gives confirmed terminal failures durable
+successor attempt IDs. Unconfirmed deployment outcomes require review.
+`transaction resume` is a generic recovery convenience; commands reconcile their
+own incomplete executions.
 
 Mutating workflow commands execute by default. Use `--dry` (alias `--dry-run`)
 to validate without writing the journal or changing hosts. For fleet inspection
@@ -1456,9 +1457,11 @@ transaction it refreshes and validates the already-published projection, then
 converges only the missing actions up to that desired phase. A current record
 without a projection is an incomplete registration and cannot be resumed. If
 controller or repository policy intentionally changes after a job has terminally
-failed, add `--supersede-failed-job`. The manager proves the old host-agent job
-is `failed`, preserves its record, and assigns the same logical step a new
-attempt ID; it refuses to supersede a pending or running job.
+failed, add `--supersede-failed-job`. The manager checks the exact job and child
+transaction IDs on the executor, preserves the failed record and assigns the
+same step a new attempt ID. For a transfer, inspect the configured broker, not
+the source or destination. A pending, running or mismatched job cannot be
+superseded. Nor can a compound Incus step be replaced based on one sub-job.
 
 If a deployment command fails after dispatch or the worker restarts during the
 switch, `job show` reports an unconfirmed outcome. Inspect the target and

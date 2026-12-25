@@ -72,6 +72,11 @@ implementation. Continue with the next unblocked change.
 10. [x] Follow the declared member or reservation to its unique Incus target.
         Keep ambiguous placement explicit and reject shared addresses even when
         the other address family differs.
+11. [x] Resolve the executor of a failed step independently of its progress
+        label. Check the job and child transaction before replacing an attempt.
+12. [ ] Bind reviewed retry to the pending projected action before changing job
+        generations. Cover rollback during close. Reject an inapplicable retry
+        instead of continuing unrelated publication or finalization.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -98,6 +103,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
+- [x] CLI tests, Clippy, controller, publication and rustfmt passed. Reverse
+      transfer recovery reached the configured broker. Stale job and child IDs
+      were rejected. A matching unconfirmed job still required operator review.
 - [x] Fabric contract, service endpoints, stack assembly, component boundaries
       and external stack and runtime passed. The same guest declaration followed
       a role from the base fabric to another manager. A mirrored attachment

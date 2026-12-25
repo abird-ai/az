@@ -2615,7 +2615,7 @@ impl NativeAdapter {
             .pointer_mut("/result/job")
             .map(Value::take)
             .context("agent job submission has no job record")?;
-        require_confirmed_outcome(host, &job)?;
+        check_job_outcome(host, &job, JobSupersession::ConfirmedOnly)?;
         Ok(job)
     }
 
@@ -2731,7 +2731,7 @@ impl NativeAdapter {
                 last_progress = Some(progress.clone());
                 last_report = Instant::now();
             }
-            require_confirmed_outcome(host, &value["result"])?;
+            check_job_outcome(host, &value["result"], JobSupersession::ConfirmedOnly)?;
             let status = value
                 .pointer("/result/status")
                 .and_then(Value::as_str)
@@ -3424,32 +3424,18 @@ impl<'a> WorkflowItemAdapter<'a> {
                     })
                     .collect::<Result<Vec<_>>>()?
             }
-            _ => {
-                let broker = self
-                    .native
-                    .config
-                    .transfer_broker
-                    .clone()
-                    .context("manager inventory has no transfer_broker")?;
-                operations
-                    .iter()
-                    .map(|operation| {
-                        let host = match *operation {
-                            "hold-source" | "assert-source-stopped" => transaction.source.clone(),
-                            "hold-target" | "assert-target-stopped" => transaction.target.clone(),
-                            "verify-final" | "verify-reverse" => broker.clone(),
-                            _ => unreachable!("fixed prepare evidence operation"),
-                        };
-                        self.retained_job_evidence(
-                            operation,
-                            host,
-                            deterministic_job_id(transaction, Action::Prepare, operation),
-                            transaction,
-                            projection,
-                        )
-                    })
-                    .collect::<Result<Vec<_>>>()?
-            }
+            _ => operations
+                .iter()
+                .map(|operation| {
+                    self.retained_job_evidence(
+                        operation,
+                        self.job_executor(operation, transaction)?,
+                        deterministic_job_id(transaction, Action::Prepare, operation),
+                        transaction,
+                        projection,
+                    )
+                })
+                .collect::<Result<Vec<_>>>()?,
         };
         Ok(json!({
             "item_id": self.item.id(),
@@ -3499,31 +3485,18 @@ impl<'a> WorkflowItemAdapter<'a> {
                     })
                     .collect::<Result<Vec<_>>>()?
             }
-            _ => {
-                let broker = self
-                    .native
-                    .config
-                    .transfer_broker
-                    .clone()
-                    .context("manager inventory has no transfer_broker")?;
-                operations
-                    .iter()
-                    .map(|operation| {
-                        let host = match *operation {
-                            "hold-target" | "assert-target-stopped" => transaction.target.clone(),
-                            "reverse-transfer" | "verify-reverse" => broker.clone(),
-                            _ => unreachable!("fixed rollback evidence operation"),
-                        };
-                        self.retained_job_evidence(
-                            operation,
-                            host,
-                            deterministic_job_id(transaction, Action::Rollback, operation),
-                            transaction,
-                            projection,
-                        )
-                    })
-                    .collect::<Result<Vec<_>>>()?
-            }
+            _ => operations
+                .iter()
+                .map(|operation| {
+                    self.retained_job_evidence(
+                        operation,
+                        self.job_executor(operation, transaction)?,
+                        deterministic_job_id(transaction, Action::Rollback, operation),
+                        transaction,
+                        projection,
+                    )
+                })
+                .collect::<Result<Vec<_>>>()?,
         };
         Ok(json!({
             "item_id": self.item.id(),
@@ -3553,14 +3526,7 @@ impl<'a> WorkflowItemAdapter<'a> {
         if status.pointer("/result/status").and_then(Value::as_str) != Some("succeeded") {
             bail!("retained prepare job {job_id:?} on {host:?} is not succeeded");
         }
-        let spec = status
-            .pointer("/result/spec")
-            .context("retained prepare job has no immutable job spec")?;
-        if spec.get("job_id").and_then(Value::as_str) != Some(job_id.as_str())
-            || spec.get("transaction_id").and_then(Value::as_str) != Some(transaction.id.as_str())
-        {
-            bail!("retained prepare job {job_id:?} has mismatched job or transaction identity");
-        }
+        let spec = require_job_identity(&status["result"], &job_id, transaction)?;
         let binding = spec
             .pointer("/projection")
             .context("retained prepare job has no projection binding")?;
@@ -3784,7 +3750,7 @@ impl<'a> WorkflowItemAdapter<'a> {
             .active_job_id
             .as_deref()
             .context("transaction item has no active job to supersede")?;
-        let host = self.step_location(operation, transaction);
+        let host = self.job_executor(operation, transaction)?;
         let status = self.native.config.run_agent(
             &host,
             &[
@@ -3795,9 +3761,8 @@ impl<'a> WorkflowItemAdapter<'a> {
                 job_id.to_owned(),
             ],
         )?;
-        if policy == JobSupersession::ConfirmedOnly {
-            require_confirmed_outcome(&host, &status["result"])?;
-        }
+        require_job_identity(&status["result"], job_id, transaction)?;
+        check_job_outcome(&host, &status["result"], policy)?;
         let state = status
             .pointer("/result/status")
             .and_then(Value::as_str)
@@ -3806,67 +3771,85 @@ impl<'a> WorkflowItemAdapter<'a> {
     }
 
     fn step_progress(&self, operation: &str, transaction: &Transaction) -> StepProgress {
+        let mut location = self
+            .job_executor(operation, transaction)
+            .unwrap_or_else(|_| match self.item {
+                MoveItem::Instance { source, policy, .. } => policy.executor(source).to_owned(),
+                _ if operation == "probe" => transaction.source.clone(),
+                _ if matches!(operation, "provision-target" | "deploy-target-gated") => {
+                    transaction.target.clone()
+                }
+                _ => "manager".to_owned(),
+            });
+        if !matches!(self.item, MoveItem::Instance { .. })
+            && let Some((from, to)) = broker_endpoints(operation, transaction)
+        {
+            location = format!("{location} ({from} -> {to})");
+        }
         StepProgress {
             transaction: transaction.id.clone(),
             item: self.item.id().to_owned(),
             action: transaction.pending_action.unwrap_or(Action::Plan),
             step: operation.to_owned(),
             description: step_description(operation).to_owned(),
-            location: self.step_location(operation, transaction),
+            location,
         }
     }
 
-    fn step_location(&self, operation: &str, transaction: &Transaction) -> String {
-        if let MoveItem::Instance { source, policy, .. } = self.item {
-            return policy.executor(source).to_owned();
+    // Recovery needs the host that received the exact active job ID, not
+    // a progress label or a controller that ran a set of suffixed sub-jobs.
+    fn job_executor(&self, operation: &str, transaction: &Transaction) -> Result<String> {
+        if self.native.projection.is_some()
+            && matches!(operation, "deploy-cutover" | "deploy-rollback")
+        {
+            return self
+                .native
+                .projected_step_location(operation, transaction)
+                .context("projected step has no unique route executor");
         }
         if matches!(
             operation,
-            "seed" | "final-transfer" | "verify-final" | "reverse-transfer" | "verify-reverse"
+            "provision-target" | "deploy-target-gated" | "deploy-cutover" | "deploy-rollback"
         ) {
-            return format!(
-                "{} ({} -> {})",
-                self.native
-                    .config
-                    .transfer_broker
-                    .as_deref()
-                    .unwrap_or("transfer broker"),
-                transaction.source,
-                transaction.target
-            );
+            let route = self
+                .native
+                .config
+                .operation_routes
+                .get(operation)
+                .with_context(|| format!("no agent route for {operation:?}"))?;
+            if self.native.local_nixbot.is_some()
+                && matches!(route.kind, RoutedOperationKind::NixbotDeploy)
+            {
+                bail!("local deployment has no host-agent job to supersede");
+            }
+            return Ok(resolve_executor(&route.executor, transaction).to_owned());
         }
-        if let Some(executor) = self.native.projected_step_location(operation, transaction) {
-            return executor;
+        if matches!(self.item, MoveItem::Instance { .. }) {
+            bail!("instance step {operation:?} has no single host-agent job to supersede");
         }
-        if let Some(route) = self.native.config.operation_routes.get(operation) {
-            return resolve_executor(&route.executor, transaction).to_owned();
+        if broker_endpoints(operation, transaction).is_some() {
+            return self
+                .native
+                .config
+                .transfer_broker
+                .clone()
+                .context("manager inventory has no transfer_broker");
         }
-        if matches!(
-            operation,
-            "probe"
-                | "hold-source"
-                | "assert-source-stopped"
-                | "backup-source"
-                | "activate-source"
-                | "verify-source-ready"
-                | "release-source"
-        ) {
-            transaction.source.clone()
-        } else if matches!(
-            operation,
-            "provision-target"
-                | "reserve-target"
-                | "deploy-target-gated"
-                | "hold-target"
-                | "assert-target-stopped"
-                | "backup-target"
-                | "activate-target"
-                | "verify-target-ready"
-                | "release-target"
-        ) {
-            transaction.target.clone()
-        } else {
-            "manager".to_owned()
+        match operation {
+            "hold-source"
+            | "assert-source-stopped"
+            | "backup-source"
+            | "activate-source"
+            | "verify-source-ready"
+            | "release-source" => Ok(transaction.source.clone()),
+            "reserve-target"
+            | "hold-target"
+            | "assert-target-stopped"
+            | "backup-target"
+            | "activate-target"
+            | "verify-target-ready"
+            | "release-target" => Ok(transaction.target.clone()),
+            _ => bail!("step {operation:?} has no host-agent job to supersede"),
         }
     }
 
@@ -4445,12 +4428,39 @@ fn migration_snapshot(transaction: &Transaction, suffix: &str) -> String {
     )
 }
 
+fn broker_endpoints<'a>(
+    operation: &str,
+    transaction: &'a Transaction,
+) -> Option<(&'a str, &'a str)> {
+    match operation {
+        "seed" | "final-transfer" | "verify-final" => {
+            Some((&transaction.source, &transaction.target))
+        }
+        "reverse-transfer" | "verify-reverse" => Some((&transaction.target, &transaction.source)),
+        _ => None,
+    }
+}
+
 impl Adapter for NativeAdapter {
     fn run(&mut self, operation: &str, transaction: &mut Transaction) -> Result<()> {
         let source_resource =
             self.transaction_resource_for_host(transaction, &transaction.source)?;
         let target_resource =
             self.transaction_resource_for_host(transaction, &transaction.target)?;
+        if let Some((from, to)) = broker_endpoints(operation, transaction) {
+            let resource = if from == transaction.source {
+                &source_resource
+            } else {
+                &target_resource
+            };
+            return self.run_broker_job(
+                transaction,
+                resource,
+                from,
+                to,
+                matches!(operation, "verify-final" | "verify-reverse"),
+            );
+        }
         match operation {
             "probe" => {
                 self.config.run_agent(
@@ -4572,20 +4582,6 @@ impl Adapter for NativeAdapter {
                 &target_resource,
                 &["--operation".to_owned(), "ready".to_owned()],
             ),
-            "seed" | "final-transfer" => self.run_broker_job(
-                transaction,
-                &source_resource,
-                &transaction.source,
-                &transaction.target,
-                false,
-            ),
-            "verify-final" => self.run_broker_job(
-                transaction,
-                &source_resource,
-                &transaction.source,
-                &transaction.target,
-                true,
-            ),
             "backup-source" => self.run_job(
                 &transaction.source,
                 transaction,
@@ -4597,20 +4593,6 @@ impl Adapter for NativeAdapter {
                 transaction,
                 &target_resource,
                 &["--backup".to_owned()],
-            ),
-            "reverse-transfer" => self.run_broker_job(
-                transaction,
-                &target_resource,
-                &transaction.target,
-                &transaction.source,
-                false,
-            ),
-            "verify-reverse" => self.run_broker_job(
-                transaction,
-                &target_resource,
-                &transaction.target,
-                &transaction.source,
-                true,
             ),
             "release-target" => self.run_job(
                 &transaction.target,
@@ -4727,8 +4709,26 @@ fn default_agent_poll_interval_ms() -> u64 {
     1_000
 }
 
-fn require_confirmed_outcome(host: &str, job: &Value) -> Result<()> {
-    if job["outcome_unconfirmed"] == true {
+fn require_job_identity<'a>(
+    job: &'a Value,
+    job_id: &str,
+    transaction: &Transaction,
+) -> Result<&'a Value> {
+    let spec = &job["spec"];
+    if spec["job_id"] != job_id || spec["transaction_id"] != transaction.id.as_str() {
+        bail!("host-agent job {job_id:?} has mismatched job or transaction identity");
+    }
+    Ok(spec)
+}
+
+fn check_job_outcome(host: &str, job: &Value, policy: JobSupersession) -> Result<()> {
+    let Some(marker) = job.get("outcome_unconfirmed") else {
+        return Ok(());
+    };
+    let unconfirmed = marker
+        .as_bool()
+        .context("invalid host-agent job outcome marker")?;
+    if unconfirmed && policy == JobSupersession::ConfirmedOnly {
         let id = job
             .pointer("/spec/job_id")
             .and_then(Value::as_str)
