@@ -1201,6 +1201,29 @@ calls = ab.stack.ingress.clientCalls stack.ingress.declarations
   ++ allocation.clientCalls;
 ```
 
+For several routers, pass one shared contract and name each router's attachments
+separately:
+
+```nix
+routes = incus.routeCalls {
+  inherit contract serviceRegistry calls;
+  routers = {
+    east = { defaultFabric = "app"; routed.east = "app"; };
+    west = { defaultFabric = "app"; routed.west = "app"; };
+  };
+};
+```
+
+Each row in `routes.plan` lists the `routers` attaching both fabrics, even if
+the call lacks a grant. A crossing needs exactly one match: none gives
+`missing-attachment`, several give `ambiguous-router`. A missing grant takes
+precedence. Same-fabric calls need no router. AZ doesn't infer multi-hop paths.
+
+Use `routes.forwardRules.east` **instead of** that router's full forwarding
+list. Idle routers get `[]`. An unresolved crossing prevents rule generation for
+every router, even if you request just one. This checks declarations, not live
+routes.
+
 Each custom `forwardRules` entry takes `from`, `to` and at least one nonempty
 list of `tcpPorts` or `udpPorts`. Optional `source` and `destination` addresses
 must belong to the same enabled family. Unknown fields invalidate the rule.

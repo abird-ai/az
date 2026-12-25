@@ -76,6 +76,10 @@
     })
     contract.access;
 
+  requirePath = call: status:
+    lib.assertMsg (builtins.elem status ["projected" "same-fabric"])
+    "${call.client} -> ${call.service}.${call.portName} (${call.protocol}): ${status}";
+
   # Select the fabrics attached to one router. Use concrete IDs, not project
   # names: a project can exist on more than one Incus controller.
   managedFabrics = {
@@ -132,19 +136,14 @@
       // lib.optionalAttrs trace.missingGrant {status = "missing-grant";};
     # A subnet grant admits the call, not the whole subnet into this policy.
     addresses = side: contract.roles.${side.role}.addresses.${side.fabric};
-    rulesForCall = {
-      client,
-      service,
-      portName,
-      protocol,
-    }: trace: let
+    rulesForCall = call: trace: let
       path = planCall trace;
     in
-      assert lib.assertMsg (builtins.elem path.status ["projected" "same-fabric"]) "${client} -> ${service}.${portName} (${protocol}): ${path.status}";
+      assert requirePath call path.status;
         forwardRules path {
           source.addresses = addresses trace.source;
           destination.addresses = addresses trace.destination;
-          "${protocol}Ports" = [trace.port];
+          "${call.protocol}Ports" = [trace.port];
         };
     planEdge = edge: let
       path = pathFor edge;
@@ -207,31 +206,85 @@
       forwardRules = lib.unique (lib.concatMap rulesFor (builtins.attrNames listener.clients));
     };
 
+  mapCalls = contract: serviceRegistry: project: calls: let
+    resolve = call @ {
+      client,
+      service,
+      portName,
+      protocol,
+    }:
+      project call (forService {inherit contract serviceRegistry client service portName protocol;});
+  in
+    map resolve (lib.unique calls);
+
   callAccess = {
     router,
     serviceRegistry,
     calls,
   }: let
     fabrics = managedFabrics router;
-    resolve = call @ {
-      client,
-      service,
-      portName,
-      protocol,
-    }: let
-      trace = forService {
-        inherit (router) contract;
-        inherit serviceRegistry client service portName protocol;
-      };
-    in {
-      plan = call // {inherit (trace) port;} // fabrics.planCall trace;
-      forwardRules = fabrics.rulesForCall call trace;
-    };
-    entries = map resolve (lib.unique calls);
+    entries =
+      mapCalls router.contract serviceRegistry (call: trace: {
+        plan = call // {inherit (trace) port;} // fabrics.planCall trace;
+        forwardRules = fabrics.rulesForCall call trace;
+      })
+      calls;
   in
     builtins.seq fabrics {
       plan = map (entry: entry.plan) entries;
       forwardRules = lib.unique (lib.concatMap (entry: entry.forwardRules) entries);
+    };
+
+  routeCalls = {
+    contract,
+    routers,
+    serviceRegistry,
+    calls,
+  }: let
+    fabrics = builtins.mapAttrs (name: router:
+      assert lib.assertMsg (!(router ? contract)) "Router ${name} must use the shared contract";
+        managedFabrics (router // {inherit contract;}))
+    routers;
+    names = builtins.attrNames fabrics;
+    route = call: trace: let
+      attached = name: (fabrics.${name}.planCall trace).missingFabrics == [];
+      candidates =
+        if trace.sameFabric
+        then []
+        else builtins.filter attached names;
+      status =
+        if trace.sameFabric
+        then "same-fabric"
+        else if trace.missingGrant
+        then "missing-grant"
+        else if candidates == []
+        then "missing-attachment"
+        else if builtins.length candidates > 1
+        then "ambiguous-router"
+        else "projected";
+    in {
+      inherit call trace;
+      plan =
+        call
+        // {
+          inherit status;
+          inherit (trace) port grants;
+          sourceFabric = trace.source.fabric;
+          destinationFabric = trace.destination.fabric;
+          routers = candidates;
+        };
+    };
+    entries = mapCalls contract serviceRegistry route calls;
+    routerFor = entry:
+      assert requirePath entry.call entry.plan.status; builtins.head entry.plan.routers;
+    assigned = builtins.groupBy routerFor (builtins.filter (entry: !entry.trace.sameFabric) entries);
+    rules = name: router:
+      lib.unique (lib.concatMap (entry: router.rulesForCall entry.call entry.trace) (assigned.${name} or []));
+  in
+    assert builtins.all (router: builtins.seq router true) (builtins.attrValues fabrics); {
+      plan = map (entry: entry.plan) entries;
+      # Fail on any unresolved crossing even if only one router's rules are read.
+      forwardRules = builtins.seq assigned (builtins.mapAttrs rules fabrics);
     };
 
   mkManagedFabricPolicy = {
@@ -1113,7 +1166,7 @@
   };
 in {
   inherit allowToHostProfiles fabricPolicyProfiles guestsForAccess mkManagedFabricPolicy;
-  inherit planManagedFabrics;
+  inherit planManagedFabrics routeCalls;
   planCallAccess = args: (callAccess args).plan;
   forwardRulesForCalls = args: (callAccess args).forwardRules;
   planListenerAccess = args: (listenerAccess args).plan;

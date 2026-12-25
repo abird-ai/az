@@ -366,6 +366,18 @@
       router = withCold;
       inherit serviceRegistry calls;
     };
+  routers = {
+    core = builtins.removeAttrs router ["contract"];
+    cold = builtins.removeAttrs withCold ["contract"];
+  };
+  route = selected: calls:
+    policy.routeCalls {
+      inherit (split) contract;
+      inherit serviceRegistry calls;
+      routers = selected;
+    };
+  across = route routers webCalls;
+  ambiguousRoute = route (routers // {mirror = routers.cold;}) standbyTcp.clientCalls;
   sshOnly = policy.mkManagedFabricPolicy ((policy.projectManagedFabrics withCold)
     // {
       forwardRules = policy.forwardRulesForListener {
@@ -525,6 +537,21 @@ in
   assert map (row: row.status) (callPlan router) == ["missing-attachment" "same-fabric" "missing-grant"];
   assert builtins.head (callPlan withCold) == standbyCall // {port = 443;} // (planWeb withCold "tcp").standby;
   assert !(builtins.tryEval (callRules webCalls)).success;
+  assert map (row: [row.status row.routers]) across.plan
+  == [
+    ["projected" ["cold"]]
+    ["same-fabric" []]
+    ["missing-grant" ["cold"]]
+  ];
+  assert !(builtins.tryEval across.forwardRules.core).success;
+  assert (route routers [standbyCall (webCall "web") standbyCall]).forwardRules
+  == {
+    core = [];
+    cold = callRules [standbyCall];
+  };
+  assert (builtins.head (route {inherit (routers) core;} standbyTcp.clientCalls).plan).status == "missing-attachment";
+  assert (builtins.head ambiguousRoute.plan).status == "ambiguous-router";
+  assert !(builtins.tryEval ambiguousRoute.forwardRules).success;
   assert !(builtins.tryEval (callRules [
     {
       client = "standby";
