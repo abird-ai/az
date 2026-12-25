@@ -292,7 +292,9 @@ checkout, not AZ.
   private listener and protocol. It deduplicates sources in call order instead.
   Both views share the source calculation with `clientSourceCidrForService`. For
   a co-located Podman caller, the endpoint uses the Podman host and the source
-  is the caller's subnet. Shared placement alone grants no access. Role
+  is the caller's subnet. Shared placement alone grants no access.
+  `incus.listenerInputRulesForCalls` renders additive nftables rules for one
+  service using only validated CIDRs, protocols and private ports. Role
   upstreams follow the active group; service upstreams and private URLs follow
   the service placement. `upstreamForClient` and `urlPrivateForClient` render
   the endpoint admitted by `clientEndpointForService`. Only the rendered

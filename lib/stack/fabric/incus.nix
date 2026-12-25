@@ -330,6 +330,79 @@
       forwardRules;
     };
 
+  addressFamilies = ["ipv4" "ipv6"];
+  nftFamily = {
+    ipv4 = "ip";
+    ipv6 = "ip6";
+  };
+  addressFamily = address:
+    if lib.hasInfix ":" address
+    then "ipv6"
+    else "ipv4";
+  decimalWithin = maximum: value: let
+    parsed = builtins.tryEval (lib.toInt value);
+  in
+    builtins.match "[0-9]+" value
+    != null
+    && parsed.success
+    && parsed.value <= maximum;
+  addressParts = address: lib.splitString "/" address;
+  validIpv4Address = address: let
+    octets = lib.splitString "." address;
+  in
+    builtins.length octets
+    == 4
+    && lib.all (decimalWithin 255) octets;
+  validIpv6Address = address:
+    (builtins.tryEval (builtins.deepSeq (lib.network.ipv6.fromString address) true)).success;
+  validAddressForFamily = family: address: let
+    parts = addressParts address;
+    addressValue = builtins.head parts;
+    validAddress =
+      if family == "ipv4"
+      then validIpv4Address addressValue
+      else validIpv6Address addressValue;
+    validPrefix =
+      builtins.length parts
+      == 1
+      || (
+        builtins.length parts
+        == 2
+        && decimalWithin
+        (
+          if family == "ipv4"
+          then 32
+          else 128
+        )
+        (builtins.elemAt parts 1)
+      );
+  in
+    validAddress && validPrefix;
+  validSubnetForFamily = family: subnet:
+    builtins.length (addressParts subnet)
+    == 2
+    && validAddressForFamily family subnet;
+  validPort = port: builtins.isInt port && port > 0 && port < 65536;
+
+  listenerInputRulesForCalls = {
+    serviceRegistry,
+    service,
+    calls,
+  }: let
+    listeners = (serviceRegistry.clientSourcesForCalls calls).${service} or {};
+    render = protocol: sources: let
+      sourceRule = family: cidr:
+        assert lib.assertMsg
+        (builtins.match "[0-9a-fA-F:.]+/[0-9]+" cidr != null && addressFamily cidr == family && validSubnetForFamily family cidr)
+        "Invalid ${family} source CIDR for ${service}"; "${nftFamily.${family}} saddr ${cidr} ${protocol} dport ${toString sources.port} accept";
+    in
+      assert lib.assertMsg (builtins.elem protocol ["tcp" "udp"] && validPort sources.port)
+      "Invalid listener protocol or port for ${service}";
+        lib.concatMap (family: map (sourceRule family) sources.${family}) addressFamilies;
+    rules = lib.concatMap (protocols: builtins.concatLists (lib.mapAttrsToList render protocols)) (builtins.attrValues listeners);
+  in
+    builtins.seq (serviceRegistry.serviceFor service) (builtins.concatStringsSep "\n" (lib.unique rules));
+
   mkManagedFabricPolicy = {
     defaultFabric ? {},
     defaultInterface ? "incusbr0",
@@ -399,58 +472,6 @@
         > 1)
       managedPhysicalInterfaces;
 
-    addressFamilies = ["ipv4" "ipv6"];
-    nftFamily = {
-      ipv4 = "ip";
-      ipv6 = "ip6";
-    };
-    addressFamily = address:
-      if lib.hasInfix ":" address
-      then "ipv6"
-      else "ipv4";
-    decimalWithin = maximum: value: let
-      parsed = builtins.tryEval (lib.toInt value);
-    in
-      builtins.match "[0-9]+" value
-      != null
-      && parsed.success
-      && parsed.value <= maximum;
-    addressParts = address: lib.splitString "/" address;
-    validIpv4Address = address: let
-      octets = lib.splitString "." address;
-    in
-      builtins.length octets
-      == 4
-      && lib.all (decimalWithin 255) octets;
-    validIpv6Address = address:
-      (builtins.tryEval (builtins.deepSeq (lib.network.ipv6.fromString address) true)).success;
-    validAddressForFamily = family: address: let
-      parts = addressParts address;
-      addressValue = builtins.head parts;
-      validAddress =
-        if family == "ipv4"
-        then validIpv4Address addressValue
-        else validIpv6Address addressValue;
-      validPrefix =
-        builtins.length parts
-        == 1
-        || (
-          builtins.length parts
-          == 2
-          && decimalWithin
-          (
-            if family == "ipv4"
-            then 32
-            else 128
-          )
-          (builtins.elemAt parts 1)
-        );
-    in
-      validAddress && validPrefix;
-    validSubnetForFamily = family: subnet:
-      builtins.length (addressParts subnet)
-      == 2
-      && validAddressForFamily family subnet;
     routedSubnets = name: let
       routed = routedFabrics.${name};
       subnets =
@@ -807,7 +828,6 @@
       )
       managedFabricNames;
 
-    validPort = port: builtins.isInt port && port > 0 && port < 65536;
     validPortList = ports: builtins.isList ports && lib.all validPort ports;
 
     validForwardAddress = family: address:
@@ -1209,7 +1229,7 @@
   };
 in {
   inherit allowToHostProfiles fabricPolicyProfiles guestsForAccess mkManagedFabricPolicy;
-  inherit planManagedFabrics routeCalls;
+  inherit planManagedFabrics routeCalls listenerInputRulesForCalls;
   planCallAccess = args: (callAccess args).plan;
   forwardRulesForCalls = args: (callAccess args).forwardRules;
   planListenerAccess = args: (listenerAccess args).plan;

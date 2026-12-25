@@ -572,9 +572,12 @@ implementation. Continue with the next unblocked change.
 177. [x] Show which named calls match each expanded fabric grant and which TCP
          and UDP ports they leave unmatched. Keep the review available before
          route selection succeeds.
-178. [ ] Render nftables input rules for one service from admitted named calls.
+178. [x] Render nftables input rules for one service from admitted named calls.
          Keep the private port, protocol and source CIDR together, including
          local container callers.
+179. [ ] Group listener rules by destination fabric and host in `routeCalls`.
+         Include same-fabric calls and co-located services. Require complete
+         crossing assignments before exposing any host's rules.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -680,11 +683,13 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       named listener's HTTPS URL and admitted model alias. Consumers kept
       `/prefix/` natively and derived `/prefix/v1` for OpenAI. Mixed host and
       Podman sources split by family; IPv4-only lookup rejected the mix. Named
-      calls kept native TCP out of UDP on the same private port. Ingress
-      declarations kept application and OAuth callers separate. They rejected
-      denied listeners, role overrides, unused auth callers and callback routes
-      with an application client. The combined projection kept streams in `rest`
-      and rejected callback routes and duplicate upstream keys. TCP listened and
+      calls kept native TCP out of UDP on the same private port. Mail input
+      rules kept the IPv6 Podman subnet and excluded the OAuth listener. A
+      service with no incoming calls got no rules. Ingress declarations kept
+      application and OAuth callers separate. They rejected denied listeners,
+      role overrides, unused auth callers and callback routes with an
+      application client. The combined projection kept streams in `rest` and
+      rejected callback routes and duplicate upstream keys. TCP listened and
       mapped on 587 with SNI, keeping upstream 10026. UDP defaulted to 10026.
       Dedicated TCP skipped preread; shared SNI used one fallback and rejected
       two. Protected aliases rendered their own Host and verified TLS name; the

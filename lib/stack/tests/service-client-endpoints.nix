@@ -273,7 +273,15 @@
   mailConfig = nginx.renderer.http {ingress = split.matched;};
   calls = ab.stack.ingress.clientCalls declared;
   smtpCall = client: smtpClient client // {protocol = "tcp";};
-  sources = mixedSources.clientSourcesForCalls (calls ++ [(smtpCall "native")]);
+  listenerCalls = calls ++ [(smtpCall "native")];
+  sources = mixedSources.clientSourcesForCalls listenerCalls;
+  incus = ab.stack.fabric.incus {inherit (pkgs) lib;};
+  inputRules = service:
+    incus.listenerInputRulesForCalls {
+      inherit service;
+      serviceRegistry = mixedSources;
+      calls = listenerCalls;
+    };
   declaredStreams = nginx.streamProxiesFromDeclarations colocated declared.stream.proxies;
   streamConfig = nginx.renderer.stream split.rest;
   dedicated = nginx.renderStreamProxies {inherit (declaredStreams) unnamed;};
@@ -582,6 +590,14 @@ in
     ipv4 = [];
     ipv6 = ["fd42::/64"];
   };
+  assert pkgs.lib.splitString "\n" (inputRules "mail")
+  == [
+    "ip saddr 10.10.30.62/32 tcp dport 10026 accept"
+    "ip6 saddr fd42::/64 tcp dport 10026 accept"
+    "ip6 saddr fd42::/64 udp dport 10026 accept"
+    "ip6 saddr fd42::/64 tcp dport 8443 accept"
+  ];
+  assert inputRules "native" == "";
   assert fails (base.clientSourcesForCalls (calls ++ [(smtpCall "denied")]));
   assert fails (declare {http.proxies.mail = mail // {upstream.role = "proxy";};});
   assert fails (declare {http.routes.auth = auth // {client = "app";};});

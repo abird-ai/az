@@ -1441,6 +1441,22 @@ Each `service.portName.protocol` entry contains the private `port` and unique
 protocols appear. Every caller must be admitted, even when two callers share a
 source. These lookups don't install rules or verify reachability.
 
+To render nftables rules for just one service on its listening host:
+
+```nix
+networking.firewall.extraInputRules = incus.listenerInputRulesForCalls {
+  inherit (stack) serviceRegistry;
+  inherit calls;
+  service = "mail";
+};
+```
+
+This returns one `accept` line per distinct source CIDR, protocol and private
+port, or an empty string for a known service with no calls. These rules are
+additive: they don't restrict other allows or check router grants. They match
+any local address on that port and can't distinguish callers sharing a source,
+including a Podman subnet.
+
 In `ingress.declarations`, set `client = "proxy";` on a service-backed HTTP
 proxy, route or TCP/UDP proxy to check admission to its named `port`. HTTP
 defaults to `"http"`. Don't combine `client` with an `edge-auth` target or an
