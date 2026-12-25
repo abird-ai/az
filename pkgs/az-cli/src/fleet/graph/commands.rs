@@ -202,8 +202,8 @@ enum Inspection {
     Graph {
         #[command(flatten)]
         scope: GraphScope,
-        /// Write the selected dependency graph as Graphviz DOT instead of text or JSON.
-        #[arg(long, conflicts_with_all = ["why", "impact", "details", "allow"])]
+        /// Write the selected graph or trace as Graphviz DOT instead of text or JSON.
+        #[arg(long, conflicts_with_all = ["details", "allow"])]
         dot: bool,
         /// Explain which roots selected this exact target and through which dependencies.
         #[arg(long, value_name = "ID", group = "trace", conflicts_with_all = ["allow", "impact", "details"])]
@@ -310,37 +310,87 @@ impl Execution {
     }
 }
 
-impl<'a> Graph<'a> {
-    fn write_dot(&self, spec: &DeploymentSpec, mut out: impl io::Write) -> io::Result<()> {
+enum Dot<'a> {
+    Selection(&'a Graph<'a>),
+    Why(&'a SelectionReason<'a>),
+    Impact(&'a Impact<'a>),
+}
+
+impl Dot<'_> {
+    fn write(self, spec: &DeploymentSpec, mut out: impl io::Write) -> io::Result<()> {
         writeln!(out, "digraph deployment {{")?;
         writeln!(out, "  rankdir=LR;")?;
         writeln!(out, "  node [shape=box];")?;
-        for node in &self.targets {
-            let id = node.id;
-            let style = match node.selection {
-                "root" => r#"style="rounded,filled", fillcolor=lightblue"#,
-                "check_only" => r#"style="rounded,dashed""#,
-                _ => "style=rounded",
+        let mut node =
+            |id: &str, role: &str, hard: &BTreeSet<&str>, after: &[&str]| -> io::Result<()> {
+                let style = match role {
+                    "root" => r#"style="rounded,filled", fillcolor=lightblue"#,
+                    "check_only" => r#"style="rounded,dashed""#,
+                    _ => "style=rounded",
+                };
+                // All sources normalize scoped IDs. DOT's \N uses the quoted ID as the label.
+                writeln!(
+                    out,
+                    r#"  {id:?} [label="\N\n{} ({role})", {style}];"#,
+                    spec.targets[id].kind()
+                )?;
+                for dep in hard {
+                    writeln!(out, "  {id:?} -> {dep:?};")?;
+                }
+                for dep in after {
+                    if !hard.contains(dep) {
+                        writeln!(out, r#"  {id:?} -> {dep:?} [style=dashed, label="after"];"#)?;
+                    }
+                }
+                Ok(())
             };
-            // All sources normalize scoped IDs. DOT's \N uses the quoted ID as the label.
-            writeln!(
-                out,
-                r#"  {id:?} [label="\N\n{} ({})", {style}];"#,
-                node.kind, node.selection
-            )?;
-            let hard: BTreeSet<_> = spec.targets[id].hard_edges().map(String::as_str).collect();
-            for dep in &hard {
-                writeln!(out, "  {id:?} -> {dep:?};")?;
+        let empty = BTreeSet::new();
+        match self {
+            Self::Selection(graph) => {
+                for target in &graph.targets {
+                    let hard = spec.targets[target.id]
+                        .hard_edges()
+                        .map(String::as_str)
+                        .collect();
+                    node(target.id, target.selection, &hard, &target.after)?;
+                }
             }
-            for dep in &node.after {
-                if !hard.contains(dep) {
-                    writeln!(out, r#"  {id:?} -> {dep:?} [style=dashed, label="after"];"#)?;
+            Self::Why(reason) => {
+                let role = |id: &str| {
+                    if reason.roots.contains(id) {
+                        "root"
+                    } else if reason.check_only.contains(id) {
+                        "check_only"
+                    } else if id == reason.target {
+                        "target"
+                    } else {
+                        "dependency"
+                    }
+                };
+                node(reason.target, role(reason.target), &empty, &[])?;
+                for (id, via) in &reason.dependencies {
+                    node(id, role(id), via, &[])?;
+                }
+            }
+            Self::Impact(impact) => {
+                for id in &impact.roots {
+                    node(
+                        id,
+                        "root",
+                        impact.producer_links.get(id).unwrap_or(&empty),
+                        &[],
+                    )?;
+                }
+                for (id, via) in &impact.consumers {
+                    node(id, "consumer", via, &[])?;
                 }
             }
         }
         writeln!(out, "}}")
     }
+}
 
+impl<'a> Graph<'a> {
     fn add_details(&mut self, spec: &'a DeploymentSpec) -> Result<()> {
         let mut check_only = DependencyLinks::new();
         let mut required_by_roots = DependencyLinks::new();
@@ -533,17 +583,29 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
             let spec = input.load(nix)?;
             let roots = scope.resolve(&spec, roots)?;
             let mut graph = spec.graph(&roots.target, roots.stack.as_deref(), &roots.allow)?;
-            if dot {
-                return graph
-                    .write_dot(&spec, io::stdout().lock())
-                    .context("write graph as DOT");
-            }
+            let draw = |view: Dot<'_>| {
+                view.write(&spec, io::stdout().lock())
+                    .context("write graph as DOT")
+            };
             let outputs = from_output.iter().map(String::as_str).collect();
             if let Some(id) = why {
-                return show_reason(graph.why(&spec, &id, outputs)?);
+                let reason = graph.why(&spec, &id, outputs)?;
+                return if dot {
+                    draw(Dot::Why(&reason))
+                } else {
+                    show_reason(reason)
+                };
             }
             if impact {
-                return show_impact(spec.impact(graph.roots, outputs)?);
+                let trace = spec.impact(graph.roots, outputs)?;
+                return if dot {
+                    draw(Dot::Impact(&trace))
+                } else {
+                    show_impact(trace)
+                };
+            }
+            if dot {
+                return draw(Dot::Selection(&graph));
             }
             if details {
                 graph.add_details(&spec)?;
@@ -865,6 +927,12 @@ mod tests {
     use super::*;
     use crate::fleet::graph::manifest::OutputType;
 
+    fn dot(spec: &DeploymentSpec, view: Dot<'_>) -> String {
+        let mut bytes = Vec::new();
+        view.write(spec, &mut bytes).unwrap();
+        String::from_utf8(bytes).unwrap()
+    }
+
     fn scoped_spec() -> DeploymentSpec {
         DeploymentSpec::from_projection(Path::new("/absent"), json!({
             "version": 1, "inspectionOnly": true, "roots": ["platform/dns"],
@@ -970,7 +1038,7 @@ mod tests {
         spec.targets.get_mut("production/docs").unwrap().provider = Some("packages".into());
         let select = |flag: &str, first: &str, second: &str| -> Result<_> {
             let Inspection::Graph { scope, roots, .. } = Inspection::try_parse_from([
-                "fleet", "graph", "--impact", flag, first, flag, second, flag, first,
+                "fleet", "graph", "--impact", "--dot", flag, first, flag, second, flag, first,
             ])
             .unwrap() else {
                 unreachable!()
@@ -1017,9 +1085,7 @@ mod tests {
             .extend(["platform/dns", "production/docs"].map(str::to_owned));
         let roots = ["production/www", "production/docs", "production/worker"].map(str::to_owned);
         let mut graph = spec.graph(&roots, None, &[]).unwrap();
-        let mut dot = Vec::new();
-        graph.write_dot(&spec, &mut dot).unwrap();
-        let dot = String::from_utf8(dot).unwrap();
+        let dot = dot(&spec, Dot::Selection(&graph));
         assert!(dot.contains("nixos (root)") && dot.contains("terraform (check_only)"));
         assert!(dot.contains(r#""production/www" -> "platform/edge";"#));
         assert!(dot.contains(r#""platform/edge" -> "production/docs" [style=dashed"#));
@@ -1210,9 +1276,13 @@ mod tests {
         assert_eq!(json!(selected.roots), json!(["production/www"]));
         assert_eq!(json!(selected)["from_output"], "address");
         assert_eq!(json!(selected.check_only), json!(["platform/edge"]));
+        let trace = dot(&spec, Dot::Why(&selected));
+        assert!(trace.contains(r#""production/www" -> "platform/edge";"#));
+        assert!(!trace.contains("platform/dns") && !trace.contains("production/worker"));
         let Inspection::Graph { from_output, .. } = Inspection::try_parse_from([
             "fleet",
             "graph",
+            "--dot",
             "--why",
             "platform/edge",
             "--from-output",
@@ -1291,6 +1361,9 @@ mod tests {
         let roots = spec.graph(&producers, None, &[]).unwrap().roots;
         assert!(spec.impact(roots.clone(), ["address"].into()).is_err());
         let combined = spec.impact(roots, [].into()).unwrap();
+        let trace = dot(&spec, Dot::Impact(&combined));
+        assert!(trace.contains(r#""platform/edge" -> "platform/dns";"#));
+        assert!(trace.contains("production/docs") && !trace.contains("after"));
         assert_eq!(
             json!(combined)["by_root"],
             json!({
@@ -1321,6 +1394,8 @@ mod tests {
             ["production/www"]
         );
         assert_eq!(json!(address.inputs), downstream);
+        let trace = dot(&spec, Dot::Impact(&address));
+        assert!(trace.contains("production/www") && !trace.contains("production/worker"));
         assert_eq!(
             json!(address.consumers),
             json!({"production/www": ["platform/edge"]})

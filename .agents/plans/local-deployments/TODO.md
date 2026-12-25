@@ -524,9 +524,12 @@ implementation. Continue with the next unblocked change.
          checks on assets and fallback pages.
 161. [x] Inspect all targets in selected categories across stacks with
          `graph --category`. Keep labels separate from grants and execution.
-162. [ ] Export `graph --why` and `--impact` traces as DOT. Show only the
+162. [x] Export `graph --why` and `--impact` traces as DOT. Show only the
          relevant hard links, including links between selected producers.
          Respect output filters without changing text or JSON traces.
+163. [ ] Require sign-in on an individual declared static mount. Admit the
+         OAuth2 caller, project its service call and keep the callback on the
+         serving host. Never weaken or override site-wide protection.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -575,9 +578,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       unbound targets across stacks once, even for overlapping categories.
       Unknown labels, mixed selectors and grants failed. All-stack inspection
       traced a shared prerequisite to both roots and rejected an empty union
-      despite project defaults. DOT distinguished imports and ordering links,
-      and emitted one edge for a prerequisite also listed in `after`. No package
-      build, CLI, Graphviz or provider invocation.
+      despite project defaults. DOT distinguished imports and ordering links
+      without duplicate edges. Trace diagrams kept overlapping and isolated
+      producers but excluded unrelated prerequisites, ordering and consumers of
+      other outputs. No package build, CLI, Graphviz or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
       matching bucket grant requirement preserved the graph; either a different
       identity or policy failed. Routing and DNS rejected mismatched grants

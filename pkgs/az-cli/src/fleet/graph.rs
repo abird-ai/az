@@ -234,6 +234,10 @@ struct Impact<'a> {
     // Producer -> all affected targets, including other selected producers.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     by_root: DependencyLinks<'a>,
+    // A selected producer can also be downstream of another producer.
+    // Keep those direct trace edges for DOT, outside the consumer report.
+    #[serde(skip)]
+    producer_links: DependencyLinks<'a>,
     // Consumer -> direct predecessors on a path from a root.
     consumers: DependencyLinks<'a>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -619,15 +623,19 @@ impl DeploymentSpec {
 
         // Traverse through other roots, but keep them out of the combined consumer view.
         let mut by_root = DependencyLinks::new();
+        let mut producer_links = DependencyLinks::new();
         let mut consumers = DependencyLinks::new();
         for &root in &roots {
             let mut affected = BTreeSet::new();
             let mut pending = vec![root];
             while let Some(producer) = pending.pop() {
                 for &id in downstream.get(producer).into_iter().flatten() {
-                    if !roots.contains(id) {
-                        consumers.entry(id).or_default().insert(producer);
-                    }
+                    let links = if roots.contains(id) {
+                        &mut producer_links
+                    } else {
+                        &mut consumers
+                    };
+                    links.entry(id).or_default().insert(producer);
                     if id != root && affected.insert(id) {
                         pending.push(id);
                     }
@@ -656,6 +664,7 @@ impl DeploymentSpec {
             inspection_only: true,
             roots,
             by_root,
+            producer_links,
             requires: self.traced_requires(&consumers, filter),
             readiness_outputs: self.traced_readiness(&consumers, filter),
             from_outputs,

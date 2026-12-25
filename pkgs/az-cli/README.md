@@ -583,8 +583,12 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   boxes are roots; dashed boxes are check-only imports. Arrows point from
   consumers to prerequisites. Solid arrows mean `requires` or an input; dashed
   arrows mean `after` alone. AZ doesn't invoke Graphviz or export connection
-  values. Use any graph selector, but not `--json`, `--details`, `--why`,
-  `--impact` or `--allow`.
+  values. Use any graph selector, but not `--json`, `--details` or `--allow`.
+- Add `--dot` to `--why` or `--impact` to draw just the traced dependencies. For
+  example, `az fleet graph --why platform/dns --from-output zone --dot` shows
+  the site pointing to DNS, not the bundle. Impact diagrams keep producers with
+  no consumers and show direct links between producers. Neither trace includes
+  ordering-only links.
 - If ordering fails, AZ lists all blocked targets and shows one closed cycle.
   Each arrow points to a prerequisite, including a selected `after` target.
 - Use `graph --details` before choosing grants. Each selected target's JSON
