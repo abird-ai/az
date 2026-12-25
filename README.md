@@ -1002,6 +1002,21 @@ IPv4 unless the attached fabric member or reservation has only IPv6. Set
 `family` to require a specific address family. `parent` defaults to the manager
 and `proxyJump` to the parent.
 
+To compare the projection with evaluated NixOS declarations, include all
+managers in scope, keyed by inventory name:
+
+```nix
+ab.runtime.incus.helpers.compareAssignments {
+  inherit (fleet) assignments;
+  managers.parent = { controller = "compute-a"; config = parent.config; };
+}
+```
+
+`missing` lists projected guests without a declaration; `extra` lists unmatched
+declarations. For the same controller, project and actual instance name,
+`changed` shows the `projected` and `declared` manager, logical name, desired
+state and reconciliation policy. No controller is contacted.
+
 To check declared memory offline, set `physicalHost` on each target and a hard
 `machine.limits.memory.max` on each instance. For example, if the `inner`
 controller runs inside the guest assigned to `web` on `metal`:

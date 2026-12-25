@@ -222,6 +222,17 @@
     local = manager "controller-a";
     remote = manager "controller-b";
   };
+  assignmentDiff = runtimeAb.runtime.incus.helpers.compareAssignments {
+    assignments =
+      incusFleet.assignments
+      // {
+        lab-guest = incusFleet.assignments.lab-guest // {state = "running";};
+      };
+    managers = {
+      parent = manager "controller-a";
+      remote = manager "controller-b";
+    };
+  };
   incusProxyProbe = runtimeAb.runtime.incus.helpers.mkIncusProxy {
     connectHost = "10.0.0.2";
     listenPort = 8443;
@@ -796,6 +807,10 @@ in
     ["remote" "controller-b" "web" "default" "web" "stopped"]
     ["remote" "controller-b" "lab.vm" "lab" "guest" "stopped"]
   ];
+  assert map (a: a.name) assignmentDiff.missing == ["child"];
+  assert map (a: [a.controller a.instance]) assignmentDiff.extra == [["controller-b" "web"] ["controller-b" "guest"]];
+  assert map (a: [a.name a.project a.instance a.projected.state a.declared.state]) assignmentDiff.changed
+  == [["lab-guest" "lab" "guest" "running" "stopped"]];
   assert !(builtins.tryEval (incusAssignments {remote = manager " ";})).success;
   assert !(builtins.tryEval (incusAssignments {
     local = manager "controller-a";

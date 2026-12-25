@@ -399,9 +399,12 @@ implementation. Continue with the next unblocked change.
 119. [x] Explain which access rules a selected Incus router projects. Trace
          concrete segments back to logical grants and distinguish same-fabric
          traffic from missing attachments without changing policy inputs.
-120. [ ] Compare projected Incus assignments with evaluated manager declarations
+120. [x] Compare projected Incus assignments with evaluated manager declarations
          by controller, project and instance. Show missing, extra and changed
          assignments without inspecting live controllers.
+121. [ ] Show which projected Incus guests each concrete fabric grant covers.
+         Match both role and subnet selectors, including reserved endpoints,
+         without treating a grant as a verified route.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -567,6 +570,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       the invalid grant. Offline fabric, component and extraction evaluations
       passed. The router plan traced both families to one grant and identified
       the missing east attachment when narrowed.
+- [x] Offline component and extraction evaluations passed. The Incus comparison
+      distinguished a missing guest, a state change and extra declarations on
+      another controller.
 - [x] Memory budgets: component boundaries, stack assembly, deployment bindings
       and external stack and repo passed. The physical budget listed both
       stopped guests by assignment name. Only the nested budget charged the

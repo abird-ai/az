@@ -209,8 +209,10 @@ checkout, not AZ.
   evaluated NixOS `config`. Use one controller identity for managers sharing an
   Incus namespace. Do not use `global.controllerId`: that marks an individual
   manager's ownership for garbage collection. The controller, project and actual
-  instance name must be unique together, including stopped instances. This
-  offline comparison neither schedules nor observes placement.
+  instance name must be unique together, including stopped instances.
+  `compareAssignments` joins `projectFleet` and `instanceAssignments` on that
+  triple. It reports unmatched rows separately rather than inferring a move from
+  a guest or unit name. It neither schedules nor observes placement.
 - [Memory budgets](../../lib/stack/incus-memory.nix) use the full set of
   projected assignments and explicit physical owners. Each budget subtracts its
   direct guests' `guestBytes` by assignment name. A nested controller spends its

@@ -48,6 +48,31 @@
   in
     assert uniqueAssignments controllerIdentity assignments; assignments;
 
+  # A different controller, project or instance is a missing/extra pair,
+  # not evidence of a move. Compare only the declarations shared by both sides.
+  compareAssignments = {
+    assignments,
+    managers,
+  }: let
+    rows = builtins.attrValues assignments;
+    index = entries: builtins.listToAttrs (map (row: lib.nameValuePair (builtins.toJSON (controllerIdentity row)) row) entries);
+    fleet = index rows;
+    evaluated = index (instanceAssignments managers);
+    only = left: right: builtins.attrValues (builtins.removeAttrs left (builtins.attrNames right));
+    guest = row: {inherit (row) name controller project instance;};
+    settings = row: {inherit (row) manager logicalName state reconcilePolicy;};
+    compare = key: let
+      projected = settings fleet.${key};
+      declared = settings evaluated.${key};
+    in
+      lib.optional (projected != declared) (guest fleet.${key} // {inherit projected declared;});
+  in
+    assert uniqueAssignments controllerIdentity rows; {
+      missing = map (row: guest row // settings row) (only fleet evaluated);
+      extra = only evaluated fleet;
+      changed = lib.concatMap compare (builtins.attrNames (builtins.intersectAttrs fleet evaluated));
+    };
+
   # The inventory name is stable across moves; the manager-local key and the
   # provider instance name need not be the same. Only explicit hosts are exported.
   projectFleet = {
@@ -380,6 +405,6 @@
         };
     };
 in {
-  inherit certsForUsers instanceAssignments mkCertDelegation mkGpuDevices mkIncusProxy mkLxc mkUserCertsForProjects projectFleet projectInstanceEntries;
+  inherit certsForUsers compareAssignments instanceAssignments mkCertDelegation mkGpuDevices mkIncusProxy mkLxc mkUserCertsForProjects projectFleet projectInstanceEntries;
   certs = import ./certs.nix;
 }
