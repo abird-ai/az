@@ -1458,9 +1458,10 @@ path replaces the request path; nginx keeps the incoming query. Don't include
 variables, a query or a fragment in `to.path`. Redirects don't open a private
 connection or add a caller to `ingress.clientCalls`.
 
-For a small static site, declare one `file` or a list of `files`. File paths are
-relative to the site root. **Contents enter the Nix store even when sign-in is
-required. Never include secrets.**
+Give a static site exactly one source: a package output (`root`), one inline
+`file` or a list of `files`. Inline paths are relative to the site root.
+**Contents enter the Nix store even when sign-in is required. Never include
+secrets.**
 
 ```nix
 ingress.declarations.http.staticSites.help = {
@@ -1470,10 +1471,15 @@ ingress.declarations.http.staticSites.help = {
 };
 ```
 
+For an existing bundle, replace `file` with `root = pkgs.mySite;`. nginx mounts
+the selected output directly, without copying it. Supply a self-contained public
+directory, not a host path or a tree that links to other store paths.
+
 Use `domain` to serve the site on a registry domain group, `hostNames` for
 literal names, or both. The route also serves these files under `/help/` on
-every hostname in the `mail` group. To serve **only** those paths, omit both
-root fields and keep `routes`. The files won't take over `/` on the mail host.
+every hostname in the `mail` group. To serve **only** those paths, omit `domain`
+and `hostNames` on the site and keep `routes`. The files won't take over `/` on
+the mail host.
 
 The site adds no access policy by default. To require sign-in on the root and
 every mount, set `edgeAuthClient = "edge";` on `help`. The registry must admit

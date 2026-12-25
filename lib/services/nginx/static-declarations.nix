@@ -34,7 +34,7 @@
     source = pkgs.writeText "nginx-static-file" content;
   in ''install -Dm444 -T ${source} "$out"/${lib.escapeShellArg path}'';
   site = name: declaration: let
-    files = declaration.files or [declaration.file];
+    files = declaration.files or (lib.optional (declaration ? file) declaration.file);
     serverNames = hosts (declaration.domain or null) (declaration.hostNames or []);
     routes = lib.concatMap route (declaration.routes or []);
     primaryHost =
@@ -43,6 +43,8 @@
       else builtins.head serverNames;
   in
     assert lib.assertMsg (paths.isName name) "invalid nginx static site name: ${name}";
+    assert lib.assertMsg (!(declaration ? root) || (builtins.isString declaration.root && builtins.hasContext declaration.root && lib.isStorePath declaration.root))
+    "nginx static site ${name} requires a package output path";
     assert lib.assertMsg (lib.all (file: paths.isRepositoryPath file.path) files) "nginx static site ${name} requires relative file paths";
     assert lib.assertMsg (serverNames != [] || routes != []) "nginx static site ${name} needs a root or route";
       mkStaticSite {
@@ -53,7 +55,7 @@
             (composer.withEdgeAuthClient declaration.edgeAuthClient).mkEdgeAuth null
             // {publicOrigin = "https://${primaryHost}";}
           else null;
-        rootPath = pkgs.runCommand "nginx-static-${name}" {} (lib.concatMapStringsSep "\n" install files);
+        rootPath = declaration.root or (pkgs.runCommand "nginx-static-${name}" {} (lib.concatMapStringsSep "\n" install files));
       };
 in
   lib.mapAttrs site declarations

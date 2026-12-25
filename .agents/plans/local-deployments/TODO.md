@@ -516,9 +516,12 @@ implementation. Continue with the next unblocked change.
 158. [x] Preserve distinct static mounts when path or hostname punctuation would
          give them the same nginx route key or rate-limit zone. Keep identity
          stable across hostname splits.
-159. [ ] Serve an existing static package output as a declared site instead of
+159. [x] Serve an existing static package output as a declared site instead of
          copying inline text files. Reuse root and route hosting, sign-in and
          the read-only volume without repackaging the bundle.
+160. [ ] Support a custom index and single-page app fallback on declared static
+         sites. Keep mounted navigation under its own prefix and preserve access
+         checks on assets and fallback pages.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -631,10 +634,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       URL and rejected a variable path. Both splitters kept the help root off
       the mail host and its `/help/` alias off the help host, sharing one
       read-only mount. Both required sign-in through the admitted IPv6 listener
-      with their own callback host. Declaring only the mount produced the same
-      protected routes and volume, projected only the OAuth2 call and required a
-      serving path. Both `/help.v1/` and `/help_v1/` survived the split. No
-      build or live traffic.
+      with their own callback host. Reusing the package as a route-only site
+      kept the protected routes, read-only volume and Nix context. Mixed sources
+      and host paths failed. Both `/help.v1/` and `/help_v1/` survived the
+      split. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

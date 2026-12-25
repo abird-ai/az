@@ -10,7 +10,7 @@
   proxyFields = ["accessLog" "client" "domain" "edgeAuthClient" "errorLog" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "rootRedirect" "service" "timeout" "upstream" "upstreamRedirects"];
   routeFields = ["client" "domain" "edgeAuthClient" "logout" "match" "path" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "service" "target" "timeout" "upstream" "upstreamRedirects"];
   streamProxyFields = ["client" "domain" "listenPort" "port" "portOnly" "protocol" "service"];
-  staticSiteFields = ["domain" "edgeAuthClient" "file" "files" "hostNames" "routes"];
+  staticSiteFields = ["domain" "edgeAuthClient" "file" "files" "hostNames" "root" "routes"];
   staticFileFields = ["content" "path"];
   staticRouteFields = ["domain" "path"];
   httpRedirectFields = ["domain" "status" "to"];
@@ -264,31 +264,35 @@
     assert require (isPath (route.path or null) && route.path != "/") "static site ${name} route path must be a non-root absolute path"; {
       inherit (route) domain path;
     };
+  normalizeStaticSource = name: declaration: let
+    sources = builtins.filter (field: builtins.hasAttr field declaration) ["root" "file" "files"];
+  in
+    assert require (builtins.length sources == 1) "static site ${name} must declare exactly one of root, file or files";
+      if declaration ? root
+      then let
+        inherit (declaration) root;
+      in
+        assert require ((root.type or null) == "derivation" && builtins.isString (root.outPath or null) && builtins.hasContext root.outPath)
+        "static site ${name} root must be a package output"; {root = root.outPath;}
+      else if declaration ? file
+      then {file = normalizeStaticFile name declaration.file;}
+      else
+        assert require (builtins.isList declaration.files) "static site ${name} files must be a list"; let
+          files = map (normalizeStaticFile name) declaration.files;
+          filePaths = uniqueStrings "static site ${name} file paths" (map (file: file.path) files);
+        in
+          assert require (filePaths != []) "static site ${name} files must not be empty"; {inherit files;};
   normalizeStaticSite = name: declaration:
     assert require (builtins.isAttrs declaration) "static site ${name} must be an attribute set";
     assert requireOnly staticSiteFields declaration "static site ${name}"; let
       domain = declaration.domain or null;
       hostNames = uniqueStrings "static site ${name} hostNames" (declaration.hostNames or []);
-      hasFile = declaration ? file;
-      hasFiles = declaration ? files;
-      files =
-        if hasFiles && builtins.isList declaration.files
-        then map (normalizeStaticFile name) declaration.files
-        else [];
-      filePaths = uniqueStrings "static site ${name} file paths" (map (file: file.path) files);
       routes = declaration.routes or [];
     in
       assert require (domain == null || validDomain domain) "static site ${name} references an unknown domain group";
-      assert require (hasFile != hasFiles) "static site ${name} must declare exactly one of file or files";
-      assert require (!hasFiles || builtins.isList declaration.files) "static site ${name} files must be a list";
-      assert require (!hasFiles || filePaths != []) "static site ${name} files must not be empty";
       assert require (builtins.isList routes) "static site ${name} routes must be a list";
       assert require (domain != null || hostNames != [] || routes != []) "static site ${name} must declare a domain, hostNames or routes";
-        (
-          if hasFile
-          then {file = normalizeStaticFile name declaration.file;}
-          else {inherit files;}
-        )
+        normalizeStaticSource name declaration
         // (
           if declaration ? hostNames
           then {inherit hostNames;}
