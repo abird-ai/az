@@ -202,7 +202,7 @@
       roles = ["app"];
     };
   };
-  split = mkFabricStack {
+  splitArgs = {
     addressBases = {
       ipv4 = "10.20";
       ipv6 = "fd42:20:20";
@@ -210,7 +210,13 @@
     definitions.app = splitDefinition;
     registryFor = minimalRegistryFor;
   };
+  split = mkFabricStack splitArgs;
   splitApp = (split.endpointGroupsFor splitDefinition).live.roles.app;
+  v6Only = mkFabricStack (splitArgs
+    // {
+      addressBases = {inherit (splitArgs.addressBases) ipv6;};
+      preferredServiceFamily = "ipv6";
+    });
   splitDependency = endpoint:
     split.resolveDependencyEndpoint {
       name = "app";
@@ -231,6 +237,11 @@
     controller = "original";
     manager = "original-parent";
   };
+  v6Host = overrides:
+    (incus.projectFleet {
+      targets.east = primary v6Only.contract.fabrics.east // overrides;
+      instances = {inherit app;};
+    }).hosts.app.target;
   targets = {
     base = primary split.contract.fabrics.app;
     east = {
@@ -367,6 +378,8 @@ in
     };
   })).success;
   assert splitApp.address == "10.20.3.20" && fleet.hosts.app.target == splitApp.address;
+  assert v6Host {} == splitApp.addresses.ipv6;
+  assert !(builtins.tryEval (v6Host {family = "ipv4";})).success;
   assert fleet.managers.parent.prod.instances.app.network.ipv6
   == {
     address = "fd42:20:20:3::20";

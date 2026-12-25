@@ -257,9 +257,12 @@ implementation. Continue with the next unblocked change.
 71. [x] Show the memory charged to each direct guest in physical and nested
         Incus budgets. Use assignment names and the same hard limits as the
         totals. Keep stopped guests visible and avoid double charging children.
-72. [ ] Default an Incus fleet host to IPv6 when its attached fabric endpoint
+72. [x] Default an Incus fleet host to IPv6 when its attached fabric endpoint
         has only IPv6. Preserve explicit family choices, dual-stack IPv4
         defaults and raw machine settings.
+73. [ ] Infer the service family for IPv6-only stacks, including config-family
+        assembly. Keep IPv4 for dual-stack defaults and reject unavailable
+        explicit preferences.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -379,7 +382,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       and external stack and runtime passed. The same guest declaration followed
       a role from the base fabric to another manager. A mirrored attachment
       required an explicit target and a shared IPv4 address failed even with a
-      different IPv6 address.
+      different IPv6 address. Offline fabric, component and extraction
+      evaluation passed with IPv6-only inventory and rejected an explicit IPv4
+      target.
 - [x] Memory budgets: component boundaries, stack assembly, deployment bindings
       and external stack and repo passed. The physical budget listed both
       stopped guests by assignment name. Only the nested budget charged the

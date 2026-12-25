@@ -939,8 +939,10 @@ IPv4 or IPv6 address on the same fabric.
 
 Without a fabric, specify `target` and keep the machine's existing network. Omit
 `host` for a machine that must stay out of fleet selection. The target inherits
-the fabric project unless you set `project` explicitly. You can set `family`,
-`parent` and `proxyJump` (defaults: IPv4, manager and parent).
+the fabric project unless you set `project` explicitly. Fleet hosts default to
+IPv4 unless the attached fabric member or reservation has only IPv6. Set
+`family` to require a specific address family. `parent` defaults to the manager
+and `proxyJump` to the parent.
 
 To check declared memory offline, set `physicalHost` on each target and a hard
 `machine.limits.memory.max` on each instance. For example, if the `inner`

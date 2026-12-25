@@ -182,9 +182,10 @@ checkout, not AZ.
   feeds the manager and inventory from one placement. A role has one concrete
   [segment](../../lib/stack/fabric/mk.nix) per network; endpoints and access
   selectors follow it. A member or reservation can select its sole attached
-  target. Multiple matches require an explicit target. Address ownership is
-  exclusive per fabric, not per address pair. Subnet-wide grants and DNS/TLS
-  trust do not expand on their own.
+  target. Multiple matches require an explicit target. Inventory defaults to
+  IPv4 except on IPv6-only attachments. The inventory family never narrows the
+  machine's addresses or their per-fabric exclusivity. Subnet-wide grants and
+  DNS/TLS trust do not expand on their own.
   [Incus routing inputs](../../lib/stack/fabric/incus.nix) bind concrete
   segments to a local bridge and project both families into existing firewall
   rules. The physical owner still installs routes.

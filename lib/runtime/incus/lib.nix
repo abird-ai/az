@@ -84,7 +84,6 @@
       inherit (location) manager controller;
       project = location.project or (location.fabric.project or "default");
       logicalName = projectLogicalName project key;
-      family = location.family or "ipv4";
       fabric = location.fabric or null;
       endpoint =
         if fabric == null
@@ -92,6 +91,12 @@
         else if member != null
         then fabric.members.${member} or (throw "Unknown member ${member} on ${fabric.name}")
         else fabric.reservations.${reservation} or (throw "Unknown reservation ${reservation} on ${fabric.name}");
+      family =
+        location.family or (
+          if endpoint != null && builtins.attrNames endpoint.addresses == ["ipv6"]
+          then "ipv6"
+          else "ipv4"
+        );
       attached =
         if fabric == null
         then machine
