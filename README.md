@@ -344,11 +344,14 @@ az fleet graph --flake . --target staging/web         # just preview
 az fleet graph --flake . --service production/website # DNS, bundle and site
 az fleet graph --flake . --stack production           # both production branches
 az fleet plan --flake . --target production/web --target production/bundle
+az fleet plan --flake . --stack production --nix-only
 ```
 
-The project default and each stack's roots are separate. The last command shows
-the desired systems and package output without building them. Use `graph` if the
-selection includes Terraform or unresolved inputs.
+The project default and each stack's roots are separate. The first plan resolves
+only Nix targets. The `--nix-only` preview keeps the whole production selection:
+it shows the desired systems and bundle without building them and marks
+`platform/dns` and `production/site` as unplanned. It doesn't check whether the
+rollout can proceed.
 
 **What changed for the database?** It now belongs to the platform team. With
 `--stack production`, AZ checks `platform/db` and rejects

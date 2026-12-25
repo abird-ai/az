@@ -639,9 +639,17 @@ With the inventory above, both commands list `db` before `web`. Only
 source, `plan` still uses the managed host workflow and can contact hosts.
 
 - Use the same selections as `graph` or one exact `--host` from a host
-  inventory. The same `--inventory` choices apply. Select NixOS systems, Nix
-  package artifacts or both. Use `graph` for selections with Terraform or
-  unresolved input bindings.
+  inventory. The same `--inventory` choices apply. By default, select only NixOS
+  systems and Nix packages with no unresolved inputs.
+- For a [mixed flake](../../README.md#put-it-all-in-one-flake), use
+  `az fleet plan --flake . --stack production --nix-only`. JSON sets
+  `result.nix_only` to `true`. Terraform targets stay in order with
+  `unplanned: true`; their inputs and any NixOS `connection.host` references
+  remain unresolved. Other NixOS inputs and unpinned package inputs are errors.
+- The preview requires at least one selected system or package. It accepts
+  neither `--allow` nor `--status-file`. Success means the desired Nix paths
+  resolved, not that deployment is ready. Use `graph` for inspection-only
+  exports.
 - AZ resolves only selected derivations and rechecks the inventory before
   reporting. It does not build, check output presence or contact hosts.
 - For NixOS, JSON reports `nixos.configuration`, `nixos.drv_path` and

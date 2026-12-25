@@ -155,6 +155,9 @@ enum Inspection {
         /// Compare generations with a saved az --json fleet status report (no live reads).
         #[arg(long, value_name = "PATH", requires = "flake")]
         status_file: Option<PathBuf>,
+        /// Preview desired systems and packages, leaving Terraform and runtime addresses unresolved.
+        #[arg(long, requires = "flake", conflicts_with_all = ["manifest", "allow", "status_file"])]
+        nix_only: bool,
         #[command(flatten)]
         roots: Roots,
     },
@@ -281,12 +284,12 @@ pub fn dispatch(arguments: &[String], nix: &Path) -> Option<Result<()>> {
     } else {
         first
     };
-    let explicit_source = matches!(first.as_str(), "plan" | "run" | "deploy" | "status")
-        && arguments
-            .iter()
-            .take_while(|arg| *arg != "--")
-            .any(|arg| matches!(arg.split('=').next(), Some("--flake" | "--manifest")));
-    (explicit_source || matches!(verb.as_str(), "targets" | "stacks" | "graph" | "bindings"))
+    let local_action = matches!(first.as_str(), "plan" | "run" | "deploy" | "status")
+        && arguments.iter().take_while(|arg| *arg != "--").any(|arg| {
+            matches!(arg.split('=').next(), Some("--flake" | "--manifest"))
+                || (first == "plan" && arg == "--nix-only")
+        });
+    (local_action || matches!(verb.as_str(), "targets" | "stacks" | "graph" | "bindings"))
         .then(|| run(arguments, nix))
 }
 
@@ -389,6 +392,7 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
             input,
             host,
             status_file,
+            nix_only,
             mut roots,
         } => {
             let Some(flake) = &input.flake else {
@@ -405,7 +409,12 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
                 }
                 roots.target.push(host);
             }
-            let mut graph = source.plan(&roots.target, roots.stack.as_deref(), &roots.allow)?;
+            let mut graph = source.plan(
+                &roots.target,
+                roots.stack.as_deref(),
+                &roots.allow,
+                nix_only,
+            )?;
             if let Some(path) = status_file {
                 graph.compare_status(&source.spec, &path)?;
             }
@@ -457,8 +466,14 @@ fn print_graph(graph: Graph<'_>) {
     if graph.inspection_only {
         println!("Inspection only; no execution authority");
     }
+    if graph.nix_only {
+        println!("Nix-only preview; no execution readiness assessed");
+    }
     for node in graph.targets {
         println!("{}  {}  {}", node.id, node.kind, node.selection);
+        if node.unplanned {
+            println!("  unplanned (Terraform)");
+        }
         println!("  {}: {}", node.operation, node.authority.label());
         for (key, value) in node.details {
             println!("  {key}: {value}");
@@ -634,6 +649,44 @@ mod tests {
         assert!(
             Inspection::try_parse_from(["fleet", "graph", "--impact", "--details"])
                 .is_err_and(|e| e.kind() == clap::error::ErrorKind::ArgumentConflict)
+        );
+    }
+
+    #[test]
+    fn nix_only_keeps_unplanned_dependencies_and_runtime_references() {
+        let mut spec = scoped_spec();
+        spec.inspection_only = false;
+        let roots = ["production/www".into(), "production/docs".into()];
+        let mut graph = spec.graph(&roots, None, &[]).unwrap();
+        assert!(graph.nix_targets(&spec, false).is_err());
+        graph.nix_targets(&spec, true).unwrap();
+        let preview = json!(graph);
+        assert_eq!(preview["nix_only"], true);
+        let nodes = &preview["targets"];
+        assert_eq!(nodes[0]["unplanned"], true);
+        assert_eq!(nodes[1]["id"], "production/docs");
+        assert_eq!(nodes[2]["unplanned"], true);
+        assert_eq!(nodes[2]["authority"], "imported");
+        assert!(nodes[2].get("outcome").is_none());
+        assert_eq!(
+            nodes[3]["inputs"]["connection.host"],
+            json!({"from":"platform/edge", "output":"address", "type":"string"})
+        );
+        let mut terraform = spec.graph(&[], None, &[]).unwrap();
+        assert!(terraform.nix_targets(&spec, true).is_err());
+        let args = ["fleet", "plan", "--nix-only"];
+        assert!(
+            Inspection::try_parse_from(args.into_iter().chain(["--manifest=az.toml"])).is_err()
+        );
+        for option in ["--allow=activate:web", "--status-file=saved.json"] {
+            assert!(
+                Inspection::try_parse_from(args.into_iter().chain(["--flake=.", option]))
+                    .is_err_and(|e| e.kind() == clap::error::ErrorKind::ArgumentConflict)
+            );
+        }
+        assert!(
+            Inspection::try_parse_from(args)
+                .is_err_and(|e| e.kind() == clap::error::ErrorKind::MissingRequiredArgument)
         );
     }
 

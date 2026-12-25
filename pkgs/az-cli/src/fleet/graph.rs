@@ -32,6 +32,8 @@ impl std::fmt::Display for PartialExecution {
 struct Graph<'a> {
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     inspection_only: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    nix_only: bool,
     roots: BTreeSet<&'a str>,
     targets: Vec<Node<'a>>,
 }
@@ -97,6 +99,8 @@ struct Node<'a> {
     details: BTreeMap<&'static str, &'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     outcome: Option<execution::Outcome>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    unplanned: bool,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     waiting_for: BTreeSet<&'a str>,
     requires: &'a BTreeSet<String>,
@@ -241,6 +245,7 @@ impl DeploymentSpec {
                 rollback_of,
                 details: BTreeMap::new(),
                 outcome: None,
+                unplanned: false,
                 waiting_for: BTreeSet::new(),
                 authority: if allowed.contains(id) {
                     Authority::Granted
@@ -282,6 +287,7 @@ impl DeploymentSpec {
         }
         Ok(Graph {
             inspection_only: self.inspection_only,
+            nix_only: false,
             roots,
             targets,
         })

@@ -3,12 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
 
 use super::manifest::{DeploymentSpec, Implementation, OutputType};
-use super::{Graph, status::Comparison};
+use super::{Graph, Node, status::Comparison};
 use crate::fleet::build::NixStorePath;
 use crate::fleet::deploy::SystemGeneration;
 use crate::fleet::inventory::Inventory;
@@ -226,6 +226,67 @@ fn package_plan_reports_validated_metadata_without_a_build() {
     );
 }
 
+pub(super) struct NixTargets<'g, 'a> {
+    configurations: Vec<(&'g mut Node<'a>, &'a str)>,
+    packages: Vec<(&'g mut Node<'a>, NixPackage<'a>)>,
+}
+
+impl<'a> Graph<'a> {
+    pub(super) fn nix_targets(
+        &mut self,
+        spec: &'a DeploymentSpec,
+        nix_only: bool,
+    ) -> Result<NixTargets<'_, 'a>> {
+        self.nix_only = nix_only;
+        let mut configurations = Vec::new();
+        let mut packages = Vec::new();
+        for node in &mut self.targets {
+            let target = &spec.targets[node.id];
+            match &target.implementation {
+                Implementation::Nixos { configuration, .. } => {
+                    // A runtime address is not an input to the toplevel derivation.
+                    ensure!(
+                        node.inputs
+                            .keys()
+                            .all(|&key| nix_only && key == "connection.host"),
+                        "{}: cannot plan with unresolved inputs",
+                        node.id
+                    );
+                    configurations.push((node, configuration.as_str()));
+                }
+                Implementation::Artifact {
+                    package, output, ..
+                } => {
+                    ensure!(
+                        node.inputs.is_empty(),
+                        "{}: cannot plan with unresolved inputs",
+                        node.id
+                    );
+                    let package = NixPackage::new(package, output.as_deref(), &target.outputs)
+                        .with_context(|| format!("{}: invalid Nix artifact", node.id))?;
+                    packages.push((node, package));
+                }
+                Implementation::Terraform(_) => {
+                    ensure!(
+                        nix_only,
+                        "{}: --flake planning supports only NixOS and Nix artifacts",
+                        node.id
+                    );
+                    node.unplanned = true;
+                }
+            }
+        }
+        ensure!(
+            !configurations.is_empty() || !packages.is_empty(),
+            "--nix-only requires a selected NixOS system or Nix artifact"
+        );
+        Ok(NixTargets {
+            configurations,
+            packages,
+        })
+    }
+}
+
 pub(super) struct Flake<'a> {
     pub spec: DeploymentSpec,
     root: &'a Path,
@@ -265,34 +326,13 @@ impl<'a> Flake<'a> {
         targets: &'g [String],
         stack: Option<&str>,
         grants: &[String],
+        nix_only: bool,
     ) -> Result<Graph<'g>> {
         let mut graph = self.spec.graph(targets, stack, grants)?;
-        let mut configurations = Vec::new();
-        let mut packages = Vec::new();
-        for node in &mut graph.targets {
-            let target = &self.spec.targets[node.id];
-            ensure!(
-                node.inputs.is_empty(),
-                "{}: cannot plan with unresolved inputs",
-                node.id
-            );
-            match &target.implementation {
-                Implementation::Nixos { configuration, .. } => {
-                    configurations.push((node, configuration.as_str()));
-                }
-                Implementation::Artifact {
-                    package, output, ..
-                } => {
-                    let package = NixPackage::new(package, output.as_deref(), &target.outputs)
-                        .with_context(|| format!("{}: invalid Nix artifact", node.id))?;
-                    packages.push((node, package));
-                }
-                Implementation::Terraform(_) => bail!(
-                    "{}: --flake planning supports only NixOS and Nix artifacts",
-                    node.id
-                ),
-            }
-        }
+        let NixTargets {
+            configurations,
+            packages,
+        } = graph.nix_targets(&self.spec, nix_only)?;
         for (node, package) in packages {
             node.artifact = Some(
                 package
