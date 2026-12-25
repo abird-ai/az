@@ -141,7 +141,12 @@ validate_registry() {
 }
 
 validate_registry "$incoming_registry" incoming
-if [ "$action" = boot ] && @JQ@ -e '.domains | length > 0' >/dev/null <"$incoming_registry"; then
+# A physical switch refreshes the loader after promotion. This is not a
+# deferred switch: all three names must identify the already running system.
+# Fall through to the full admission checks even on a refresh.
+if [ "$action" = boot ] && @JQ@ -e '.domains | length > 0' >/dev/null <"$incoming_registry" &&
+	! [[ $incoming -ef /run/current-system && $current_system -ef /run/current-system &&
+		$incoming -ef /nix/var/nix/profiles/system ]]; then
 	echo "boot activation cannot guarantee projection admission at the later reboot; use switch, test, or dry-activate" >&2
 	exit 1
 fi

@@ -125,6 +125,24 @@ in
       reject 'boot activation cannot guarantee projection admission' legacy modern boot normal
       reject 'boot activation cannot guarantee agent-free admission' modern legacy boot rollback
 
+      # Physical promotion is followed by a bootloader-only refresh.
+      saved_preflight="$PREFLIGHT"
+      substitute "$PREFLIGHT" ./refresh \
+        --replace-fail /run/current-system "$PWD/running" \
+        --replace-fail /nix/var/nix/profiles/system "$PWD/profile"
+      chmod +x ./refresh
+      PREFLIGHT="$PWD/refresh"
+      ln -s modern running
+      ln -s legacy profile
+      reject 'boot activation cannot guarantee projection admission' modern modern boot normal
+      ln -sfn modern profile
+      admit modern modern boot normal | jq -e '.result.checks | length == 2'
+      reject 'boot activation cannot guarantee projection admission' legacy modern boot normal
+      ln -sfn legacy running
+      reject 'boot activation cannot guarantee projection admission' modern modern boot normal
+      reject 'boot activation cannot guarantee projection admission' legacy modern boot normal
+      PREFLIGHT="$saved_preflight"
+
       # Even byte-identical or dangling retired views veto both directions.
       cp -a modern dual
       retired=dual/etc/abird-host-agent
