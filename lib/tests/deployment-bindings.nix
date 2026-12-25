@@ -608,6 +608,8 @@ in
       addresses = workerAddresses;
     };
   };
+  assert compared.deploymentStateResources.${buckets.state} == {${bucketAddress} = "platform/assets";};
+  assert builtins.all (address: compared.deploymentStateResources.${apps.state}.${address} == "production/worker") workerAddresses;
   assert rejects (override {website.stateAddresses.worker = workerAddresses;}) platform;
   assert rejects (override {website = apps // {stateAddresses.other = workerAddresses;};}) platform;
   assert rejects (override {website.state = "cloudflare-platform";}) shared;

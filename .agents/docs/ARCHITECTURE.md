@@ -148,8 +148,10 @@ checkout, not AZ.
 - [Binding tests](../../lib/tests/deployment-bindings.nix): an offer, grant and
   matching consumer describe intended access. They cannot verify live IAM or
   reachability. Keep the complete export inspection-only when required.
-  [Flake assembly](../../lib/flake/fleet.nix) rejects a downgraded export. State
-  addresses stay in `config.deploymentStateOwners`, not CLI inputs.
+  [Flake assembly](../../lib/flake/fleet.nix) rejects a downgraded export.
+  `config.deploymentStateResources` indexes `deploymentStateOwners` by state
+  label and exact native address. Only the scoped resource name crosses into
+  graph selection, never the address.
   [HTTPS gateways](../../README.md#route-a-host-backed-website) pair a route
   binding and a hostname offer for one domain. Origin and DNS grants stay
   independent. A NixOS gateway accepts only a granted, canonical HTTPS route

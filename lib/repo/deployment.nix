@@ -49,6 +49,17 @@
     builtins.listToAttrs (concatMap stateOwnersFor
       (builtins.filter (entry: entry.target ? stateAddresses) targets));
 
+  # An address is unique only within its declared state.
+  resourcesByState = builtins.groupBy (resource: stateOwners.${resource}.state) (attrNames stateOwners);
+  indexAddresses = _: names:
+    builtins.listToAttrs (concatMap (resource:
+      map (address: {
+        name = address;
+        value = resource;
+      })
+      stateOwners.${resource}.addresses)
+    names);
+
   # Eight hex groups, or one :: replacing at least one group.
   ipv6Host = host: let
     split = separator: value: builtins.filter builtins.isString (builtins.split separator value);
@@ -417,6 +428,7 @@ in
     } {
       deploymentBindings = deploymentBindings;
       deploymentStateOwners = stateOwners;
+      deploymentStateResources = mapAttrs indexAddresses resourcesByState;
       # v1 cannot verify external facts or enforce workload policy at execution.
       deployment = graph // {inspectionOnly = true;};
     }

@@ -298,9 +298,12 @@ implementation. Continue with the next unblocked change.
 85. [x] Explain unavailable generation comparisons in saved-status plans.
         Distinguish a missing host row, a reported unavailable host and a
         missing persistent profile without echoing report diagnostics.
-86. [ ] Map a Terraform state label and native address back to the scoped
+86. [x] Map a Terraform state label and native address back to the scoped
         resource for impact inspection. Reuse validated ownership, keep native
         addresses outside v1 and select only whole targets.
+87. [ ] Show direct consumers of each bound resource, including external
+        resources without a target. Distinguish actual binding declarations from
+        unused grants and whole-target graph impact.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -358,7 +361,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       could not weaken site protection. A gateway requiring a listener rejected
       a route grant without one. Private grants kept bare IPv6 outside v1 and
       preserved SSH. Invalid addresses, missing grants and protected alias
-      overrides failed.
+      overrides failed. State and address resolved the Worker and R2 resource
+      names without changing the graph or reading live state.
 - [x] Offline service-client, AI projection and module, extraction and
       component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. Logout kept its public redirect.

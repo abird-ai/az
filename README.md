@@ -1038,10 +1038,16 @@ Call it separately for the storage root with its own module name and
 native keys. Neither binding values nor credentials are projected.
 
 Inspect `config.deploymentStateOwners."platform/assets"` for the target,
-provider, state and addresses. An address can belong to only one resource in
-that state. Addresses are opaque declarations, not live state lookups or
-partial-apply selectors. Adding this metadata alone makes the exported graph
-inspection-only; it does not change the root, workspace or inputs.
+provider, state and addresses. To look up a resource in the other direction, use
+`config.deploymentStateResources.${state}.${address}` with the exact state label
+and native address. For the bucket above this returns `"platform/assets"`. Use
+`graph --impact --resource platform/assets` to inspect dependents of the **whole
+target**, not just the bucket.
+
+An address can belong to only one resource in that state. These are declared
+addresses, not live lookups or partial-apply selectors. Adding this metadata
+alone makes the graph inspection-only; it doesn't change the root, workspace or
+inputs.
 
 ### Resolve a managed host address
 
