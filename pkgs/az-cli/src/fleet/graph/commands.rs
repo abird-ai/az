@@ -564,6 +564,12 @@ fn print_graph(graph: Graph<'_>) {
     for id in graph.blocking_hosts {
         println!("Blocking required host: {id}");
     }
+    for (root, hosts) in graph.blocked_roots {
+        println!(
+            "Root {root} blocked by: {}",
+            hosts.into_iter().collect::<Vec<_>>().join(", ")
+        );
+    }
     for node in graph.targets {
         println!("{}  {}  {}", node.id, node.kind, node.selection);
         if node.unplanned {

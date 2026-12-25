@@ -387,9 +387,12 @@ implementation. Continue with the next unblocked change.
 115. [x] Trace a public hostname from its DNS binding through the same gateway
          to the HTTPS origin. Report only connected declarations. Do not infer a
          route from an alias or change claim admission.
-116. [ ] Show which required hosts block each selected root in a saved-status
+116. [x] Show which required hosts block each selected root in a saved-status
          plan. Trace through intermediate packages and Terraform targets, keep
          direct waiting links and exclude ordering-only paths.
+117. [ ] Let HTTP and stream service proxies use a resolved private listener
+         binding as their upstream. Preserve listener and TLS settings, reject
+         competing endpoint choices and keep edge authentication independent.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -435,10 +438,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       `connection.host` and check-only imports, excluding independent roots from
       the latter. An unused export showed no imports or responsible roots.
       Nix-only previews showed readiness declarations and waves on request, kept
-      host references unresolved and rejected NixOS exports. Only directly
-      blocking hosts appeared in the summary. Dependencies carried the blocker
-      through a package and unplanned Terraform root. Profile drift alone
-      cleared the list and showed which generation matched. Missing rows,
+      host references unresolved and rejected NixOS exports. A selected root
+      listed its own blocker and one inherited through a package and unplanned
+      Terraform target. An ordering-only root stayed clear. Profile drift alone
+      cleared both summaries and showed which generation matched. Missing rows,
       unavailable hosts and missing profiles stayed distinct without masking a
       missing dispatcher. No package build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A

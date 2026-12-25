@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use super::{Graph, manifest::DeploymentSpec};
+use super::{DependencyLinks, Graph, manifest::DeploymentSpec};
 use crate::fleet::deploy::{GenerationChange, SystemGeneration};
 use crate::fleet::inventory::DeployMode;
 use crate::fleet::plan::{Recovery, Transition, installed_blocker};
@@ -224,7 +224,30 @@ impl<'a> Graph<'a> {
         }
         self.trace_blockers(spec, |node| blocking_hosts.contains(node.id));
         self.blocking_hosts = blocking_hosts;
+        self.blocked_roots = self.blockers_by_root();
         Ok(())
+    }
+
+    fn blockers_by_root(&self) -> DependencyLinks<'a> {
+        let mut blockers = DependencyLinks::new();
+        if self.blocking_hosts.is_empty() {
+            return blockers;
+        }
+        // Each waiting link points to an earlier node with known blockers.
+        for node in &self.targets {
+            let mut hosts = BTreeSet::new();
+            if self.blocking_hosts.contains(node.id) {
+                hosts.insert(node.id);
+            }
+            for &dep in &node.waiting_for {
+                hosts.extend(blockers[dep].iter().copied());
+            }
+            if !hosts.is_empty() {
+                blockers.insert(node.id, hosts);
+            }
+        }
+        blockers.retain(|id, _| self.roots.contains(id));
+        blockers
     }
 }
 
@@ -288,6 +311,7 @@ fn saved_blocker_crosses_packages_and_unplanned_roots_without_replacing_host_fac
         .unwrap();
     let plan = json!(graph);
     assert_eq!(plan["blocking_hosts"], json!(["db"]));
+    assert_eq!(plan["blocked_roots"], json!({"web": ["db"]}));
     let nodes = &plan["targets"];
     assert_eq!(
         nodes[0]["nixos"]["comparison"]["unavailable_reason"],
@@ -319,6 +343,7 @@ fn saved_blocker_crosses_packages_and_unplanned_roots_without_replacing_host_fac
             .unwrap();
         let plan = json!(graph);
         assert!(plan.get("blocking_hosts").is_none());
+        assert!(plan.get("blocked_roots").is_none());
         let system = &plan["targets"][4]["nixos"];
         assert_eq!(system["comparison"]["change"], "profile_drift");
         assert_eq!(system["comparison"]["desired_matches"], expected);
@@ -333,6 +358,7 @@ fn saved_blocker_crosses_packages_and_unplanned_roots_without_replacing_host_fac
         .unwrap();
     let plan = json!(graph);
     assert_eq!(plan["blocking_hosts"], json!(["db", "web"]));
+    assert_eq!(plan["blocked_roots"], json!({"web": ["db", "web"]}));
     let nodes = &plan["targets"];
     assert_eq!(
         nodes[0]["nixos"]["comparison"]["unavailable_reason"],

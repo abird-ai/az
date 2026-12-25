@@ -44,7 +44,9 @@
   diagnostics. Installed blockers retain precedence for the transition.
   `blocking_hosts` lists only required hosts whose own transition blocks. Use
   that set for exit status and to propagate `waiting_for` through hard
-  dependencies, including packages and unplanned Terraform nodes.
+  dependencies, including packages and unplanned Terraform nodes. Saved plans
+  follow those links to collect each selected root's own and inherited blocking
+  hosts in `blocked_roots`. This summary does not affect admission.
 - [Local execution](../../pkgs/az-cli/src/fleet/graph/execution.rs) rechecks
   hard ancestors in graph order before use and before committing a change. A
   driver error preserves earlier outcomes and traces known blockers through hard

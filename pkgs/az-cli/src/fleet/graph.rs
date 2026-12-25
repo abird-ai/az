@@ -37,6 +37,8 @@ struct Graph<'a> {
     roots: BTreeSet<&'a str>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     blocking_hosts: BTreeSet<&'a str>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    blocked_roots: DependencyLinks<'a>,
     targets: Vec<Node<'a>>,
 }
 
@@ -457,6 +459,7 @@ impl DeploymentSpec {
             nix_only: false,
             roots,
             blocking_hosts: BTreeSet::new(),
+            blocked_roots: DependencyLinks::new(),
             targets,
         })
     }

@@ -751,6 +751,10 @@ az --json fleet plan --flake . --stack production --nix-only --status-file ../st
 - Start with `result.blocking_hosts` for required hosts whose own status blocks
   the plan. The list is omitted when empty. If `web` matches its desired system
   but depends on an unavailable `db`, only `db` appears here.
+- `result.blocked_roots` maps each affected root to its blocking hosts. In that
+  example, selecting `web` gives `{"web": ["db"]}`. If `web` also has a missing
+  dispatcher, the list becomes `["db", "web"]`. Unaffected roots and an empty
+  map are omitted.
 - Follow each target's `waiting_for` links to trace that dependency, even
   through a package or an unplanned Terraform target. An unplanned target alone,
   ordering (`after`) and ordinary generation differences don't block dependents.
