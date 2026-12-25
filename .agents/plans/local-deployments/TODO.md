@@ -277,9 +277,12 @@ implementation. Continue with the next unblocked change.
 78. [x] Identify the consumer inputs affected by an output in `graph --impact`.
         Include downstream links but distinguish a readiness gate from reading a
         value. Keep unrelated exports out of filtered results.
-79. [ ] Let `graph --why ID --from-output NAME` identify which selected roots
+79. [x] Let `graph --why ID --from-output NAME` identify which selected roots
         depend on that export. Share readiness and binding rules with impact
         inspection without expanding the selection.
+80. [ ] Let gateways require a declared public website root. Distinguish a
+        public base policy from a bare URL, keep separately protected mounts
+        valid and preserve named whole-site requirements.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -319,8 +322,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       details showed scoped bindings and dependency waves, including imports and
       selected `after` edges. Selection explanations named the source of
       `connection.host` and omitted inputs for a self-selected root. A mixed
-      `requires`/`after` cycle excluded a blocked consumer. Impact showed the
-      downstream host input for the address export, not the readiness gate.
+      `requires`/`after` cycle excluded a blocked consumer. Both traces
+      distinguished the host address input from a readiness gate. Output-scoped
+      explanations excluded producer self-selection and unselected consumers.
       Nix-only previews showed readiness declarations and waves on request, kept
       host references unresolved and rejected NixOS exports. A saved host
       blocker crossed a package and an unplanned Terraform root without

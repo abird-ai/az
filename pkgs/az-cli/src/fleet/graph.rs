@@ -38,10 +38,30 @@ struct Graph<'a> {
     targets: Vec<Node<'a>>,
 }
 
+#[derive(Clone, Copy)]
+struct OutputFilter<'a> {
+    producer: &'a str,
+    name: &'a str,
+    readiness: bool,
+}
+
+impl OutputFilter<'_> {
+    // Readiness gates every hard dependent, even without a value binding.
+    fn follows(self, producer: &str, output: Option<&str>) -> bool {
+        self.readiness || producer != self.producer || output == Some(self.name)
+    }
+
+    fn includes(self, input: Input<'_>) -> bool {
+        input.from != self.producer || input.output == self.name
+    }
+}
+
 #[derive(Serialize)]
 struct SelectionReason<'a> {
     inspection_only: bool,
     target: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from_output: Option<&'a str>,
     roots: BTreeSet<&'a str>,
     dependencies: BTreeMap<&'a str, BTreeSet<&'a str>>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -49,12 +69,20 @@ struct SelectionReason<'a> {
 }
 
 impl<'a> Graph<'a> {
-    fn why(&self, spec: &'a DeploymentSpec, id: &str) -> Result<SelectionReason<'a>> {
+    fn why(
+        &self,
+        spec: &'a DeploymentSpec,
+        id: &str,
+        from_output: Option<&'a str>,
+    ) -> Result<SelectionReason<'a>> {
         let mut nodes = self.targets.iter();
         let target = nodes
             .find(|node| node.id == id)
             .with_context(|| format!("{id}: target is not in the selected graph"))?
             .id;
+        let filter = from_output
+            .map(|name| spec.output_filter(target, name))
+            .transpose()?;
 
         // Dependencies precede consumers. Keep only direct links reaching the
         // requested ID, including all branches of a shared dependency.
@@ -62,15 +90,16 @@ impl<'a> Graph<'a> {
         let mut inputs = InputLinks::new();
         for node in nodes {
             let via: BTreeSet<_> = spec.targets[node.id]
-                .hard_edges()
-                .map(String::as_str)
+                .hard_edges_with_outputs()
+                .filter(|(dep, output)| filter.is_none_or(|f| f.follows(dep, *output)))
+                .map(|(dep, _)| dep.as_str())
                 .filter(|&dep| dep == target || dependencies.contains_key(dep))
                 .collect();
             if via.is_empty() {
                 continue;
             }
             for (&name, &input) in &node.inputs {
-                if via.contains(input.from) {
+                if via.contains(input.from) && filter.is_none_or(|f| f.includes(input)) {
                     inputs.entry(node.id).or_default().insert(name, input);
                 }
             }
@@ -80,11 +109,14 @@ impl<'a> Graph<'a> {
             .roots
             .iter()
             .copied()
-            .filter(|&root| root == target || dependencies.contains_key(root))
+            .filter(|&root| {
+                (root == target && from_output.is_none()) || dependencies.contains_key(root)
+            })
             .collect();
         Ok(SelectionReason {
             inspection_only: true,
             target,
+            from_output,
             roots,
             dependencies,
             inputs,
@@ -371,41 +403,41 @@ impl DeploymentSpec {
         })
     }
 
+    fn output_filter<'a>(&self, id: &'a str, name: &'a str) -> Result<OutputFilter<'a>> {
+        let producer = &self.targets[id];
+        ensure!(
+            producer.outputs.contains_key(name),
+            "{id}: no declared output {name}"
+        );
+        Ok(OutputFilter {
+            producer: id,
+            name,
+            readiness: matches!(&producer.implementation,
+                Implementation::Terraform(root) if root.readiness.as_deref() == Some(name)),
+        })
+    }
+
     fn impact<'a>(
         &'a self,
         roots: BTreeSet<&'a str>,
         from_output: Option<&'a str>,
     ) -> Result<Impact<'a>> {
-        let mut first_hop = None;
-        if let Some(name) = from_output {
+        let filter = if let Some(name) = from_output {
             ensure!(
                 roots.len() == 1,
                 "--from-output requires exactly one producer"
             );
-            let &id = roots.first().expect("one producer");
-            let producer = &self.targets[id];
-            ensure!(
-                producer.outputs.contains_key(name),
-                "{id}: no declared output {name}"
-            );
-            // Readiness gates every hard dependent, even without a value binding.
-            if !matches!(&producer.implementation,
-                Implementation::Terraform(root) if root.readiness.as_deref() == Some(name))
-            {
-                first_hop = Some((id, name));
-            }
-        }
+            Some(self.output_filter(roots.first().expect("one producer"), name)?)
+        } else {
+            None
+        };
 
         let mut downstream: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (id, target) in &self.targets {
             for (dep, output) in target.hard_edges_with_outputs() {
-                if let Some((producer, name)) = first_hop
-                    && dep == producer
-                    && output != Some(name)
-                {
-                    continue;
+                if filter.is_none_or(|f| f.follows(dep, output)) {
+                    downstream.entry(dep).or_default().push(id);
                 }
-                downstream.entry(dep).or_default().push(id);
             }
         }
 
@@ -424,14 +456,10 @@ impl DeploymentSpec {
                 via.insert(producer);
             }
         }
-        // A readiness gate can affect a consumer without supplying an input.
         let mut inputs = InputLinks::new();
         for (&id, via) in &consumers {
             for (key, input) in self.typed_inputs(&self.targets[id]) {
-                if via.contains(input.from)
-                    && from_output
-                        .is_none_or(|name| !roots.contains(input.from) || input.output == name)
-                {
+                if via.contains(input.from) && filter.is_none_or(|f| f.includes(input)) {
                     inputs.entry(id).or_default().insert(key, input);
                 }
             }

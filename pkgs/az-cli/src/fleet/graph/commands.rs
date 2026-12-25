@@ -140,13 +140,13 @@ enum Inspection {
     /// Explain dependencies in order without evaluating providers or applying changes.
     Graph {
         /// Explain which roots selected this exact target and through which dependencies.
-        #[arg(long, value_name = "ID", conflicts_with_all = ["allow", "impact", "from_output", "details"])]
+        #[arg(long, value_name = "ID", group = "trace", conflicts_with_all = ["allow", "impact", "details"])]
         why: Option<String>,
         /// Trace downstream consumers of the selected roots instead of prerequisites.
-        #[arg(long, conflicts_with = "allow")]
+        #[arg(long, group = "trace", conflicts_with = "allow")]
         impact: bool,
         /// Trace one declared export of a single producer instead of the whole target.
-        #[arg(long, requires = "impact", value_name = "NAME")]
+        #[arg(long, requires = "trace", value_name = "NAME")]
         from_output: Option<String>,
         /// Show dependency waves, owned services and resources, selectors, outputs and readiness.
         #[arg(long, conflicts_with = "impact")]
@@ -405,7 +405,7 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
             roots.resolve(&spec)?;
             let mut graph = spec.graph(&roots.target, roots.stack.as_deref(), &roots.allow)?;
             if let Some(id) = why {
-                return show_reason(graph.why(&spec, &id)?);
+                return show_reason(graph.why(&spec, &id, from_output.as_deref())?);
             }
             if impact {
                 return show_impact(spec.impact(graph.roots, from_output.as_deref())?);
@@ -473,6 +473,12 @@ fn show_reason(reason: SelectionReason<'_>) -> Result<()> {
         return report(reason);
     }
     println!("Why {} is selected (inspection only)", reason.target);
+    if let Some(name) = reason.from_output {
+        println!("From output: {name}");
+        if reason.roots.is_empty() {
+            println!("No selected roots depend on this output");
+        }
+    }
     for root in reason.roots {
         println!("Root: {root}");
     }
@@ -843,7 +849,7 @@ mod tests {
         let spec = scoped_spec();
         let roots = ["production/worker", "production/www"].map(str::to_owned);
         let graph = spec.graph(&roots, None, &[]).unwrap();
-        let reason = graph.why(&spec, "platform/dns").unwrap();
+        let reason = graph.why(&spec, "platform/dns", None).unwrap();
         assert_eq!(json!(reason.roots), json!(roots));
         assert_eq!(
             json!(reason.dependencies),
@@ -860,11 +866,25 @@ mod tests {
             }})
         );
         // Worker orders after www, but does not select it.
-        let direct = graph.why(&spec, "production/www").unwrap();
+        let direct = graph.why(&spec, "production/www", None).unwrap();
         assert_eq!(json!(direct.roots), json!(["production/www"]));
         assert!(direct.dependencies.is_empty());
         assert!(json!(direct).get("inputs").is_none());
-        assert!(graph.why(&spec, "production/docs").is_err());
+        assert!(graph.why(&spec, "production/docs", None).is_err());
+        let selected = graph.why(&spec, "platform/edge", Some("address")).unwrap();
+        assert_eq!(json!(selected.roots), json!(["production/www"]));
+        assert_eq!(json!(selected)["from_output"], "address");
+        assert!(
+            Inspection::try_parse_from([
+                "fleet",
+                "graph",
+                "--why",
+                "platform/edge",
+                "--from-output",
+                "address"
+            ])
+            .is_ok()
+        );
         assert!(
             Inspection::try_parse_from([
                 "fleet",
@@ -924,6 +944,12 @@ mod tests {
         assert!(ready.consumers.contains_key("production/worker"));
         assert!(json!(ready).get("inputs").is_none());
         assert!(spec.impact(roots, Some("unknown")).is_err());
+
+        let selected = ["platform/edge", "production/worker"].map(str::to_owned);
+        let graph = spec.graph(&selected, None, &[]).unwrap();
+        let why = |name| graph.why(&spec, "platform/edge", Some(name)).unwrap();
+        assert!(why("address").roots.is_empty());
+        assert_eq!(json!(why("ready").roots), json!(["production/worker"]));
         assert!(
             Inspection::try_parse_from(["fleet", "graph", "--from-output", "address"]).is_err()
         );

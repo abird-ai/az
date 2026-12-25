@@ -591,13 +591,15 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   the affected bindings by consumer and input name. The trace follows `requires`
   and typed inputs transitively, never `after`. It accepts no `--allow` and does
   not select those consumers for deployment.
-- To trace one export, use
-  `az fleet graph --impact --target platform/dns --from-output zone`. Select
-  exactly one producer and use a declared output name, not a Nix output
-  selector. JSON reports the filter in `from_output`. AZ starts with direct
-  references (including `connection.host`), then follows all hard dependencies
-  downstream. A Terraform readiness output gates every hard dependent, even
-  those that don't read its value.
+- To trace one export within the selection, use
+  `az fleet graph --why platform/dns --from-output zone`. A producer doesn't
+  consume its own output. If no selected root needs the export, `roots` is
+  empty. To check all consumers instead, select exactly one producer:
+  `az fleet graph --impact --target platform/dns --from-output zone`. Both use
+  the declared output name, not a Nix output selector, and report it in
+  `from_output`. AZ starts with direct references (including `connection.host`),
+  then follows all hard dependencies downstream. A Terraform readiness output
+  gates every hard dependent, even those that don't read its value.
 - Terraform directories resolve from the manifest or flake directory (`engine`:
   `tofu` by default or `terraform`). A `nixos` target requires `configuration`
   and `connection.host` (literal or string output). An `artifact` declares
