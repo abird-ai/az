@@ -528,11 +528,9 @@ impl<'a> NativeFleetEffects<'a> {
     /// The retained handoff, not UI state, selects the execution authority.
     pub fn execute(&mut self) -> Result<()> {
         if let Some(route) = &self.inventory.route_decision {
-            self.progress.message_field_with_metadata(
-                "Route",
-                route.selected.as_str(),
-                Some(route.provenance()),
-            );
+            let (label, paths) = route.banner(self.inventory, &self.selection.ordered);
+            self.progress
+                .message_field_with_metadata("Route", label, paths);
         }
         if matches!(self.invocation.action, Action::Deploy | Action::Run)
             && !self.invocation.options.dry_run

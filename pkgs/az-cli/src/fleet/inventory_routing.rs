@@ -104,16 +104,38 @@ impl RouteSource {
 }
 
 impl RouteDecision {
-    pub(crate) fn provenance(&self) -> Cow<'static, str> {
-        let source = self.source.label(self.self_host.as_deref());
+    /// A named jump counts even when the destination uses its default target.
+    pub(super) fn banner(
+        &self,
+        inventory: &Inventory,
+        hosts: &[String],
+    ) -> (Cow<'static, str>, Option<Cow<'static, str>>) {
+        let name = match self.selected {
+            RouteName::Default => "default",
+            RouteName::Cf => "cloudflare",
+            RouteName::Ts => "tailscale",
+        };
+        let mut paths = Cow::Borrowed(name);
+        if self.selected != RouteName::Default {
+            let named = hosts
+                .iter()
+                .filter_map(|host| inventory.hosts[host].routing.as_ref())
+                .filter(|route| route.effective)
+                .count();
+            let plain = hosts.len() - named;
+            if named == 0 {
+                paths = Cow::Borrowed("default");
+            } else if plain != 0 {
+                paths = format!("{name} ×{named}, default ×{plain}").into();
+            }
+        }
         if self.request == RouteRequest::Auto {
-            format!("auto: {source}").into()
+            ("auto".into(), Some(paths))
         } else {
-            source
+            (paths, None)
         }
     }
 }
-
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RouteHopResolution {
@@ -635,7 +657,7 @@ fn resolve_route_decision(
             if !identity.managed {
                 return Ok(RouteDecision {
                     request,
-                    selected: RouteName::Cf,
+                    selected: RouteName::Default,
                     source: RouteSource::Developer,
                     self_host: None,
                 });
@@ -886,7 +908,7 @@ mod tests {
                         (RouteRequest::Auto, _) if identity.is_managed() => {
                             ("default", RouteSource::ManagedSelf)
                         }
-                        (RouteRequest::Auto, _) => ("cf", RouteSource::Developer),
+                        (RouteRequest::Auto, _) => ("default", RouteSource::Developer),
                         _ => (request.as_str(), RouteSource::Cli),
                     };
                     let edge = &merged["hosts"]["edge"];
@@ -901,10 +923,8 @@ mod tests {
                         }
                     );
                     if source == RouteSource::ManagedSelf {
-                        assert_eq!(decision.provenance(), "auto: managed self=controller");
+                        assert_eq!(decision.self_host.as_deref(), Some("controller"));
                         assert_eq!(edge["routing"]["self"], "controller");
-                    } else if source == RouteSource::Cli {
-                        assert_eq!(decision.provenance(), "--route");
                     }
                 }
             }
@@ -912,13 +932,16 @@ mod tests {
     }
 
     #[test]
-    fn developer_fallback_keeps_the_global_route() {
-        let base = json!({"hosts": {"plain": {"target": "10.0.0.1"}}});
+    fn route_banner_counts_only_selected_paths_including_jumps() {
+        let mut base = inventory();
+        base["hosts"]["plain"] = json!({"target": "10.0.0.1"});
         let mut merged = base.clone();
+        let overlay = json!({"config": {"route": "cf"}});
+        merged["config"] = overlay["config"].clone();
         let decision = apply_named_routes(
             &mut merged,
             &base,
-            None,
+            Some(&overlay),
             RouteRequest::Auto,
             Some(&SelfIdentity::developer_from_aliases([])),
         )
@@ -930,6 +953,20 @@ mod tests {
         assert_eq!(routing["fallback"], true);
         assert_eq!(routing["effective"], false);
         assert!(routing.get("routeHop").is_none());
+
+        let inventory: Inventory = serde_json::from_value(merged).unwrap();
+        let banner = |hosts: &[&str]| {
+            let selected = hosts
+                .iter()
+                .map(|name| name.to_string())
+                .collect::<Vec<_>>();
+            let (mode, paths) = decision.banner(&inventory, &selected);
+            assert_eq!(mode, "auto");
+            paths.unwrap()
+        };
+        assert_eq!(banner(&["plain"]), "default");
+        assert_eq!(banner(&["guest"]), "cloudflare");
+        assert_eq!(banner(&["guest", "plain"]), "cloudflare ×1, default ×1");
     }
 
     #[test]
@@ -974,7 +1011,8 @@ mod tests {
     #[test]
     fn string_route_is_a_complete_target_only_route() {
         let mut value = inventory();
-        apply_named_routes(&mut value, &json!({}), None, RouteRequest::Ts, None).unwrap();
+        let decision =
+            apply_named_routes(&mut value, &json!({}), None, RouteRequest::Ts, None).unwrap();
         assert_eq!(value["hosts"]["edge"]["target"], "edge");
         assert!(value["hosts"]["edge"].get("port").is_none());
         assert!(value["hosts"]["edge"].get("proxyCommand").is_none());
@@ -982,6 +1020,11 @@ mod tests {
         assert_eq!(
             value["hosts"]["guest"]["routing"]["hops"][0]["selected"],
             "ts"
+        );
+        let inventory = serde_json::from_value(value).unwrap();
+        assert_eq!(
+            decision.banner(&inventory, &["guest".into()]),
+            ("tailscale".into(), None)
         );
     }
 
@@ -1293,38 +1336,19 @@ mod tests {
         assert_eq!(decision.selected, RouteName::Default);
         assert_eq!(decision.self_host.as_deref(), Some("abird-ci"));
 
-        let mut unknown = inventory();
-        let decision = apply_named_routes(
-            &mut unknown,
-            &base,
-            None,
-            RouteRequest::Auto,
-            Some(&SelfIdentity::developer_from_aliases(["developer"])),
-        )
-        .unwrap();
-        assert_eq!(decision.selected, RouteName::Cf);
-
-        let mut target_only = inventory();
-        let decision = apply_named_routes(
-            &mut target_only,
-            &base,
-            None,
-            RouteRequest::Auto,
-            Some(&SelfIdentity::developer_from_aliases(["10.0.0.10"])),
-        )
-        .unwrap();
-        assert_eq!(decision.selected, RouteName::Cf);
-
-        let mut colliding_name = inventory();
-        let decision = apply_named_routes(
-            &mut colliding_name,
-            &base,
-            None,
-            RouteRequest::Auto,
-            Some(&SelfIdentity::developer_from_aliases(["abird-ci"])),
-        )
-        .unwrap();
-        assert_eq!(decision.selected, RouteName::Cf);
+        for alias in ["developer", "10.0.0.10", "abird-ci"] {
+            let decision = apply_named_routes(
+                &mut inventory(),
+                &base,
+                None,
+                RouteRequest::Auto,
+                Some(&SelfIdentity::developer_from_aliases([alias])),
+            )
+            .unwrap();
+            assert_eq!(decision.selected, RouteName::Default);
+            assert_eq!(decision.source, RouteSource::Developer);
+            assert_eq!(decision.self_host, None);
+        }
 
         let fqdn_base = json!({"hosts": {"node.site-b": {}}});
         let mut unrelated_fqdn = inventory();

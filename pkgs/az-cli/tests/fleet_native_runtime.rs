@@ -239,11 +239,15 @@ esac
             } else {
                 assert!(output.status.success(), "{name}/{case}: {stderr}");
                 let banner = if case == "managed" {
-                    "Route: default (auto: managed self=app)"
+                    "Route: auto (default)"
                 } else {
-                    "Route: default (--route)"
+                    "Route: default"
                 };
-                assert_eq!(stderr.matches(banner).count(), 1, "{stderr}");
+                assert_eq!(
+                    stderr.lines().filter(|line| *line == banner).count(),
+                    1,
+                    "{stderr}"
+                );
                 let commands = fs::read_to_string(&log).unwrap();
                 assert!(commands.contains("/repo/hosts/nixbot.nix"), "{commands}");
                 assert!(!commands.contains("override.nix"), "{commands}");
@@ -345,7 +349,7 @@ esac
     );
     let progress = String::from_utf8_lossy(&output.stderr);
     assert_eq!(
-        progress.matches("Route: cf (auto: developer)").count(),
+        progress.matches("Route: auto (default)").count(),
         1,
         "{progress}"
     );
@@ -2458,6 +2462,7 @@ case "$*" in
   *'--file '*'hosts.nix'*)
     printf '{"hosts":{"app":%s,"builder":{"target":"builder.invalid","knownHosts":"builder.invalid ssh-ed25519 AAAA"}},"config":%s}\n' "$FLEET_APP" "$FLEET_CONFIG"
     ;;
+  *'--file '*'hosts.override.nix'*) cat "$4" ;;
   *'.#. --apply outputs:'*)
     test "${TRANSITIONS:-}" != broken || exit 1
     if [ -n "${TRANSITIONS:-}" ]; then echo "$TRANSITIONS"; else echo '{}'; fi ;;
@@ -3203,6 +3208,9 @@ fn route_hints_require_target_transport_evidence_on_direct_and_relay_copies() {
         let temp = tempdir();
         let root = temp.path();
         let mut command = distribution_command(root, "prepare", "#!/bin/sh\ncat >/dev/null\n");
+        let overlay = root.join("hosts.override.nix");
+        fs::write(&overlay, r#"{"config":{"route":"cf"}}"#).unwrap();
+        command.env("AZ_CONFIG_OVERRIDE", overlay);
         write_executable(
             &root.join("relay-copy"),
             r#"#!/bin/sh
@@ -3232,6 +3240,10 @@ exit 255
                 stderr.matches("cannot reach app").count(),
                 usize::from(hint),
                 "local={local}: {stderr}"
+            );
+            assert!(
+                stderr.lines().any(|line| line == "Route: auto (default)"),
+                "{stderr}"
             );
             assert_eq!(stderr.contains("route cf is unavailable"), hint, "{stderr}");
             assert!(!stderr.contains("try --route=default"), "{stderr}");

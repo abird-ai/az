@@ -73,6 +73,12 @@ checkout, not AZ.
 
 ### Native compatibility boundary
 
+- [Fleet routing](../../pkgs/az-cli/src/fleet/inventory_routing.rs) and Bash
+  Nixbot use the inventory default unless a local override or explicit route
+  selects another path. Summarize the selected paths using per-host
+  `routing.effective`, which includes jump hosts. Never infer the transport from
+  the workstation name or forward local route choices to managed execution.
+
 - [CI planning](../../pkgs/az-cli/src/fleet/repository.rs) and
   [forced commands](../../pkgs/az-cli/src/fleet/forced_command.rs) share an argv
   codec. Staged bytes stay on stdin, separate from host selection.

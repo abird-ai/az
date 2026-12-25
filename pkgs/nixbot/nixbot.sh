@@ -191,8 +191,8 @@ Workflow Behavior Options:
   --route auto|default|cf|ts
                    Named route for transports executed by this process
                    (default: auto). auto uses a direct local config.route when
-                   allowed, otherwise default on a tracked managed executor and
-                   cf on an unmanaged developer machine.
+                   allowed, otherwise default. Managed executors must match a
+                   tracked identity. Select cf or ts explicitly to use it.
   --log-format     auto|gh|plain (default: auto)
 
 Auth / Config Options:
@@ -3613,7 +3613,9 @@ run_ci_trigger() {
 	log_section "Phase: Remote Trigger"
 	echo "CI host: ${CI_TRIGGER_USER}@${CI_TRIGGER_HOST}" >&2
 	[ -z "${CI_TRIGGER_INVENTORY_HOST}" ] || echo "CI inventory host: ${CI_TRIGGER_INVENTORY_HOST}" >&2
-	log_routing_context
+	if [ -n "${CI_TRIGGER_INVENTORY_HOST}" ]; then
+		log_routing_context "$(bash_args_to_json_array "${CI_TRIGGER_INVENTORY_HOST}")"
+	fi
 	echo "Route scope: caller to controller only; not forwarded" >&2
 	echo "Action: ${ACTION}" >&2
 	if ! is_clean_action; then
@@ -4450,7 +4452,7 @@ resolve_route_state() {
 			else
 				# Developer hostnames are not routing authority: an unrelated
 				# workstation may legitimately share a short name with inventory.
-				active="cf"
+				active="default"
 				source="developer"
 			fi
 		fi
@@ -6121,16 +6123,30 @@ print_config_override_line() {
 }
 
 log_routing_context() {
-	local active="${NIXBOT_ROUTE_ACTIVE:-}" source="${NIXBOT_ROUTE_SOURCE:-}" self="${NIXBOT_ROUTE_SELF:-}"
-	local requested="${NIXBOT_ROUTE_REQUEST:-auto}" provenance=""
+	local selected_json="$1" active="${NIXBOT_ROUTE_ACTIVE:-}" named=0 plain=0
 
-	[ -n "${active}" ] || return 0
-	provenance="$(routing_provenance "${source}" "${self}")"
-	if [ "${requested}" = auto ]; then
-		printf 'Route: %s (auto: %s)\n' "${active}" "${provenance}" >&2
-	else
-		printf 'Route: %s (%s)\n' "${active}" "${provenance}" >&2
+	case "${active}" in
+	"") return 0 ;;
+	cf) active=cloudflare ;;
+	ts) active=tailscale ;;
+	esac
+	if [ "${active}" != default ]; then
+		# A named jump counts even when the destination uses its default target.
+		read -r named plain < <(jq -r --argjson selected "${selected_json}" '
+      . as $hosts
+      | [$selected[] | select($hosts[.].routing.effective)] | length as $named
+      | [$named, (($selected | length) - $named)] | @tsv
+    ' <<<"${NIXBOT_HOSTS_JSON}") || return 1
+		if [ "${named}" -eq 0 ]; then
+			active=default
+		elif [ "${plain}" -gt 0 ]; then
+			active="${active} ×${named}, default ×${plain}"
+		fi
 	fi
+	if [ "${NIXBOT_ROUTE_REQUEST:-auto}" = auto ]; then
+		active="auto (${active})"
+	fi
+	printf 'Route: %s\n' "${active}" >&2
 }
 
 log_run_context() {
@@ -6141,7 +6157,7 @@ log_run_context() {
 	echo "Action: ${ACTION}" >&2
 	echo "Started: ${NIXBOT_RUN_STARTED_AT}" >&2
 	print_config_override_line
-	log_routing_context
+	log_routing_context "${selected_json}"
 	if [ -n "${BUILD_STRATEGY_EFFECTIVE:-}" ]; then
 		printf 'Build strategy: %s (requested %s)\n' "${BUILD_STRATEGY_EFFECTIVE}" "${BUILD_STRATEGY_REQUEST}" >&2
 	fi

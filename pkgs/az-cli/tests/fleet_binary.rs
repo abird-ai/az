@@ -1612,7 +1612,7 @@ fn listing_keeps_route_and_overlay_selection_independent() {
     write_layer(
         &root.join("hosts.override.nix"),
         serde_json::json!({
-            "config": {"route": "default"},
+            "config": {"route": "ts"},
             "hosts": {
                 "edge": {"routes": {"cf": {"target": "local", "proxyJump": "jump"}}},
                 "jump": {}
@@ -1621,7 +1621,7 @@ fn listing_keeps_route_and_overlay_selection_independent() {
     );
     let mut command = listing(root);
     command.arg("--host=edge");
-    assert_eq!(listed(&mut command), "Hosts:\n  - edge (internal)\n");
+    assert_eq!(listed(&mut command), "Hosts:\n  - edge (mesh)\n");
     assert_eq!(
         listed(command.arg("--route=cf")),
         "Hosts:\n  - edge (local via jump)\n"
@@ -1636,10 +1636,7 @@ fn listing_keeps_route_and_overlay_selection_independent() {
     // Disabling the overlay must not disable automatic or explicit routes.
     let mut plain = listing(root);
     plain.args(["--host=edge", "--no-override"]);
-    assert_eq!(
-        listed(&mut plain),
-        "Hosts:\n  - edge (public via proxy-command)\n"
-    );
+    assert_eq!(listed(&mut plain), "Hosts:\n  - edge (internal)\n");
     plain
         .env("NIXBOT_EXECUTOR_KIND", "managed")
         .arg("--route=ts");
@@ -1694,7 +1691,7 @@ fn managed_listing_requires_a_tracked_identity_only_for_auto() {
     );
     assert_eq!(
         listed(matched.env("NIXBOT_EXECUTOR_KIND", "developer")),
-        "Hosts:\n  - edge (public)\n"
+        "Hosts:\n  - edge (private)\n"
     );
 }
 

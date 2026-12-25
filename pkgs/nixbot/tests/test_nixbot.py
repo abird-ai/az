@@ -10241,7 +10241,7 @@ class TestNamedRouteSelection(NixbotScriptMixin, unittest.TestCase):
                         active = "default"
                         source = "managed-self"
                     else:
-                        active = "cf"
+                        active = "default"
                         source = "developer"
                     cases.append((kind, request, override_route, active, source))
                     self.assertEqual(active, edge["routing"]["active"])
@@ -10274,7 +10274,7 @@ class TestNamedRouteSelection(NixbotScriptMixin, unittest.TestCase):
                 self._config(),
                 request="auto",
                 override={
-                    "config": {"route": "default"},
+                    "config": {"route": "ts"},
                     "hosts": {
                         "edge": {
                             "routes": {"cf": {"target": "ignored.example"}}
@@ -10284,7 +10284,7 @@ class TestNamedRouteSelection(NixbotScriptMixin, unittest.TestCase):
                 override_active=0,
             ).stdout
         )
-        self.assertEqual("cf", normalized["edge"]["routing"]["active"])
+        self.assertEqual("default", normalized["edge"]["routing"]["active"])
         self.assertEqual("developer", normalized["edge"]["routing"]["source"])
 
     def test_overlay_paths_bind_to_the_invocation_cwd(self):
@@ -10562,7 +10562,7 @@ class TestNamedRouteSelection(NixbotScriptMixin, unittest.TestCase):
                 aliases=("managed-controller",),
             ).stdout
         )
-        self.assertEqual("cf", colliding_developer["controller"]["routing"]["active"])
+        self.assertEqual("default", colliding_developer["controller"]["routing"]["active"])
         self.assertEqual("developer", colliding_developer["controller"]["routing"]["source"])
 
         ambiguous_base = {
@@ -10918,36 +10918,41 @@ class TestNamedRouteSelection(NixbotScriptMixin, unittest.TestCase):
         self.assertIn("direct developer execution", rejected.stderr)
 
     def test_run_banner_reports_named_route_decision(self):
+        config = self._config()
+        config["hosts"]["plain"] = {"target": "10.0.0.1"}
+        hosts = self._normalize(config, override={"config": {"route": "ts"}}).stdout
         result = self.run_script(
             r"""
+            NIXBOT_HOSTS_JSON="$TEST_HOSTS"
             NIXBOT_ROUTE_REQUEST=auto
+            NIXBOT_ROUTE_ACTIVE=ts
+            log_routing_context '["plain"]'
+            log_routing_context '["controller"]'
+            log_routing_context '["controller","plain"]'
+            NIXBOT_ROUTE_REQUEST=ts
+            log_routing_context '["controller"]'
+            NIXBOT_ROUTE_REQUEST=default
             NIXBOT_ROUTE_ACTIVE=default
-            NIXBOT_ROUTE_SOURCE=managed-self
-            NIXBOT_ROUTE_SELF=controller
-            log_routing_context
-            NIXBOT_ROUTE_ACTIVE=cf
-            NIXBOT_ROUTE_SOURCE=developer
-            NIXBOT_ROUTE_SELF=
-            log_routing_context
-            NIXBOT_ROUTE_REQUEST=cf
-            NIXBOT_ROUTE_SOURCE=cli
-            log_routing_context
+            log_routing_context '["plain"]'
             NIXBOT_ROUTE_ACTIVE=
-            log_routing_context
-            """
+            log_routing_context '[]'
+            """,
+            env={"TEST_HOSTS": hosts},
         )
         self.assertEqual(
             [
-                "Route: default (auto: managed self=controller)",
-                "Route: cf (auto: developer)",
-                "Route: cf (--route)",
+                "Route: auto (default)",
+                "Route: auto (tailscale)",
+                "Route: auto (tailscale ×1, default ×1)",
+                "Route: tailscale",
+                "Route: default",
             ],
             result.stderr.splitlines(),
         )
 
     def test_no_cf_route_falls_back_without_changing_global_route(self):
         config = {"hosts": {"plain": {"target": "10.0.0.1"}}, "config": {}}
-        hosts = json.loads(self._normalize(config, request="auto").stdout)
+        hosts = json.loads(self._normalize(config, override={"config": {"route": "cf"}}).stdout)
         routing = hosts["plain"]["routing"]
         self.assertEqual("cf", routing["active"])
         self.assertEqual("default", routing["selected"])
@@ -10963,7 +10968,7 @@ class TestNamedRouteSelection(NixbotScriptMixin, unittest.TestCase):
         PREP_DEPLOY_NIX_SSHOPTS=""
         PREP_USING_BOOTSTRAP_FALLBACK=0
         DRY_RUN=0
-        NIXBOT_HOSTS_JSON='{"guest":{"target":"10.0.0.10","routing":{"active":"cf","selected":"default","source":"developer","fallback":true,"effective":false}}}'
+        NIXBOT_HOSTS_JSON='{"guest":{"target":"10.0.0.10","routing":{"active":"cf","selected":"default","source":"override","fallback":true,"effective":false}}}'
         NIXBOT_TRANSPORT_RETRY_ATTEMPTS=1
         format_ssh_store_uri() { printf '%s\n' "$1"; }
         stop_remote_build_heartbeat() { :; }

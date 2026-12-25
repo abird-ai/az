@@ -449,6 +449,21 @@ explicit validation, but the packaged `nixbot` command, NixOS module, workflows,
 move-command deployment adapter, and repository wrapper continue to use the
 existing Bash implementation until a separate cutover.
 
+### Choose a fleet route
+
+For inventory commands, `--route=auto` (the default) uses a direct developer's
+local `config.route` when set, otherwise the inventory's `default` targets and
+jumps. A managed caller still needs a matching tracked identity. Use
+`--route=cf` or `--route=ts` to request a named route explicitly. Each hop uses
+its default transport when that name is absent. An explicit named route must
+affect at least one selected path.
+
+The banner shows effective inventory paths, not network probes. Automatic
+selection prints `Route: auto (tailscale)`; explicit `--route=ts` prints
+`Route: tailscale`. Mixed paths show counts, e.g.
+`Route: auto (tailscale ×2, default ×1)`. A named jump counts for the whole
+path. Unused preferences are omitted.
+
 ### Inspect a deployment graph
 
 These **read-only** commands do not contact hosts, read provider state or enable
