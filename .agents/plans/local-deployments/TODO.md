@@ -590,9 +590,12 @@ implementation. Continue with the next unblocked change.
 183. [x] Support verified HTTPS upstreams on declared whole-host service
          proxies. Reuse the route's domain and CA rules, retaining listener
          admission, proxy policy and protected alias behavior.
-184. [ ] Mount a service at a different public path from its upstream. Let
+184. [x] Mount a service at a different public path from its upstream. Let
          prefix routes replace their mount with a literal upstream path or strip
          it entirely. Keep exact matches and auth callbacks separate.
+185. [ ] Select named connect and idle timeouts for declared TCP listeners.
+         Shared SNI proxies and their fallback must agree on one effective
+         listener policy. Keep UDP separate.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -714,13 +717,15 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       Protected aliases rendered their own Host and verified TLS name; the HTTP
       alias used a separate OAuth2 caller. The mail proxy and inbox route shared
       port 8443 and rendered HTTPS with Host and certificate verification for
-      the mail name. The proxy streamed uploads with a 30s timeout. The route
-      kept an 8k header buffer and 90s read/10s send timeouts. Both kept private
-      cache headers with logs off and shared a 16m IPv6 OAuth2 check for 2m and
-      16m uploads. Same-host and cross-host root redirects kept queries and a
-      self-redirect failed. Rendered rules kept paths on legacy URLs and sent
-      root-relative redirects to a fixed URL. Public `/status/` kept only the
-      app listener and rendered no subtree match.
+      the mail name. The inbox mapped `/inbox/` to `/v2/` and rendered a 307
+      preserving the query on the bare mount. The proxy streamed uploads with a
+      30s timeout. The route kept an 8k header buffer and 90s read/10s send
+      timeouts. Both kept private cache headers with logs off and shared a 16m
+      IPv6 OAuth2 check for 2m and 16m uploads. Same-host and cross-host root
+      redirects kept queries and a self-redirect failed. Rendered rules kept
+      paths on legacy URLs and sent root-relative redirects to a fixed URL.
+      Public `/status/` kept only the app listener and rendered no subtree
+      match.
 - [x] The same evaluation split static roots and mounts with distinct callback
       hosts, preserving `/help.v1/` and `/help_v1/`, read-only volume and store
       context. Mount-only sign-in left siblings public. Denied callers, mixed

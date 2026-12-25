@@ -1673,6 +1673,12 @@ Use a domain group with one host and a literal non-root path. By default,
 path, including any trailing slash. Requests for `/status/` and its descendants
 still go to the host proxy unless another route handles them.
 
+For a prefix route, set `upstreamPath = "/v2";` to send `/inbox/42?q=a` to
+`/v2/42?q=a`, or `upstreamPath = "/";` to send it to `/42?q=a`. In either case
+nginx redirects bare `/inbox` to `/inbox/` with a 307 and keeps the query. Use a
+literal absolute path without variables, empty segments, `.` or `..`. A trailing
+slash is optional. Omit the field to preserve the public path.
+
 **Routes don't inherit the proxy's sign-in requirement.** Each declaration uses
 its own listener and policy, including rate limits. Set `policy.csp` or
 `policy.referrer` to `"upstream"` to let the application supply that header.

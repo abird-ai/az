@@ -355,7 +355,7 @@
   declaredMail = redirect:
     nginx.ingressFromDeclarations ipv6 (declare {
       http.routes = {
-        inbox = inboxRoute;
+        inbox = inboxRoute // {upstreamPath = "/v2/";};
         status =
           mail
           // {
@@ -632,6 +632,8 @@ in
   assert builtins.all (directive: pkgs.lib.hasInfix directive inboxConfig) [
     "proxy_pass https://mail;"
     "proxy_pass https://inbox;"
+    "return 307 /inbox/$is_args$args;"
+    "rewrite ^/inbox/(.*)$ /v2/$1 break;"
     "proxy_redirect ~^http://old[.]example[.]test([/?#].*)?$ https://mail.example.test$1;"
     "proxy_redirect ~^(/(?!/).*)$ https://mail.example.test/inbox/;"
     "proxy_set_header Host mail.example.test;"
@@ -639,6 +641,8 @@ in
     "proxy_ssl_verify on;"
     "proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;"
   ];
+  assert (composer.mkDeclaredServiceRoute (routes.inbox // {upstreamPath = "/";})).prependPath == null;
+  assert fails (composer.mkDeclaredServiceRoute (routes.inbox // {upstreamPath = "/v2/../$host";}));
   assert fails (composer.mkDeclaredServiceRoute (pkgs.lib.recursiveUpdate routes.inbox {upstream.tlsName = null;}));
   assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" inboxConfig && pkgs.lib.hasInfix "proxy_pass http://[fd42::62]:4180;" inboxConfig;
   assert pkgs.lib.hasInfix "no-cache, private" inboxConfig && inboxProxy.responseHeaders == declaredInbox.responseHeaders;

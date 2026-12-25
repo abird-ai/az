@@ -8,7 +8,7 @@
   isNonEmptyString = value: builtins.isString value && value != "";
   isPath = value: isNonEmptyString value && builtins.match "/.*" value != null;
   proxyFields = ["accessLog" "client" "domain" "edgeAuthClient" "errorLog" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "rootRedirect" "service" "timeout" "upstream" "upstreamRedirects"];
-  routeFields = ["client" "domain" "edgeAuthClient" "logout" "match" "path" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "service" "target" "timeout" "upstream" "upstreamRedirects"];
+  routeFields = ["client" "domain" "edgeAuthClient" "logout" "match" "path" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "service" "target" "timeout" "upstream" "upstreamPath" "upstreamRedirects"];
   streamProxyFields = ["client" "domain" "listenPort" "port" "portOnly" "protocol" "service"];
   staticSiteFields = ["domain" "edgeAuthClient" "file" "files" "hostNames" "index" "root" "routes" "singlePageApp"];
   staticFileFields = ["content" "path"];
@@ -388,6 +388,8 @@
       assert require (builtins.elem target ["service" "edge-auth"]) "route ${name} target must be service or edge-auth";
       assert require (validDomain domain) "route ${name} references an unknown domain group";
       assert require (isPath path) "route ${name} path must be absolute";
+      assert require (!(declaration ? upstreamPath) || (target == "service" && !(declaration ? match) && isPath declaration.upstreamPath))
+      "route ${name} upstreamPath requires a service prefix route and an absolute path";
       assert require (target != "service" || validService service) "route ${name} references an unknown service";
       assert require (target != "service" || (isNonEmptyString port && validPort service port)) "route ${name} references an unknown service port";
       assert require (target != "edge-auth" || service == null) "route ${name} edge-auth target must not declare a service";
@@ -415,6 +417,7 @@
             then service
             else null;
         }
+        // builtins.intersectAttrs {upstreamPath = null;} declaration
         // normalizeClient "route ${name}" declaration port
         // normalizeEdgeAuthClient "route ${name}" declaration (target == "edge-auth" || policy.auth == "edge")
         // (

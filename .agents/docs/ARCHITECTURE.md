@@ -318,20 +318,22 @@ checkout, not AZ.
   keeps streams separate from HTTP and rejects colliding upstream keys. Explicit
   callback routes require separate composition. `mkDeclaredServiceProxy` covers
   the domain group; `mkDeclaredServiceRoute` serves a literal prefix or exact
-  path on one host. Exact matches preserve the trailing slash and cannot shadow
-  OAuth2 callbacks. For HTTPS, both adapters require one DNS hostname for Host,
-  SNI and certificate verification with the system CA bundle. Only the exact
-  protected alias profile uses the alias composer. The private endpoint still
-  comes from the selected listener. Both adapters use the same mapping for auth,
-  rates, headers and independent request/response buffering. Header buffer size
-  is independent of body streaming. Resolve named body limits and read/send
-  timeouts to literals before rendering. OAuth2 inherits the request limit
-  unless explicitly configured; all users of a callback must agree on its limit.
-  The proxy adds logging switches and an optional redirect for `/` to a path or
-  named URL. Check for direct root loops against all proxy hostnames. Both
-  adapters translate structured upstream redirects into ordered `proxy_redirect`
-  rules before nginx's path fallback. Only the composer supplies regexes and
-  captures. Unsupported overrides fail rather than dropping policy.
+  path on one host. Prefix routes can replace their mount with a literal
+  `upstreamPath` using the renderer's `stripPath` and `prependPath`. Exact
+  matches preserve the trailing slash and cannot shadow OAuth2 callbacks. For
+  HTTPS, both adapters require one DNS hostname for Host, SNI and certificate
+  verification with the system CA bundle. Only the exact protected alias profile
+  uses the alias composer. The private endpoint still comes from the selected
+  listener. Both adapters use the same mapping for auth, rates, headers and
+  independent request/response buffering. Header buffer size is independent of
+  body streaming. Resolve named body limits and read/send timeouts to literals
+  before rendering. OAuth2 inherits the request limit unless explicitly
+  configured; all users of a callback must agree on its limit. The proxy adds
+  logging switches and an optional redirect for `/` to a path or named URL.
+  Check for direct root loops against all proxy hostnames. Both adapters
+  translate structured upstream redirects into ordered `proxy_redirect` rules
+  before nginx's path fallback. Only the composer supplies regexes and captures.
+  Unsupported overrides fail rather than dropping policy.
 - [`ingress.clientCalls`](../../lib/stack/ingress-model.nix) projects explicit
   application, stream and auth calls from normalized declarations.
   `ingress.explainCalls` indexes the same uses by caller, service, private port

@@ -475,15 +475,25 @@ rec {
     }: let
       prefix = lib.removeSuffix "/" path;
       exact = route ? match;
-      service = declaredServiceArgs (without route ["logout" "match" "path" "target" "upstream"]);
+      service = declaredServiceArgs (without route ["logout" "match" "path" "target" "upstream" "upstreamPath"]);
+      mount = optional (route ? upstreamPath) {
+        stripPath = true;
+        prependPath =
+          if route.upstreamPath == "/"
+          then null
+          else lib.removeSuffix "/" route.upstreamPath;
+      };
       args =
         if exact
         then withExtra (service // {inherit path;}) {location = "= ${path}";}
-        else service // {path = prefix;};
+        else withExtra (service // {path = prefix;}) mount;
     in
       assert target == "service" && logout == null || throw "Expected a service route without a logout chain";
       assert builtins.length registry.domains.${domain} == 1 || throw "A declared service route needs one hostname";
       assert literalPrefix prefix || throw "Expected a literal non-root service route path";
+      assert !(route ? upstreamPath)
+      || (!exact && builtins.isString route.upstreamPath && (mount.prependPath == null || literalPrefix mount.prependPath))
+      || throw "Expected a literal upstream path on a service prefix route";
       assert !exact
       || route.match
       == {
