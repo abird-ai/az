@@ -11,12 +11,17 @@
     assert require (builtins.isString size && !builtins.hasContext size) "${context} needs an absolute memory size";
       sizeToBytes size;
 
-  guest = name: assignments.${name} or (throw "Unknown Incus controller guest ${name}");
-  hardLimit = name: let
-    memory = (guest name).machine.limits.memory or {};
+  allocations = mapAttrs (name: row: let
+    memory = row.machine.limits.memory or {};
     limit = bytes "guest ${name}" (memory.max or null);
   in
-    assert require (memory.enforce or "hard" == "hard" && limit > 0) "guest ${name} needs a positive hard memory ceiling"; limit;
+    assert require (row.name == name) "assignment ${name} has a mismatched guest name";
+    assert require (memory.enforce or "hard" == "hard" && limit > 0) "guest ${name} needs a positive hard memory ceiling"; {
+      inherit name limit;
+      inherit (row) controller physicalHost;
+    })
+  assignments;
+  guestFor = name: allocations.${name} or (throw "Unknown Incus controller guest ${name}");
 
   nested = controller: hasAttr controller nestedControllers;
   # The management host and proxy jump do not identify the RAM owner.
@@ -25,12 +30,12 @@
     then true
     else let
       name = nestedControllers.${controller}.guest;
-      parent = guest name;
+      parent = guestFor name;
     in
       assert require (!elem controller seen) "nested controller cycle at ${controller}";
       assert require (parent.physicalHost == physical) "controller ${controller} and guest ${name} disagree on physical host";
         checkAncestry physical (seen ++ [controller]) parent.controller;
-  byController = groupBy (row: row.controller) (attrValues assignments);
+  byController = groupBy (row: row.controller) (attrValues allocations);
   validController = controller: let
     rows = byController.${controller};
     host = (builtins.head rows).physicalHost;
@@ -38,23 +43,28 @@
     require (validation.isNonEmptyString host && hasAttr host physicalHosts) "controller ${controller} needs a known physical host"
     && require (builtins.all (row: row.physicalHost == host) rows) "controller ${controller} spans physical hosts"
     && checkAncestry host [] controller;
-  direct = groupBy (row: row.physicalHost) (filter (row: !nested row.controller) (attrValues assignments));
+  direct = groupBy (row: row.physicalHost) (filter (row: !nested row.controller) (attrValues allocations));
 
   envelope = context: capacityBytes: reserve: rows: let
     reserveBytes = bytes "${context} reserve" reserve;
+    guestBytes = builtins.listToAttrs (map (row: {
+        inherit (row) name;
+        value = row.limit;
+      })
+      rows);
+    guests = attrNames guestBytes;
     remainingBytes =
-      foldl' (left: row: let
-        amount = hardLimit row.name;
+      foldl' (left: name: let
+        amount = guestBytes.${name};
       in
-        assert require (amount <= left) "${context} lacks memory for ${row.name}: needs ${toString amount} bytes, ${toString left} available";
+        assert require (amount <= left) "${context} lacks memory for ${name}: needs ${toString amount} bytes, ${toString left} available";
           left - amount)
       (capacityBytes - reserveBytes)
-      rows;
+      guests;
   in
     assert require (capacityBytes > 0 && reserveBytes <= capacityBytes) "${context} has an invalid memory envelope"; {
-      inherit capacityBytes reserveBytes remainingBytes;
+      inherit capacityBytes reserveBytes remainingBytes guests guestBytes;
       allocatedBytes = capacityBytes - reserveBytes - remainingBytes;
-      guests = map (row: row.name) rows;
     };
   report = {
     physicalHosts = mapAttrs (name: {
@@ -67,7 +77,7 @@
       guest,
       reserve,
     }:
-      envelope "controller ${name}" (hardLimit guest) reserve (byController.${name} or []))
+      envelope "controller ${name}" (guestFor guest).limit reserve (byController.${name} or []))
     nestedControllers;
   };
 in

@@ -768,6 +768,12 @@ in
   assert builtins.attrNames runtimeAb.runtime.network.tunnels == ["cloudflare" "managed" "rathole"];
   # Reserve stopped guests. The remote controller's child fits inside web,
   # not on top of the physical host's already full reservation.
+  assert memory.physicalHosts.metal.guestBytes
+  == {
+    lab-guest = 1024 * 1024 * 1024;
+    web = 2 * 1024 * 1024 * 1024;
+  };
+  assert memory.nestedControllers.inner.guestBytes == {child = 1536 * 1024 * 1024;};
   assert memory.physicalHosts.metal.remainingBytes == 0;
   assert memory.nestedControllers.inner.remainingBytes == 256 * 1024 * 1024;
   assert !(builtins.tryEval (memoryPlan "1GiB")).success;

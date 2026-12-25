@@ -174,9 +174,10 @@ checkout, not AZ.
   instance name must be unique together, including stopped instances. This
   offline comparison neither schedules nor observes placement.
 - [Memory budgets](../../lib/stack/incus-memory.nix) use the full set of
-  projected assignments and explicit physical owners. Each nested controller
-  spends its containing guest's hard limit, less its own reserve. Managers and
-  SSH routes are not placement evidence.
+  projected assignments and explicit physical owners. Each budget subtracts its
+  direct guests' `guestBytes` by assignment name. A nested controller spends its
+  containing guest's hard limit, less its own reserve. Managers and SSH routes
+  are not placement evidence.
 - [Fleet projection](../../README.md#derive-incus-instances-and-fleet-hosts-together)
   feeds the manager and inventory from one placement. A role has one concrete
   [segment](../../lib/stack/fabric/mk.nix) per network; endpoints and access

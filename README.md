@@ -957,11 +957,16 @@ in plan.physicalHosts.metal.remainingBytes
 ```
 
 Pass the complete assignment set. Evaluating the plan checks every budget,
-including stopped and manual guests. The outer host pays for `web` once. The
-inner guests must fit inside its limit after the inner reserve. Neither the
-manager nor the SSH jump determines the physical host. Use absolute sizes such
-as `1536MiB` and an explicit reserve (`0B` if none). This checks declarations,
-not live usage, and does not schedule guests.
+including stopped and manual guests. Use absolute sizes such as `1536MiB` and an
+explicit reserve (`0B` if none). Neither the manager nor the SSH jump determines
+the physical host.
+
+Each budget's `guestBytes` maps direct guests to their hard limits by assignment
+name, not Incus instance name. `plan.physicalHosts.metal.guestBytes.web` counts
+`web` once. Its children appear only in
+`plan.nestedControllers.inner.guestBytes` and must fit inside that limit after
+the inner reserve. These are declared charges, not live usage or placement
+decisions.
 
 In a stack network, `segments.east = { subnetId = 3; roles = ["frontend"]; };`
 moves the role to that concrete fabric in the declarations. Role selectors

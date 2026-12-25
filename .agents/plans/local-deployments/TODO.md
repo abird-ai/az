@@ -254,9 +254,12 @@ implementation. Continue with the next unblocked change.
 70. [x] Carry optional client model IDs from AI service aliases into consumer
         URL groups. Preserve listener admission and unchanged records for
         aliases without model metadata.
-71. [ ] Show the memory charged to each direct guest in physical and nested
+71. [x] Show the memory charged to each direct guest in physical and nested
         Incus budgets. Use assignment names and the same hard limits as the
         totals. Keep stopped guests visible and avoid double charging children.
+72. [ ] Default an Incus fleet host to IPv6 when its attached fabric endpoint
+        has only IPv6. Preserve explicit family choices, dual-stack IPv4
+        defaults and raw machine settings.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -378,9 +381,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       required an explicit target and a shared IPv4 address failed even with a
       different IPv6 address.
 - [x] Memory budgets: component boundaries, stack assembly, deployment bindings
-      and external stack and repo passed. A full physical host admitted a child
-      within its parent's limit and rejected an excessive inner reserve. Offline
-      evaluation also rejected a soft limit, cycle and byte overflow.
+      and external stack and repo passed. The physical budget listed both
+      stopped guests by assignment name. Only the nested budget charged the
+      child. Offline evaluation rejected an excessive inner reserve, soft limit,
+      cycle and byte overflow.
 
 ### Moves and recovery after `a68c8b7`
 
