@@ -1262,22 +1262,26 @@ or transfer-broker authority. Set both roles explicitly, even when colocated.
 }
 ```
 
-Executors are inventory names, `$source`, or `$target`. Routed kinds are
-`named`, `transfer`, `verify_transfer`, `file_state`, `ready`, `provision`, and
-`deploy`, plus the typed `nixbot_deploy` controller capability. A routed phase
-boundary may also name its `phase_projection` executor and resource; that owner
-applies the allowlisted effect directly instead of initiating a deployment. A
-Nixbot request keeps the real connection `host` separate from its optional
-`nix_config`; the corresponding Nixbot CLI uses `--host`/`--hosts` and
-`--nix-config`. For reusable move inventories, `{"endpoint":"source"}` and
-`{"endpoint":"target"}` resolve the selected host's `nixbot_deploy` request;
-literal requests remain available for fixed infrastructure or ingress routes.
-Only declarative boundary actions are routed. Setup skips deployment when the
-target agent is reachable and exposes matching named data roots; otherwise it
-optionally provisions the target and deploys it held. Cutover and rollback
-require their respective deployment routes. A controller host agent can
-therefore continue an accepted Nixbot/repository deployment if the manager
-disconnects.
+Executors are inventory names, `$source`, or `$target`. Preflight and dispatch
+use the same resource on that executor. Unless the route supplies `resource`,
+setup and cutover use the target's resource and rollback uses the source's. This
+includes endpoint aliases and distinct Incus projects on one controller.
+
+Routed kinds are `named`, `transfer`, `verify_transfer`, `file_state`, `ready`,
+`provision`, and `deploy`, plus the typed `nixbot_deploy` controller capability.
+A routed phase boundary may also name its `phase_projection` executor and
+resource; that owner applies the allowlisted effect directly instead of
+initiating a deployment. A Nixbot request keeps the real connection `host`
+separate from its optional `nix_config`; the corresponding Nixbot CLI uses
+`--host`/`--hosts` and `--nix-config`. For reusable move inventories,
+`{"endpoint":"source"}` and `{"endpoint":"target"}` resolve the selected host's
+`nixbot_deploy` request; literal requests remain available for fixed
+infrastructure or ingress routes. Only declarative boundary actions are routed.
+Setup skips deployment when the target agent is reachable and exposes matching
+named data roots; otherwise it optionally provisions the target and deploys it
+held. Cutover and rollback require their respective routes except for typed
+instance moves, where routes are optional. A controller host agent can continue
+an accepted Nixbot/repository deployment if the manager disconnects.
 
 Seed, final copy, reverse copy, verification, and backup are not profiles. The
 manager resolves source and target data roots by stable name, requires identical

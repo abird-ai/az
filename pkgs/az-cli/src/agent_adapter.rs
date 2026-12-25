@@ -150,7 +150,7 @@ pub struct Host {
 pub struct OperationRoute {
     /// Inventory host name, "$source", or "$target".
     pub executor: String,
-    /// Agent resource override. Defaults to the transaction resource.
+    /// Agent resource override. Defaults to the target resource, or source on rollback.
     #[serde(default)]
     pub resource: Option<String>,
     /// Allowlisted agent operation. Defaults to the manager operation name.
@@ -164,6 +164,14 @@ pub struct OperationRoute {
     /// deliberately independent from the controller/deploy route above.
     #[serde(default)]
     pub phase_projection: Option<ProjectedOperationRoute>,
+}
+
+struct ResolvedRoute<'a> {
+    executor: &'a str,
+    resource: &'a str,
+    profile: &'a str,
+    kind: RoutedOperationKind,
+    nixbot_request: Option<NixbotDeployRequest>,
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -2196,9 +2204,10 @@ impl NativeAdapter {
                         "target agent is unreachable and no provision-target route is configured: {error:#}"
                     );
                 }
-                self.preflight_route_with_cache(
+                self.preflight_route(
                     transaction,
                     "provision-target",
+                    &target_resource,
                     &mut declarations,
                 )?;
             }
@@ -2211,9 +2220,10 @@ impl NativeAdapter {
                     &mut declarations,
                 )
             {
-                self.preflight_route_with_cache(
+                self.preflight_route(
                     transaction,
                     "deploy-target-gated",
+                    &target_resource,
                     &mut declarations,
                 )?;
             }
@@ -2260,13 +2270,10 @@ impl NativeAdapter {
         }
 
         for operation in required_routes(action) {
-            self.preflight_route_with_cache(transaction, operation, &mut declarations)?;
+            let resource = route_endpoint(operation, &source_resource, &target_resource);
+            self.preflight_route(transaction, operation, resource, &mut declarations)?;
         }
         Ok(())
-    }
-
-    fn preflight_route(&self, transaction: &Transaction, operation: &str) -> Result<()> {
-        self.preflight_route_with_cache(transaction, operation, &mut BTreeMap::new())
     }
 
     fn preflight_broker_transfer(&self, transaction: &Transaction, resource: &str) -> Result<()> {
@@ -2302,34 +2309,22 @@ impl NativeAdapter {
         Ok(())
     }
 
-    fn preflight_route_with_cache(
-        &self,
-        transaction: &Transaction,
-        operation: &str,
-        declarations: &mut BTreeMap<String, Value>,
-    ) -> Result<()> {
-        if self.projection.is_some() && matches!(operation, "deploy-cutover" | "deploy-rollback") {
-            let endpoint = if operation == "deploy-rollback" {
-                &transaction.source
-            } else {
-                &transaction.target
-            };
-            let transaction_resource = self.transaction_resource_for_host(transaction, endpoint)?;
-            let Some((executor, resource, profile)) =
-                self.projected_route_effect(&transaction_resource)?
-            else {
-                return Ok(());
-            };
-            self.config.host(&executor)?;
-            let declaration =
-                load_resource_declaration(&self.config, &executor, &resource, declarations)?;
-            ensure_profile(
-                declaration,
-                operation,
-                RoutedOperationKind::FileState,
-                &profile,
-            )?;
-            return Ok(());
+    fn projects_route(&self, operation: &str) -> bool {
+        self.projection.is_some() && matches!(operation, "deploy-cutover" | "deploy-rollback")
+    }
+
+    fn has_route(&self, operation: &str) -> bool {
+        self.projects_route(operation) || self.config.operation_routes.contains_key(operation)
+    }
+
+    fn resolve_route<'a>(
+        &'a self,
+        transaction: &'a Transaction,
+        operation: &'a str,
+        endpoint_resource: &'a str,
+    ) -> Result<Option<ResolvedRoute<'a>>> {
+        if self.projects_route(operation) {
+            return self.projected_route_effect(endpoint_resource);
         }
         let route = self
             .config
@@ -2337,7 +2332,6 @@ impl NativeAdapter {
             .get(operation)
             .with_context(|| format!("migration operation route {operation:?} is missing"))?;
         let executor = resolve_executor(&route.executor, transaction);
-        self.config.host(executor)?;
         let nixbot_request = if route.kind == RoutedOperationKind::NixbotDeploy {
             Some(
                 self.localize_nixbot_request(
@@ -2353,7 +2347,27 @@ impl NativeAdapter {
         } else {
             None
         };
-        if let (Some(local), Some(request)) = (&self.local_nixbot, &nixbot_request) {
+        Ok(Some(ResolvedRoute {
+            executor,
+            resource: route.resource.as_deref().unwrap_or(endpoint_resource),
+            profile: route.agent_operation.as_deref().unwrap_or(operation),
+            kind: route.kind,
+            nixbot_request,
+        }))
+    }
+
+    fn preflight_route(
+        &self,
+        transaction: &Transaction,
+        operation: &str,
+        endpoint_resource: &str,
+        declarations: &mut BTreeMap<String, Value>,
+    ) -> Result<()> {
+        let Some(route) = self.resolve_route(transaction, operation, endpoint_resource)? else {
+            return Ok(());
+        };
+        self.config.host(route.executor)?;
+        if let (Some(local), Some(request)) = (&self.local_nixbot, &route.nixbot_request) {
             validate_move_environment(|name| std::env::var_os(name))?;
             validate_nixbot_deploy_request(request)?;
             if request.revision.as_deref() != Some(local.revision.as_str()) {
@@ -2361,21 +2375,18 @@ impl NativeAdapter {
             }
             return Ok(());
         }
-        let executor_resource = self.transaction_resource_for_host(transaction, executor)?;
-        let resource = route.resource.as_deref().unwrap_or(&executor_resource);
         let declaration =
-            load_resource_declaration(&self.config, executor, resource, declarations)?;
-        let profile = route.agent_operation.as_deref().unwrap_or(operation);
-        ensure_profile(declaration, operation, route.kind, profile)?;
-        if let Some(request) = nixbot_request {
+            load_resource_declaration(&self.config, route.executor, route.resource, declarations)?;
+        ensure_profile(declaration, operation, route.kind, route.profile)?;
+        if let Some(request) = route.nixbot_request {
             let spec = self.materialize_profile_job_spec(
-                executor,
+                route.executor,
                 &format!(
                     "preflight-{}",
                     &digest_bytes(format!("{}:{operation}", transaction.id).as_bytes())[..24]
                 ),
                 &transaction.id,
-                resource,
+                route.resource,
                 &[
                     "--nixbot-deploy".to_owned(),
                     serde_json::to_string(&request)?,
@@ -2782,59 +2793,37 @@ impl NativeAdapter {
         &self,
         operation: &str,
         transaction: &Transaction,
-        default_resource: &str,
+        endpoint_resource: &str,
     ) -> Result<()> {
-        if self.projection.is_some() && matches!(operation, "deploy-cutover" | "deploy-rollback") {
-            return match self.projected_route_effect(default_resource)? {
-                Some((executor, resource, profile)) => self.run_job(
-                    &executor,
-                    transaction,
-                    &resource,
-                    &["--file-state".to_owned(), profile],
-                ),
-                None => Ok(()),
-            };
-        }
-        let route = self
-            .config
-            .operation_routes
-            .get(operation)
-            .with_context(|| format!("native operation route {operation:?} is not configured"))?;
-        let executor = resolve_executor(&route.executor, transaction);
-        let resource = route.resource.as_deref().unwrap_or(default_resource);
-        let agent_operation = route.agent_operation.as_deref().unwrap_or(operation);
+        let Some(route) = self.resolve_route(transaction, operation, endpoint_resource)? else {
+            return Ok(());
+        };
         let arguments = match route.kind {
             RoutedOperationKind::Named => {
-                vec!["--named-operation".to_owned(), agent_operation.to_owned()]
+                vec!["--named-operation".to_owned(), route.profile.to_owned()]
             }
             RoutedOperationKind::Transfer => {
-                vec!["--transfer".to_owned(), agent_operation.to_owned()]
+                vec!["--transfer".to_owned(), route.profile.to_owned()]
             }
             RoutedOperationKind::VerifyTransfer => {
-                vec!["--verify-transfer".to_owned(), agent_operation.to_owned()]
+                vec!["--verify-transfer".to_owned(), route.profile.to_owned()]
             }
             RoutedOperationKind::FileState => {
-                vec!["--file-state".to_owned(), agent_operation.to_owned()]
+                vec!["--file-state".to_owned(), route.profile.to_owned()]
             }
             RoutedOperationKind::Ready => {
                 vec!["--operation".to_owned(), "ready".to_owned()]
             }
             RoutedOperationKind::Provision => {
-                vec!["--provision".to_owned(), agent_operation.to_owned()]
+                vec!["--provision".to_owned(), route.profile.to_owned()]
             }
             RoutedOperationKind::Deploy => {
-                vec!["--deploy".to_owned(), agent_operation.to_owned()]
+                vec!["--deploy".to_owned(), route.profile.to_owned()]
             }
             RoutedOperationKind::NixbotDeploy => {
-                let request = self.localize_nixbot_request(
-                    self.config.resolve_nixbot_deploy_request(
-                        route
-                            .nixbot_deploy
-                            .as_ref()
-                            .context("validated Nixbot deployment route has no request")?,
-                        transaction,
-                    )?,
-                );
+                let request = route
+                    .nixbot_request
+                    .context("resolved Nixbot route has no request")?;
                 if let Some(local) = &self.local_nixbot {
                     run_local_nixbot_deploy(&local.nix_program, &local.repository_root, &request)?;
                     return Ok(());
@@ -2845,19 +2834,17 @@ impl NativeAdapter {
                 ]
             }
         };
-        self.run_job(executor, transaction, resource, &arguments)
+        self.run_job(route.executor, transaction, route.resource, &arguments)
     }
 
     fn route_job_if_configured(
         &self,
         operation: &str,
         transaction: &Transaction,
-        default_resource: &str,
+        endpoint_resource: &str,
     ) -> Result<()> {
-        if (self.projection.is_some() && matches!(operation, "deploy-cutover" | "deploy-rollback"))
-            || self.config.operation_routes.contains_key(operation)
-        {
-            self.route_job(operation, transaction, default_resource)
+        if self.has_route(operation) {
+            self.route_job(operation, transaction, endpoint_resource)
         } else {
             Ok(())
         }
@@ -2866,7 +2853,7 @@ impl NativeAdapter {
     fn projected_route_effect(
         &self,
         transaction_resource: &str,
-    ) -> Result<Option<(String, String, String)>> {
+    ) -> Result<Option<ResolvedRoute<'_>>> {
         let projection = self
             .projection
             .as_ref()
@@ -2883,12 +2870,12 @@ impl NativeAdapter {
                 .find(|candidate| {
                     candidate.profile == *profile && candidate.resource == transaction_resource
                 })
-                .map(|_| {
-                    (
-                        executor_host.clone(),
-                        executor_resource.clone(),
-                        profile.clone(),
-                    )
+                .map(|_| ResolvedRoute {
+                    executor: executor_host,
+                    resource: executor_resource,
+                    profile,
+                    kind: RoutedOperationKind::FileState,
+                    nixbot_request: None,
                 }),
             _ => None,
         });
@@ -2904,19 +2891,19 @@ impl NativeAdapter {
         operation: &str,
         transaction: &Transaction,
     ) -> Option<String> {
-        if self.projection.is_none() || !matches!(operation, "deploy-cutover" | "deploy-rollback") {
+        if !self.projects_route(operation) {
             return None;
         }
-        let endpoint = if operation == "deploy-rollback" {
-            &transaction.source
-        } else {
-            &transaction.target
-        };
+        let endpoint = route_endpoint(operation, &transaction.source, &transaction.target);
         let resource = self
             .transaction_resource_for_host(transaction, endpoint)
             .ok()?;
-        let (executor, _, _) = self.projected_route_effect(&resource).ok()??;
-        Some(executor)
+        Some(
+            self.projected_route_effect(&resource)
+                .ok()??
+                .executor
+                .to_owned(),
+        )
     }
 
     fn run_broker_job(
@@ -3139,6 +3126,15 @@ fn format_wait_duration(duration: Duration) -> String {
     }
 }
 
+// The route's endpoint owns the default resource, even on a separate executor.
+fn route_endpoint<'a, T>(operation: &str, source: &'a T, target: &'a T) -> &'a T {
+    if operation == "deploy-rollback" {
+        source
+    } else {
+        target
+    }
+}
+
 fn required_routes(action: Action) -> &'static [&'static str] {
     match action {
         Action::Setup => &[],
@@ -3323,29 +3319,17 @@ impl<'a> WorkflowItemAdapter<'a> {
                 self.native.config.host(&source.controller)?;
                 self.native.config.host(&target.controller)?;
                 self.native.config.host(policy.executor(source))?;
-                let mut routes = required_routes(action).to_vec();
-                if action == Action::Setup
-                    && self
-                        .native
-                        .config
-                        .operation_routes
-                        .contains_key("provision-target")
-                {
-                    routes.push("provision-target");
-                }
-                if action == Action::Setup
-                    && self
-                        .native
-                        .config
-                        .operation_routes
-                        .contains_key("deploy-target-gated")
-                {
-                    routes.push("deploy-target-gated");
-                }
-                for operation in routes {
-                    if self.native.config.operation_routes.contains_key(operation) {
+                let routes = match action {
+                    Action::Setup => &["provision-target", "deploy-target-gated"][..],
+                    _ => required_routes(action),
+                };
+                let mut declarations = BTreeMap::new();
+                for &operation in routes {
+                    if self.native.has_route(operation) {
+                        let resource =
+                            instance_resource(route_endpoint(operation, source, target))?;
                         self.native
-                            .preflight_route(transaction, operation)
+                            .preflight_route(transaction, operation, &resource, &mut declarations)
                             .with_context(|| {
                                 format!("preflight optional instance route {operation:?}")
                             })?;
@@ -3784,9 +3768,7 @@ impl<'a> WorkflowItemAdapter<'a> {
     // Recovery needs the host that received the exact active job ID, not
     // a progress label or a controller that ran a set of suffixed sub-jobs.
     fn job_executor(&self, operation: &str, transaction: &Transaction) -> Result<String> {
-        if self.native.projection.is_some()
-            && matches!(operation, "deploy-cutover" | "deploy-rollback")
-        {
+        if self.native.projects_route(operation) {
             return self
                 .native
                 .projected_step_location(operation, transaction)
@@ -3887,13 +3869,9 @@ impl<'a> WorkflowItemAdapter<'a> {
                 Ok(())
             }
             "provision-target" | "deploy-target-gated" | "deploy-cutover" | "deploy-rollback" => {
-                let route_resource = if operation == "deploy-rollback" {
-                    &source_resource
-                } else {
-                    &target_resource
-                };
+                let resource = route_endpoint(operation, &source_resource, &target_resource);
                 self.native
-                    .route_job_if_configured(operation, transaction, route_resource)
+                    .route_job_if_configured(operation, transaction, resource)
             }
             "reserve-target" => {
                 self.reserve_job(executor, transaction, &target_resource, "reserve-target")
@@ -4502,12 +4480,8 @@ impl Adapter for NativeAdapter {
                 }
             }
             "deploy-cutover" | "deploy-rollback" => {
-                let route_resource = if operation == "deploy-rollback" {
-                    &source_resource
-                } else {
-                    &target_resource
-                };
-                self.route_job(operation, transaction, route_resource)
+                let resource = route_endpoint(operation, &source_resource, &target_resource);
+                self.route_job(operation, transaction, resource)
             }
             "hold-source" => self.run_job(
                 &transaction.source,
@@ -5036,6 +5010,18 @@ mod tests {
             adapter.projected_step_location("deploy-rollback", &transaction),
             Some("proxy".to_owned())
         );
+        let mut declarations = BTreeMap::from([(
+            "proxy\0service:router".to_owned(),
+            json!({"file_states": {"zulip@host:source-system": {}}}),
+        )]);
+        adapter
+            .preflight_route(
+                &transaction,
+                "deploy-rollback",
+                "service:abird-zulip-source",
+                &mut declarations,
+            )
+            .unwrap();
         assert!(
             adapter
                 .preflight_service_placement(&transaction, "target")
@@ -5349,7 +5335,7 @@ mod tests {
     }
 
     #[test]
-    fn setup_accepts_an_existing_matching_target_without_a_deploy_route() {
+    fn setup_skips_matching_target_and_cutover_checks_the_target_alias_on_the_executor() {
         let temp = tempfile::tempdir().unwrap();
         let source_agent = temp.path().join("source-agent");
         let target_agent = temp.path().join("target-agent");
@@ -5357,7 +5343,15 @@ mod tests {
         write_executable(
             &source_agent,
             format!(
-                "#!/bin/sh\ncase \"$*\" in\n  *\"resource ready\"*) printf '%s\\n' '{{\"ok\":true,\"result\":{{\"ready\":true}}}}' ;;\n  *) printf '%s\\n' '{declaration}' ;;\nesac\n"
+                r#"#!/bin/sh
+case "$*" in
+  *"resource ready"*) printf '%s\n' '{{"ok":true,"result":{{"ready":true}}}}' ;;
+  *"resource describe --resource service:zulip-new")
+    printf '%s\n' '{{"ok":true,"result":{{"resource":{{"operations":{{"deploy-cutover":{{}}}}}}}}}}'
+    ;;
+  *) printf '%s\n' '{declaration}' ;;
+esac
+"#
             ),
         )
         .unwrap();
@@ -5383,24 +5377,51 @@ mod tests {
                     "local": true,
                     "agent_program": target_agent,
                     "agent_prefix": []
+                },
+                "proxy": {
+                    "address": "local-proxy",
+                    "local": true,
+                    "agent_program": source_agent,
+                    "agent_prefix": []
                 }
-            }
+            },
+            "operation_routes": {"deploy-cutover": {"executor": "proxy"}}
         }))
         .unwrap();
         config.validate().unwrap();
-        let adapter = NativeAdapter::from_config(config);
+        let mut adapter = NativeAdapter::from_config(config);
         let mut transaction = Transaction::new_service(
             "zulip".to_owned(),
             "source".to_owned(),
             "target".to_owned(),
-            PathBuf::from("/hosts/nixbot.nix"),
+            temp.path().join("config.json"),
         )
         .unwrap();
+        transaction.source_resource = Some("service:zulip-old".to_owned());
+        transaction.target_resource = Some("service:zulip-new".to_owned());
 
         adapter
             .preflight_transaction(&mut transaction, Action::Setup)
             .unwrap();
         assert_eq!(transaction.data_root_plan.len(), 1);
+        adapter
+            .preflight_transaction(&mut transaction, Action::Cutover)
+            .unwrap();
+
+        adapter
+            .config
+            .operation_routes
+            .get_mut("deploy-cutover")
+            .unwrap()
+            .resource = Some("service:other".to_owned());
+        let error = adapter
+            .preflight_transaction(&mut transaction, Action::Cutover)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("missing agent operations profile")
+        );
 
         write_executable(
             &source_agent,
@@ -5609,7 +5630,12 @@ mod tests {
         .unwrap();
 
         adapter
-            .preflight_route(&transaction, "deploy-cutover")
+            .preflight_route(
+                &transaction,
+                "deploy-cutover",
+                "host:target",
+                &mut BTreeMap::new(),
+            )
             .unwrap();
         adapter
             .route_job("deploy-cutover", &transaction, "host:target")
@@ -6173,6 +6199,9 @@ esac
                 r#"#!/bin/sh
 printf '%s\n' "$*" >> '{}'
 case " $* " in
+  *" resource describe "*)
+    printf '{{"ok":true,"result":{{"resource":{{}}}}}}\n'
+    ;;
   *" job _materialize "*)
     id=$5 transaction=$7 resource=$9
     shift 9
@@ -6204,6 +6233,10 @@ esac
                     "agent_program": agent,
                     "agent_prefix": []
                 }
+            },
+            "operation_routes": {
+                "deploy-target-gated": {"executor": "controller", "kind": "ready"},
+                "deploy-rollback": {"executor": "controller", "kind": "ready"}
             }
         }))
         .unwrap();
@@ -6217,6 +6250,8 @@ esac
             project: "target".to_owned(),
             ..source.clone()
         };
+        let source_resource = instance_resource(&source).unwrap();
+        let target_resource = instance_resource(&target).unwrap();
         let item = MoveItem::Instance {
             id: "zulip".to_owned(),
             source,
@@ -6230,21 +6265,38 @@ esac
             PathBuf::from("/config.json"),
         )
         .unwrap();
+        let mut native = NativeAdapter::from_config(config);
+        let mut adapter = WorkflowItemAdapter::new(&mut native, &item);
+        adapter.preflight(&mut transaction, Action::Setup).unwrap();
+
         transaction.pending_action = Some(Action::Prepare);
         transaction.active_step = Some("hold-source".to_owned());
         transaction.active_job_id = Some("move-prepare-hold-source".to_owned());
-        let mut native = NativeAdapter::from_config(config);
-        let mut adapter = WorkflowItemAdapter::new(&mut native, &item);
-
         adapter.run("hold-source", &mut transaction).unwrap();
 
         assert_eq!(transaction.source_was_active, Some(true));
         transaction.pending_action = Some(Action::Rollback);
+        adapter
+            .preflight(&mut transaction, Action::Rollback)
+            .unwrap();
         transaction.active_step = Some("reverse-transfer".to_owned());
         transaction.active_job_id = Some("move-rollback-reverse-transfer".to_owned());
         adapter.run("reverse-transfer", &mut transaction).unwrap();
 
+        transaction.active_step = Some("deploy-rollback".to_owned());
+        transaction.active_job_id = Some("move-rollback-deploy-rollback".to_owned());
+        adapter.run("deploy-rollback", &mut transaction).unwrap();
+
         let calls = fs::read_to_string(log).unwrap();
+        let described: Vec<_> = calls
+            .lines()
+            .filter_map(|line| line.strip_prefix("--json resource describe --resource "))
+            .collect();
+        assert_eq!(
+            described,
+            [target_resource.as_str(), source_resource.as_str()]
+        );
+        assert!(calls.contains(&format!("--resource {source_resource} --operation ready")));
         assert!(calls.contains("--operation reserve"));
         assert!(calls.contains("--control-instance"));
         assert!(calls.contains(r#""action":"stop""#));

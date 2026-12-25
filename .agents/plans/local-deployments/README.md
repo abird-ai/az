@@ -56,6 +56,9 @@ library, package names and consumer checkout contract stable.
 
 ## Decisions
 
+- Do not infer the endpoint resource from the route executor. Preserve explicit
+  overrides and select the exact Incus endpoint even when controllers coincide.
+  Missing optional instance routes remain no-ops.
 - Use the [existing graph](../../../pkgs/az-cli/src/fleet/graph.rs) for files
   and flakes. Selection, grants and backend admission stay separate.
 - Preserve progress when a driver stops. A failure before a mutation and a

@@ -46,6 +46,10 @@
   [manager](../../pkgs/az-cli/src/agent_adapter.rs) checks the job and child
   transaction IDs on the executor. Broker transfers use the broker host, never
   the display label or a guessed endpoint.
+- [Route selection](../../pkgs/az-cli/src/agent_adapter.rs) binds the same
+  executor, resource and profile for preflight and dispatch. The default
+  resource comes from the target for setup and cutover, the source for rollback.
+  A projected file-state effect selects its own executor and resource.
 - [Agent replies](../../pkgs/az-cli/src/agent_adapter.rs) must match the job,
   transaction, resource and projection. Both ends use the
   [same decoder](../../pkgs/az-agent/src/cli.rs) for the operation, expected

@@ -83,9 +83,12 @@ implementation. Continue with the next unblocked change.
 14. [x] Reject a different operation or requested service state in the initial
         materialization reply, even when all IDs match. Share the agent's
         operation decoder; keep policy and environment checks on the host.
-15. [ ] Preflight the same route resource that dispatch uses. Without an
+15. [x] Preflight the same route resource that dispatch uses. Without an
         explicit override, use the target for setup and cutover and the source
         for rollback, even on a third executor or a shared Incus controller.
+16. [ ] Preflight the broker operations in the transaction's actual step plan.
+        Match copy versus verification, direction, producing resource and root
+        mapping. Do not require a broker for rollback without a transfer.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -112,6 +115,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
+- [x] Route admission: 22 focused offline tests, CLI Clippy and workspace
+      rustfmt passed. A proxy checked the target alias and rejected a missing
+      profile on an explicit override. Setup and rollback selected distinct
+      Incus resources on one stub controller. Projected and local Nixbot routes
+      passed without live hosts.
 - [x] Job intent and replies: 14 focused offline agent and CLI tests passed.
       Wrong resource, operation or expected state blocked submission. Unknown
       policy fields survived submission. Polling recovered from a dropped reply
