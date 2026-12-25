@@ -26,6 +26,35 @@ assert core.name == "ab-core"; let
         inherit lib;
         inherit (core) splitStaticSites;
       };
+      staticSitesFromDeclarations = import ./nginx/static-declarations.nix {
+        inherit pkgs paths;
+        inherit (core.validation) isDnsName isLiteralFilename;
+        inherit (nginx) ingressComposerFor mkStaticSite staticReservedPaths;
+      };
+      ingressFromDeclarations = serviceRegistry: {
+        http,
+        stream,
+      }: let
+        composer = nginx.ingressComposerFor serviceRegistry;
+        proxy = _: declaration:
+          if declaration ? upstream
+          then composer.mkProtectedAliasProxy {alias = declaration;}
+          else composer.mkDeclaredServiceProxy declaration;
+        # HTTP proxies and routes share upstreams and rate zones. Streams have their own namespace.
+        distinctNames = names:
+          lib.all paths.isName names
+          && lib.allUnique (map (name: builtins.replaceStrings ["-"] ["_"] (lib.toLower name)) names);
+      in
+        assert require (distinctNames (builtins.attrNames http.proxies ++ builtins.attrNames http.routes)) "nginx requires safe, distinct HTTP proxy and route names";
+        assert require (distinctNames (builtins.attrNames stream.proxies)) "nginx requires safe, distinct stream proxy names";
+          composer.mkIngressModel {
+            serviceConfigs = [];
+            proxies = lib.mapAttrs proxy http.proxies;
+            routes = lib.mapAttrs (_: composer.mkDeclaredServiceRoute) http.routes;
+            redirects = nginx.redirectVhostsFromDeclarations serviceRegistry http.redirects;
+            staticSites = staticSitesFromDeclarations serviceRegistry http.staticSites;
+            streamProxies = nginx.streamProxiesFromDeclarations serviceRegistry stream.proxies;
+          };
       websites = import ./websites {inherit lib nginx support;};
     in {
       activesync = import ./activesync;
@@ -66,11 +95,7 @@ assert core.name == "ab-core"; let
         nginx
         // {
           helper = import ./nginx/helper.nix {inherit pkgs;};
-          staticSitesFromDeclarations = import ./nginx/static-declarations.nix {
-            inherit pkgs paths;
-            inherit (core.validation) isDnsName isLiteralFilename;
-            inherit (nginx) ingressComposerFor mkStaticSite staticReservedPaths;
-          };
+          inherit ingressFromDeclarations staticSitesFromDeclarations;
           module = ./nginx/module.nix;
           logsModule = import ./nginx/logs.nix;
           websitesModule = import ./nginx/websites.nix;

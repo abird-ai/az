@@ -1428,9 +1428,32 @@ source. These lookups don't install rules or verify reachability.
 
 In `ingress.declarations`, set `client = "proxy";` on a service-backed HTTP
 proxy, route or TCP/UDP proxy to check admission to its named `port`. HTTP
-defaults to `"http"`. For HTTP, pass `client` to the nginx composer and map
-`service` and `port` to `serviceName` and `upstreamPortName`. Don't combine
-`client` with an `edge-auth` target or an `upstream.role` override.
+defaults to `"http"`. Don't combine `client` with an `edge-auth` target or an
+`upstream.role` override.
+
+Compose the normalized declarations once, then render the protocols separately:
+
+```nix
+let
+  nginx = ab.services.nginx;
+  ingress = nginx.ingressFromDeclarations stack.serviceRegistry
+    stack.ingress.declarations;
+in {
+  http = nginx.renderer.http {inherit ingress;};
+  stream = nginx.renderer.stream ingress;
+  composeOverride = nginx.staticSiteComposeOverride ingress.http.staticSites;
+}
+```
+
+Use the same model with `nginx.renderer.tls` or split it first with
+`ab.stack.ingress.splitByServerNames`. Streams stay in `rest`. HTTP proxies and
+routes share a namespace; stream proxies have their own. Use names that stay
+distinct ignoring case and treating `-` as `_`.
+
+The combined helper accepts the basic HTTP profiles below, fixed protected
+aliases, redirects, static sites and TCP/UDP listeners. It rejects explicit
+callback routes and unsupported overrides. Use the individual adapters below
+when supplying custom HTTP routes yourself.
 
 For a browser redirect, name a source domain group and a service with a public
 domain:
@@ -1505,18 +1528,9 @@ The registry must admit `edge` to `oauth2-proxy.http`. Each host keeps its own
 HTTPS callback. The site adds only the authentication call to
 `ingress.clientCalls`, not a backend service.
 
-Pass the same sites to the renderer and the read-only volume override:
-
-```nix
-let
-  nginx = ab.services.nginx;
-  staticSites = nginx.staticSitesFromDeclarations stack.serviceRegistry
-    stack.ingress.declarations.http.staticSites;
-in {
-  config = nginx.renderServers {inherit staticSites;};
-  composeOverride = nginx.staticSiteComposeOverride staticSites;
-}
-```
+For static sites alone, pass
+`nginx.staticSitesFromDeclarations stack.serviceRegistry stack.ingress.declarations.http.staticSites`
+to both `nginx.renderStaticServers {}` and `nginx.staticSiteComposeOverride`.
 
 To render mail separately, select the mail hosts with
 `ab.stack.ingress.splitByServerNames` or `nginx.splitByServerNames` before

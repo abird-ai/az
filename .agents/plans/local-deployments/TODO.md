@@ -536,9 +536,12 @@ implementation. Continue with the next unblocked change.
 165. [x] Compose declared whole-host service proxies with the same HTTP policy
          as path routes. Preserve logging switches and same-host root redirects.
          Keep the fixed protected-alias profile separate.
-166. [ ] Compose one nginx ingress model from normalized stack declarations.
+166. [x] Compose one nginx ingress model from normalized stack declarations.
          Reuse the HTTP, static, redirect and stream adapters. Keep the model
          usable for hostname splits and reject unsupported entries.
+167. [ ] Stream requests and responses independently on declared HTTP proxies
+         and routes. Resolve named upload and OAuth2 body limits so the auth
+         subrequest doesn't inadvertently block allowed uploads.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -645,24 +648,25 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       calls kept native TCP out of UDP on the same private port. Ingress
       declarations kept application and OAuth callers separate. They rejected
       denied listeners, role overrides, unused auth callers and callback routes
-      with an application client. TCP listened and mapped on 587 with SNI,
-      keeping upstream 10026. UDP defaulted to 10026. Dedicated TCP skipped
-      preread; shared SNI used one fallback and rejected two. Protected aliases
-      rendered their own Host and verified TLS name; the HTTP alias used a
-      separate OAuth2 caller. The mail proxy and inbox route retained IPv6
-      OAuth2 and private cache headers with both logs off. The public route kept
-      the app listener without OAuth2. Same-host and public mail redirects kept
-      the query and rejected network paths and variables, respectively. Both
-      splitters kept the help root off the mail host and its `/help/` alias off
-      the help host, sharing one read-only mount. Both required sign-in through
-      the admitted IPv6 listener with their own callback host. Mount-only
-      sign-in kept the root and a sibling public and projected one OAuth2 call.
-      Denied callers, shared site/route policies and duplicate authenticated
-      mounts failed. SPA fallbacks used `/start.html` and `/help/start.html`,
-      with 404 configured for asset misses. The package retained its read-only
-      volume and Nix context. Mixed sources, host paths and variable indexes
-      failed. Both `/help.v1/` and `/help_v1/` survived the split. No build or
-      live traffic.
+      with an application client. The combined projection kept streams in `rest`
+      and rejected callback routes and duplicate upstream keys. TCP listened and
+      mapped on 587 with SNI, keeping upstream 10026. UDP defaulted to 10026.
+      Dedicated TCP skipped preread; shared SNI used one fallback and rejected
+      two. Protected aliases rendered their own Host and verified TLS name; the
+      HTTP alias used a separate OAuth2 caller. The mail proxy and inbox route
+      retained IPv6 OAuth2 and private cache headers with both logs off. The
+      public route kept the app listener without OAuth2. Same-host and public
+      mail redirects kept the query and rejected network paths and variables,
+      respectively. Both splitters kept the help root off the mail host and its
+      `/help/` alias off the help host, sharing one read-only mount. Both
+      required sign-in through the admitted IPv6 listener with their own
+      callback host. Mount-only sign-in kept the root and a sibling public and
+      projected one OAuth2 call. Denied callers, shared site/route policies and
+      duplicate authenticated mounts failed. SPA fallbacks used `/start.html`
+      and `/help/start.html`, with 404 configured for asset misses. The package
+      retained its read-only volume and Nix context. Mixed sources, host paths
+      and variable indexes failed. Both `/help.v1/` and `/help_v1/` survived the
+      split. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

@@ -147,6 +147,11 @@
     path = "/oauth2";
     edgeAuthClient = "native";
   };
+  inboxRoute = pkgs.lib.recursiveUpdate protectedMail {
+    path = "/inbox";
+    policy.authCache = "no-cache";
+    policy.referrer = "upstream";
+  };
   declared = declare {
     http = {
       proxies.mail = protectedMail // {upstream.host = "domain";};
@@ -174,11 +179,7 @@
       };
       routes = {
         inherit auth;
-        inbox = pkgs.lib.recursiveUpdate protectedMail {
-          path = "/inbox";
-          policy.authCache = "no-cache";
-          policy.referrer = "upstream";
-        };
+        inbox = inboxRoute;
       };
     };
     stream.proxies = let
@@ -198,8 +199,11 @@
         };
     };
   };
-  redirectVhosts = nginx.redirectVhostsFromDeclarations base declared.http.redirects;
-  staticSites = nginx.staticSitesFromDeclarations ipv6 declared.http.staticSites;
+  gateway = nginx.ingressFromDeclarations ipv6 (declared
+    // {
+      http = declared.http // {routes = {};};
+    });
+  inherit (gateway.http) staticSites;
   mounted = declare {
     http.staticSites.help = {
       inherit (declared.http.staticSites.help) edgeAuthClient index routes singlePageApp;
@@ -228,13 +232,7 @@
     http.staticSites = nginx.staticSitesFromDeclarations ipv6 selective.http.staticSites;
   };
   loginConfig = nginx.renderer.http {ingress = selectiveSplit.matched;};
-  split = ab.stack.ingress.splitByServerNames base.domains.mail {
-    http = {
-      inherit staticSites;
-      proxies.mail = mailProxy;
-      redirects = redirectVhosts;
-    };
-  };
+  split = ab.stack.ingress.splitByServerNames base.domains.mail gateway;
   helpSplit = nginx.splitByServerNames staticSites.help.serverNames {
     proxyVhosts = {};
     inherit staticSites;
@@ -245,7 +243,7 @@
   smtpCall = client: smtpClient client // {protocol = "tcp";};
   sources = mixedSources.clientSourcesForCalls (calls ++ [(smtpCall "native")]);
   declaredStreams = nginx.streamProxiesFromDeclarations colocated declared.stream.proxies;
-  streamConfig = nginx.renderStreamProxies declaredStreams;
+  streamConfig = nginx.renderer.stream split.rest;
   dedicated = nginx.renderStreamProxies {inherit (declaredStreams) unnamed;};
   webmail = let
     listener = declared.http.proxies.mail;
@@ -312,12 +310,11 @@
       ollamaEndpoints = [nativeApis.ollama nativeApis.gpu];
     }).ollama;
   composer = ingressComposerFor ipv6;
-  mailProxy = composer.mkProtectedAliasProxy {alias = declared.http.proxies.mail;};
+  mailProxy = gateway.http.proxies.mail;
   inherit (declared.http) routes;
-  declaredInbox = composer.mkDeclaredServiceRoute routes.inbox;
   declaredMail = path:
-    composer.mkDeclaredServiceProxy
-    (declare {
+    nginx.ingressFromDeclarations ipv6 (declare {
+      http.routes.inbox = inboxRoute;
       http.proxies.mail =
         protectedMail
         // {
@@ -329,12 +326,11 @@
             status = 308;
           };
         };
-    }).http.proxies.mail;
-  inboxProxy = declaredMail "/inbox/";
-  inboxConfig = nginx.renderServers {
-    proxyVhosts.mail = inboxProxy;
-    nginxRoutes.inbox = declaredInbox;
-  };
+    });
+  inboxIngress = declaredMail "/inbox/";
+  declaredInbox = inboxIngress.http.routes.inbox;
+  inboxProxy = inboxIngress.http.proxies.mail;
+  inboxConfig = nginx.renderer.http {ingress = inboxIngress;};
   publicInbox =
     composer.mkDeclaredServiceRoute
     (declare {
@@ -451,6 +447,7 @@ in
   assert routes.inbox.client == "app" && declared.stream.proxies.relay.client == "app";
   assert declaredStreams.relay.upstreams == ["host.containers.internal:10026"];
   assert nginx.streamPortMappings declaredStreams == ["587:587" "10026:10026/udp"];
+  assert split.matched.stream.proxies == {};
   assert pkgs.lib.hasInfix "listen 587;" streamConfig;
   assert pkgs.lib.hasInfix "mail.example.test stream_relay;" streamConfig;
   assert pkgs.lib.hasInfix "default stream_unnamed;" streamConfig;
@@ -548,6 +545,12 @@ in
   assert pkgs.lib.hasInfix "return 308 /inbox/$is_args$args;" inboxConfig;
   assert pkgs.lib.hasInfix "access_log off;" inboxConfig && pkgs.lib.hasInfix "error_log /dev/null;" inboxConfig;
   assert fails (declaredMail "//outside.example.test");
+  # An explicit callback isn't a service route.
+  assert fails (nginx.ingressFromDeclarations ipv6 declared);
+  assert fails (nginx.ingressFromDeclarations ipv6 (declare {
+    http.proxies.mail = protectedMail;
+    http.routes.mail = inboxRoute;
+  }));
   assert publicInbox.upstreams == declaredInbox.upstreams && !(publicInbox ? authRequest);
   assert fails (composer.mkDeclaredServiceRoute (routes.inbox // {logout = {};}));
   assert fails ((composer.withEdgeAuthClient "app").mkDeclaredServiceRoute routes.inbox);
