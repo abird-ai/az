@@ -51,8 +51,8 @@ impl OutputFilter<'_> {
         self.readiness || producer != self.producer || output == Some(self.name)
     }
 
-    fn includes(self, input: Input<'_>) -> bool {
-        input.from != self.producer || input.output == self.name
+    fn includes(self, producer: &str, output: &str) -> bool {
+        producer != self.producer || output == self.name
     }
 }
 
@@ -63,7 +63,9 @@ struct SelectionReason<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     from_output: Option<&'a str>,
     roots: BTreeSet<&'a str>,
-    dependencies: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    dependencies: DependencyLinks<'a>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    readiness_outputs: BTreeMap<&'a str, &'a str>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     inputs: InputLinks<'a>,
 }
@@ -99,7 +101,9 @@ impl<'a> Graph<'a> {
                 continue;
             }
             for (&name, &input) in &node.inputs {
-                if via.contains(input.from) && filter.is_none_or(|f| f.includes(input)) {
+                if via.contains(input.from)
+                    && filter.is_none_or(|f| f.includes(input.from, input.output))
+                {
                     inputs.entry(node.id).or_default().insert(name, input);
                 }
             }
@@ -118,6 +122,7 @@ impl<'a> Graph<'a> {
             target,
             from_output,
             roots,
+            readiness_outputs: spec.traced_readiness(&dependencies, filter),
             dependencies,
             inputs,
         })
@@ -149,7 +154,9 @@ struct Impact<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     from_output: Option<&'a str>,
     // Consumer -> direct predecessors on a path from a root.
-    consumers: BTreeMap<&'a str, BTreeSet<&'a str>>,
+    consumers: DependencyLinks<'a>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    readiness_outputs: BTreeMap<&'a str, &'a str>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     selectors: BTreeMap<&'a str, Selectors>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
@@ -226,6 +233,13 @@ struct Selectors {
 }
 
 impl manifest::Target {
+    fn readiness_output(&self) -> Option<&str> {
+        match &self.implementation {
+            Implementation::Terraform(root) => root.readiness.as_deref(),
+            _ => None,
+        }
+    }
+
     fn selectors(&self, id: &str) -> Selectors {
         Selectors {
             services: selector_ids(id, &self.services).collect(),
@@ -234,6 +248,7 @@ impl manifest::Target {
     }
 }
 
+type DependencyLinks<'a> = BTreeMap<&'a str, BTreeSet<&'a str>>;
 type InputLinks<'a> = BTreeMap<&'a str, BTreeMap<&'a str, Input<'a>>>;
 
 #[derive(Clone, Copy, Serialize)]
@@ -437,9 +452,25 @@ impl DeploymentSpec {
         Ok(OutputFilter {
             producer: id,
             name,
-            readiness: matches!(&producer.implementation,
-                Implementation::Terraform(root) if root.readiness.as_deref() == Some(name)),
+            readiness: producer.readiness_output() == Some(name),
         })
+    }
+
+    fn traced_readiness<'a>(
+        &'a self,
+        links: &DependencyLinks<'a>,
+        filter: Option<OutputFilter<'_>>,
+    ) -> BTreeMap<&'a str, &'a str> {
+        links
+            .values()
+            .flatten()
+            .filter_map(|&id| {
+                let name = self.targets[id].readiness_output()?;
+                filter
+                    .is_none_or(|f| f.includes(id, name))
+                    .then_some((id, name))
+            })
+            .collect()
     }
 
     fn impact<'a>(
@@ -468,7 +499,7 @@ impl DeploymentSpec {
 
         // Start at the requested producers, not their upstream dependencies.
         let mut pending: Vec<_> = roots.iter().copied().collect();
-        let mut consumers: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        let mut consumers = DependencyLinks::new();
         while let Some(producer) = pending.pop() {
             for &id in downstream.get(producer).into_iter().flatten() {
                 if roots.contains(id) {
@@ -489,7 +520,9 @@ impl DeploymentSpec {
                 selectors.insert(id, target.selectors(id));
             }
             for (key, input) in self.typed_inputs(target) {
-                if via.contains(input.from) && filter.is_none_or(|f| f.includes(input)) {
+                if via.contains(input.from)
+                    && filter.is_none_or(|f| f.includes(input.from, input.output))
+                {
                     inputs.entry(id).or_default().insert(key, input);
                 }
             }
@@ -498,6 +531,7 @@ impl DeploymentSpec {
             inspection_only: true,
             roots,
             from_output,
+            readiness_outputs: self.traced_readiness(&consumers, filter),
             consumers,
             selectors,
             inputs,

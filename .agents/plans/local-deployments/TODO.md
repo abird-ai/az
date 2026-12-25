@@ -319,9 +319,12 @@ implementation. Continue with the next unblocked change.
 92. [x] Show the source CIDR for one admitted caller of a named listener. Share
         placement and Podman handling with the listener-wide CIDR lists, without
         inferring caller identity from a shared address.
-93. [ ] Explain declared Terraform readiness gates on dependency paths in
+93. [x] Explain declared Terraform readiness gates on dependency paths in
         `graph --why` and `graph --impact`. Distinguish a gate from a typed
         input, honor output filters and report no live values.
+94. [ ] Explain profile drift in saved-status plans. When running and persistent
+        generations differ, show which matches the desired system, if either.
+        Keep change classification and blockers unchanged.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -361,14 +364,15 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       details showed scoped bindings and dependency waves, including imports and
       selected `after` edges. Selection explanations named the source of
       `connection.host` and omitted inputs for a self-selected root. A mixed
-      `requires`/`after` cycle excluded a blocked consumer. Both traces
-      distinguished the host address input from a readiness gate. Impact showed
-      scoped selectors only for affected consumers. Output-scoped explanations
-      excluded producer self-selection and unselected consumers. Nix-only
-      previews showed readiness declarations and waves on request, kept host
-      references unresolved and rejected NixOS exports. A saved host blocker
-      crossed a package and an unplanned Terraform root without replacing the
-      consumer's generation facts. Saved comparisons distinguished missing rows,
+      `requires`/`after` cycle excluded a blocked consumer. Both traces named
+      readiness gates separately from typed inputs. Filtering for the host
+      address hid the unrelated gate. Impact showed scoped selectors only for
+      affected consumers. Output-scoped explanations excluded producer
+      self-selection and unselected consumers. Nix-only previews showed
+      readiness declarations and waves on request, kept host references
+      unresolved and rejected NixOS exports. A saved host blocker crossed a
+      package and an unplanned Terraform root without replacing the consumer's
+      generation facts. Saved comparisons distinguished missing rows,
       unavailable hosts and missing profiles without masking a missing
       dispatcher. No package build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. Gateways

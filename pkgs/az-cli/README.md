@@ -604,6 +604,11 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   `from_output`. AZ starts with direct references (including `connection.host`),
   then follows all hard dependencies downstream. A Terraform readiness output
   gates every hard dependent, even those that don't read its value.
+- Both traces name these gates separately from `inputs`. For example,
+  `readiness_outputs: {"platform/edge": "ready"}` means dependents require
+  `platform/edge.ready` to be true, not that it was checked. Tracing a different
+  output on that producer hides its gate but keeps gates farther downstream. The
+  map is omitted when no gate applies.
 - Terraform directories resolve from the manifest or flake directory (`engine`:
   `tofu` by default or `terraform`). A `nixos` target requires `configuration`
   and `connection.host` (literal or string output). An `artifact` declares

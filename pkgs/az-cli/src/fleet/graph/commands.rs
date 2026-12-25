@@ -250,7 +250,7 @@ impl<'a> Graph<'a> {
                 names: BTreeMap::new(),
                 selectors: target.selectors(node.id),
                 declared_outputs: &target.outputs,
-                readiness_output: None,
+                readiness_output: target.readiness_output(),
             };
             let fields = &mut details.names;
             match &target.implementation {
@@ -269,7 +269,6 @@ impl<'a> Graph<'a> {
                     if let Some(provider) = &target.provider {
                         fields.insert("provider", provider);
                     }
-                    details.readiness_output = root.readiness.as_deref();
                 }
             }
             node.details = Some(details);
@@ -457,6 +456,12 @@ fn print_selectors(selectors: &Selectors) {
     }
 }
 
+fn print_readiness(outputs: BTreeMap<&str, &str>) {
+    for (producer, name) in outputs {
+        println!("Readiness gate: {producer}.{name}");
+    }
+}
+
 fn print_inputs(links: &InputLinks<'_>, id: &str) {
     if let Some(inputs) = links.get(id) {
         for (name, input) in inputs {
@@ -482,6 +487,7 @@ fn show_reason(reason: SelectionReason<'_>) -> Result<()> {
     for root in reason.roots {
         println!("Root: {root}");
     }
+    print_readiness(reason.readiness_outputs);
     for (id, via) in reason.dependencies {
         for dep in via {
             println!("{id} depends on {dep}");
@@ -505,6 +511,7 @@ fn show_impact(impact: Impact<'_>) -> Result<()> {
     if impact.consumers.is_empty() {
         println!("No downstream consumers");
     }
+    print_readiness(impact.readiness_outputs);
     for (id, via) in impact.consumers {
         println!(
             "{id}  via {}",
@@ -853,6 +860,7 @@ mod tests {
         let graph = spec.graph(&roots, None, &[]).unwrap();
         let reason = graph.why(&spec, "platform/dns", None).unwrap();
         assert_eq!(json!(reason.roots), json!(roots));
+        assert_eq!(reason.readiness_outputs["platform/edge"], "ready");
         assert_eq!(
             json!(reason.dependencies),
             json!({
@@ -942,6 +950,7 @@ mod tests {
         let roots = spec.graph(&targets, None, &[]).unwrap().roots;
         let address = spec.impact(roots.clone(), Some("address")).unwrap();
         assert_eq!(json!(address)["from_output"], "address");
+        assert!(json!(address).get("readiness_outputs").is_none());
         assert_eq!(
             address.selectors.keys().copied().collect::<Vec<_>>(),
             ["production/www"]
@@ -953,6 +962,10 @@ mod tests {
         );
         let ready = spec.impact(roots.clone(), Some("ready")).unwrap();
         assert!(ready.consumers.contains_key("production/worker"));
+        assert_eq!(
+            json!(ready)["readiness_outputs"],
+            json!({"platform/edge": "ready"})
+        );
         assert_eq!(
             ready.selectors["production/worker"].resources,
             ["production/job"]
