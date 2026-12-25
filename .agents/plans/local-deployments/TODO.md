@@ -114,9 +114,12 @@ implementation. Continue with the next unblocked change.
 24. [x] Support a NixOS gateway between a host-backed HTTPS origin and DNS. Keep
         host dependencies explicit without inventing runtime inputs, Terraform
         outputs or deployment authority.
-25. [ ] Let a host gateway inspect the origin listener visible to its service.
+25. [x] Let a host gateway inspect the origin listener visible to its service.
         Keep the private endpoint separate from the public HTTPS name and
         require both listener access and a route grant.
+26. [ ] Make the effective website access policy visible for gateway planning.
+        Distinguish whole-site and mounted paths, without exposing runtime
+        identity settings or treating the route grant as user authorization.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -144,9 +147,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 ## Tests and verification
 
 - [x] Offline `deployment-bindings` evaluation and Nix lint passed. A Terraform
-      gateway rejected remapped DNS; the NixOS alternative required the proxy
-      before the edge and the edge before DNS, without runtime inputs. No CLI
-      run or DNS lookup.
+      gateway rejected remapped DNS. The host gateway saw its private listener
+      without changing the graph; the registry denied another client. No CLI,
+      DNS or provider access.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

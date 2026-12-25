@@ -341,6 +341,15 @@
     };
   hostChain = (fold viaHost platform).deployment;
   chain = hostChain.stacks.production.targets;
+  viaListener = client: {serviceRegistry}:
+    pkgs.lib.recursiveUpdate viaHost {
+      targets.proxy.provides.manual.operations.route."production/edge".endpoint = serviceRegistry.clientEndpointForService {
+        inherit client;
+        service = "manual";
+        portName = "https";
+      };
+    };
+  routed = fold (viaListener "edge") platform;
   hostGraph = (fold viaProxy platform).deployment;
   changeRoute = fields: pkgs.lib.recursiveUpdate viaProxy {targets.edge.bindings.site = fields;};
   # The backup consumer needs the registry's authorized endpoint and the
@@ -522,6 +531,13 @@ in
   assert chain.edge.requires == ["production/proxy"] && !(chain.edge ? inputs);
   assert chain.dns.requires == ["production/edge"] && !(chain.dns ? inputs);
   assert rejects (pkgs.lib.recursiveUpdate viaHost {targets.proxy.provides.manual.requiredClaim = null;}) platform;
+  assert routed.deployment == hostChain;
+  assert routed.deploymentBindings."production/edge".site.endpoint
+  == {
+    host = "10.10.1.20";
+    port = 8443;
+  };
+  assert rejects (viaListener "backup") platform;
   assert "s3:${archive.scheme}://${archive.endpoint.host}:${toString archive.endpoint.port}/${archive.bucket}/${archive.prefix}"
   == "s3:http://10.10.1.40:3900/controller-backups/controller-prod";
   assert archived.deployment.stacks.production.targets.proxy.connection == proxy.connection;

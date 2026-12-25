@@ -49,20 +49,19 @@
     builtins.listToAttrs (concatMap stateOwnersFor
       (builtins.filter (entry: entry.target ? stateAddresses) targets));
 
-  # An S3 client receives the endpoint visible to that caller, not an
-  # administrator URL. Credentials stay with the application's runtime.
-  validVerbs = context: allowed: verbs:
-    require (uniqueStrings context verbs != [] && builtins.all (verb: elem verb allowed) verbs) "${context}: missing or unsupported S3 permissions";
-  validS3Grant = context: grant: let
-    endpoint = grant.endpoint or {};
-    host = endpoint.host or null;
+  # The endpoint visible to this caller, not a public origin or credentials.
+  validEndpoint = context: endpoint: let
     port = endpoint.port or null;
-    prefix = grant.prefix or null;
   in
     require (builtins.isAttrs endpoint) "${context}: expected a service endpoint"
     && requireOnly ["host" "port"] endpoint context
-    && require (label host && builtins.isInt port && port >= 1 && port <= 65535) "${context}: expected an S3 host and port"
-    && require (elem (grant.scheme or null) ["https" "http"]) "${context}: expected an explicit S3 transport"
+    && require (label (endpoint.host or null) && builtins.isInt port && port >= 1 && port <= 65535) "${context}: expected a service host and port";
+  validVerbs = context: allowed: verbs:
+    require (uniqueStrings context verbs != [] && builtins.all (verb: elem verb allowed) verbs) "${context}: missing or unsupported S3 permissions";
+  validS3Grant = context: grant: let
+    prefix = grant.prefix or null;
+  in
+    require (elem (grant.scheme or null) ["https" "http"]) "${context}: expected an explicit S3 transport"
     && require (builtins.isString prefix && !builtins.hasContext prefix && (prefix == "" || builtins.match "[A-Za-z0-9_-][A-Za-z0-9_.-]*(/[A-Za-z0-9_-][A-Za-z0-9_.-]*)*" prefix != null)) "${context}: expected an explicit bucket prefix"
     && validVerbs context ["list" "get" "put" "delete"] (grant.verbs or []);
 
@@ -88,23 +87,34 @@
         then ["s3"]
         else ["output"]
       );
-    validGrant = consumer: grant:
-      require (elem consumer targetIds) "${id}: unknown consumer ${consumer}"
+    hostOrigin = let
+      name = builtins.match "https:([a-z0-9.-]+)/" requiredClaim;
+    in
+      host
+      && declaration.kind == "https-origin"
+      && requiredClaim != null
+      && name != null
+      && validation.isDnsName (builtins.head name);
+    validGrant = operation: consumer: grant: let
+      context = "${id}: grant to ${consumer}";
+      extra =
+        if s3 != null
+        then ["endpoint" "scheme" "prefix" "verbs"]
+        else if hostOrigin && operation == "route" && targetTypes.${consumer} == "nixos"
+        then ["endpoint"]
+        else [];
+    in
+      require (targetTypes ? ${consumer}) "${id}: unknown consumer ${consumer}"
       && require (builtins.isAttrs grant) "${id}: invalid grant to ${consumer}"
-      && requireOnly (["identity" "policy"]
-        ++ (
-          if s3 == null
-          then []
-          else ["endpoint" "scheme" "prefix" "verbs"]
-        ))
-      grant "${id}: grant to ${consumer}"
-      && (s3 == null || validS3Grant "${id}: grant to ${consumer}" grant)
+      && requireOnly (["identity" "policy"] ++ extra) grant context
+      && (s3 == null && !(grant ? endpoint) || validEndpoint context (grant.endpoint or null))
+      && (s3 == null || validS3Grant context grant)
       && require (label (grant.identity or null) && label (grant.policy or null)) "${id}: ${consumer} needs identity and policy references";
     validOperation = operation: let
       grants = operations.${operation};
     in
       require (label operation && builtins.isAttrs grants) "${id}: invalid operation"
-      && builtins.all (consumer: validGrant consumer grants.${consumer}) (attrNames grants);
+      && builtins.all (consumer: validGrant operation consumer grants.${consumer}) (attrNames grants);
   in
     assert require (builtins.isAttrs declaration) "${id}: expected an offer";
     assert requireOnly fields declaration id;
@@ -128,14 +138,18 @@
         && label (owner.target.readiness or null)
         && owner.target.outputs.${owner.target.readiness} or null == "bool"
       )) "${id}: expected a Terraform string output and boolean readiness"; {
-      inherit host native operations output provider requiredClaim s3;
+      inherit hostOrigin native operations output provider requiredClaim s3;
       kind = declaration.kind;
       owner =
         if managed
         then owner.id
         else null;
     };
-  targetIds = map (entry: entry.id) targets;
+  targetTypes = builtins.listToAttrs (map (entry: {
+      name = entry.id;
+      value = entry.target.type or null;
+    })
+    targets);
   offers = scope: owner:
     collect (name: declaration: let
       id = "${scope}/${name}";
@@ -170,15 +184,7 @@
     objectStore = (source.s3 or null) != null;
     host = target.type or null == "nixos";
     # A host route adds an activation dependency, never a runtime input.
-    hostRoute = let
-      name = builtins.match "https:([a-z0-9.-]+)/" source.requiredClaim;
-    in
-      source.host
-      && kind == "https-origin"
-      && operation == "route"
-      && source.requiredClaim != null
-      && name != null
-      && validation.isDnsName (builtins.head name);
+    hostRoute = source.hostOrigin && operation == "route";
   in
     assert require (builtins.isAttrs binding) "${context}: expected a binding";
     assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs"] binding context;
@@ -207,7 +213,9 @@
         claim = binding.claim or null;
       }
       // (
-        if !objectStore
+        if hostRoute && grant ? endpoint
+        then {inherit (grant) endpoint;}
+        else if !objectStore
         then {}
         else {
           s3 =

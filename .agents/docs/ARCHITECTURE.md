@@ -122,8 +122,9 @@ checkout, not AZ.
   binding and a hostname offer for one domain. Origin and DNS grants stay
   independent. A NixOS gateway accepts only a granted, canonical HTTPS route
   from another NixOS owner. Both host dependencies use `requires`, not inputs.
-  `ab.stack.deployment.cloudflareState` projects Worker and R2 module keys
-  without exporting provider values.
+  The optional per-caller listener stays in `config.deploymentBindings`, not the
+  public claim or the v1 graph. `ab.stack.deployment.cloudflareState` projects
+  Worker and R2 module keys without exporting provider values.
 
 ### Host identity
 

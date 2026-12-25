@@ -1033,6 +1033,21 @@ and DNS requires the edge. Neither dependency adds a runtime input or changes
 the host connection. A Terraform edge still needs its string output and
 readiness check.
 
+To inspect the proxy's private listener, set this optional field on the
+`websiteOrigin` grant inside `deployment = {serviceRegistry, ...}: ...`:
+
+```nix
+grants."production/edge".endpoint = serviceRegistry.clientEndpointForService {
+  client = "edge";
+  service = "manual";
+  portName = "https";
+};
+```
+
+The registry checks listener access. The route still needs its own grant.
+Inspect `config.deploymentBindings."production/edge".manual.endpoint` for the
+private host and port. Keep the public hostname for HTTPS.
+
 A public CNAME must be below its zone. Two zones cannot claim the same alias,
 even if one is a child of the other. These checks are inspection-only; they do
 not verify live delegation or record ownership.

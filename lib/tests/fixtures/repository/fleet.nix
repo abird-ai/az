@@ -31,8 +31,11 @@ ab.repo.config {
         subnetId = 1;
         priority = 1;
       };
-      instances.proxy = {};
-      instances.store = {};
+      instances = {
+        proxy = {};
+        edge = {};
+        store = {};
+      };
       endpointGroups.live.weight = 1;
       tunnels = {};
       deployment = deployment;
@@ -42,18 +45,31 @@ ab.repo.config {
       placement = "live";
     };
     registryFor = _: {
-      roles.proxy = {
-        host = "web";
-        octet = 20;
+      roles = {
+        proxy = {
+          host = "web";
+          octet = 20;
+        };
+        edge = {
+          host = "edge";
+          octet = 30;
+        };
+        store = {
+          host = "store";
+          octet = 40;
+        };
       };
-      roles.store = {
-        host = "store";
-        octet = 40;
-      };
-      services.proxy.backup = {};
-      services.store.garage.ports.s3 = {
-        port = 3900;
-        allowedServices = ["backup"];
+      services = {
+        proxy.backup = {};
+        proxy.manual.ports.https = {
+          port = 8443;
+          allowedServices = ["edge"];
+        };
+        edge.edge = {};
+        store.garage.ports.s3 = {
+          port = 3900;
+          allowedServices = ["backup"];
+        };
       };
       domains = {};
       limits = {};
