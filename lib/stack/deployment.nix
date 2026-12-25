@@ -21,26 +21,33 @@
     domain,
     origin,
     provider,
+    requireEndpoint ? false,
     requiredPolicy ? null,
     requiredRoutes ? {},
   }:
-    {
-      resource = origin;
-      provider = provider;
-      kind = "https-origin";
-      operation = "route";
-      claim = httpsClaim domain;
-    }
-    // (
-      if requiredPolicy == null
-      then {}
-      else {inherit requiredPolicy;}
-    )
-    // (
-      if requiredRoutes == {}
-      then {}
-      else {inherit requiredRoutes;}
-    );
+    assert require (builtins.isBool requireEndpoint) "requireEndpoint must be a boolean";
+      {
+        resource = origin;
+        provider = provider;
+        kind = "https-origin";
+        operation = "route";
+        claim = httpsClaim domain;
+      }
+      // (
+        if requireEndpoint
+        then {inherit requireEndpoint;}
+        else {}
+      )
+      // (
+        if requiredPolicy == null
+        then {}
+        else {inherit requiredPolicy;}
+      )
+      // (
+        if requiredRoutes == {}
+        then {}
+        else {inherit requiredRoutes;}
+      );
 in {
   inherit httpsRoute;
 
@@ -137,13 +144,14 @@ in {
     origin,
     provider,
     output ? null,
+    requireEndpoint ? false,
     requiredPolicy ? null,
     requiredRoutes ? {},
     grants,
   }: let
     alias = cname domain;
   in {
-    route = httpsRoute {inherit domain origin provider requiredPolicy requiredRoutes;};
+    route = httpsRoute {inherit domain origin provider requireEndpoint requiredPolicy requiredRoutes;};
     hostname =
       {
         inherit (alias) kind;

@@ -1221,9 +1221,11 @@ grants."production/edge".endpoint = serviceRegistry.clientEndpointForService {
 };
 ```
 
-The registry checks listener access. The route still needs its own grant.
-Inspect `config.deploymentBindings."production/edge".manual.endpoint` for the
-private host and port. Keep the public hostname for HTTPS.
+The registry checks listener access. To reject a route without that listener,
+set `requireEndpoint = true;` on the NixOS edge's `httpsGateway` or
+`httpsRoute`. Only an endpoint on this edge's route grant counts. Inspect
+`config.deploymentBindings."production/edge".manual.endpoint` for the private
+host and port. Keep the public hostname for HTTPS.
 
 To use that listener in nginx, name the calling service on the proxy or route.
 With the package-bound library:

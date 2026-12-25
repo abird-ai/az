@@ -247,7 +247,7 @@
       "${context}: ${qualified} does not meet the required mount and access policy at ${path}";
   in
     assert require (builtins.isAttrs binding) "${context}: expected a binding";
-    assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs" "prefix" "requiredPolicy" "requiredRoutes"] binding context;
+    assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs" "prefix" "requireEndpoint" "requiredPolicy" "requiredRoutes"] binding context;
     assert require (label input && label kind && label operation) "${context}: invalid binding";
     assert require (builtins.isString qualified && source != null) "${context}: unknown resource or missing capability";
     assert require (source.kind == kind && source.provider == (binding.provider or target.provider)) "${context}: incompatible kind or provider instance for ${qualified}";
@@ -256,6 +256,9 @@
     assert require (grant != null) "${context}: ${operation} not granted by ${qualified}";
     assert !source.listener || require (!(binding ? claim)) "${context}: a private listener cannot claim a public name";
     assert require (source.requiredClaim == null || source.requiredClaim == (binding.claim or null)) "${context}: claim does not match ${qualified}";
+    assert !(binding ? requireEndpoint)
+    || (require (host && hostRoute && builtins.isBool binding.requireEndpoint) "${context}: requireEndpoint needs a boolean on a route between NixOS hosts"
+      && require (!binding.requireEndpoint || grant ? endpoint) "${context}: ${qualified} did not grant a private route endpoint");
     assert !(binding ? requiredPolicy) || require (hostRoute && plain binding.requiredPolicy && binding.requiredPolicy == source.sitePolicy) "${context}: ${qualified} does not meet the required whole-site access policy";
     assert !(binding ? requiredRoutes)
     || (require (hostRoute && builtins.isAttrs binding.requiredRoutes) "${context}: requiredRoutes needs a host origin and a mount map"

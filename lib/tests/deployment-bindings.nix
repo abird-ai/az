@@ -373,13 +373,16 @@
   };
   hostChain = urlOnly.deployment;
   chain = hostChain.stacks.production.targets;
-  staffRoute = origin:
+  staffRoute = staffGateway false;
+  privateRoute = staffGateway true manual;
+  staffGateway = requireEndpoint: origin:
     pkgs.lib.recursiveUpdate viaHost {
       targets = {
         proxy.provides.manual = publishManual origin;
         edge.bindings.site =
           (httpsGateway (gateway
             // {
+              inherit requireEndpoint;
               requiredPolicy = "staff";
               requiredRoutes."/search" = {
                 match = "exact";
@@ -395,7 +398,7 @@
       portName = "https";
     };
   viaListener = client: {serviceRegistry}:
-    pkgs.lib.recursiveUpdate (staffRoute manual) {
+    pkgs.lib.recursiveUpdate privateRoute {
       targets.proxy.provides.manual.operations.route."production/edge".endpoint = manualEndpoint serviceRegistry client;
     };
   # The same hosts and listener, without a public route or DNS grant.
@@ -689,6 +692,7 @@ in
     host = "10.10.1.20";
     port = 8443;
   };
+  assert rejects privateRoute platform;
   assert rejects (viaListener "backup") platform;
   assert private.deployment.inspectionOnly;
   assert private.deployment.stacks.production.targets.edge == builtins.removeAttrs chain.edge ["resources"];
