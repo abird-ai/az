@@ -306,7 +306,9 @@ checkout, not AZ.
   v1, never the endpoint or a public claim.
 - `nginx.streamProxiesFromDeclarations` passes named clients through the TCP and
   UDP composers and reuses the exposed-port projection. Only TCP carries domain
-  names into the stream renderer; UDP has no SNI preread.
+  names into the stream renderer; UDP has no SNI preread. Optional `listenPort`
+  sets the public listener and port mappings, never the named upstream used for
+  registry admission and fabric calls.
 - `mkHttpsGatewayProxy` binds the vhost, Host and SNI to one HTTPS claim. It
   checks the named client's admitted upstream against the route endpoint before
   exposing any proxy fields. The gateway supplies certificate trust; a route

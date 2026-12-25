@@ -2295,18 +2295,20 @@ in rec {
     };
   streamProxiesFromDeclarations = serviceRegistry: declarations: let
     composer = ingressComposerFor serviceRegistry;
-    expose = name: {
+    expose = name: declaration @ {
       service,
       port,
       domain,
       protocol,
       client ? null,
+      listenPort ? null,
     }: let
-      args = {
-        inherit client;
-        serviceName = service;
-        portName = port;
-      };
+      args =
+        {
+          serviceName = service;
+          portName = port;
+        }
+        // builtins.intersectAttrs {inherit client listenPort;} declaration;
     in
       if protocol == "tcp"
       then composer.mkTcpServiceProxy (args // {hostGroup = domain;})

@@ -1364,9 +1364,15 @@ let
 in nginx.renderStreamProxies proxies
 ```
 
-You can also use `proxies` as the ingress model's `stream.proxies`. The named
-service port sets the listener port. TCP uses the domain group's names for SNI
-routing. UDP routes by port alone: use a distinct port for each UDP upstream.
+You can also use `proxies` as the ingress model's `stream.proxies`. TCP uses the
+domain group's names for SNI routing. UDP routes by port alone: use a distinct
+port for each UDP upstream.
+
+By default nginx listens on the named service port. Set `listenPort` (an integer
+from 1 to 65535) on a stream proxy to publish a different port. For example,
+`port = "smtp"; listenPort = 587;` listens and maps TCP port 587 even if the
+private SMTP service uses 10026. Registry admission and Incus forwarding still
+use the private port.
 
 For HTTP proxies and routes with `policy.auth = "edge";`, set `edgeAuthClient`
 to check a separate caller against `oauth2-proxy.http`. Use the same field on
