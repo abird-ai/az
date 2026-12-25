@@ -105,6 +105,7 @@
           domain = domain;
           edge = "gateway";
           provider = "gateway";
+          requiredGrant = publishGrants."production/dns";
         };
       };
   };
@@ -335,6 +336,10 @@
     inherit domain;
     origin = "manual";
     provider = "hosts";
+    requiredGrant = {
+      identity = "edge";
+      policy = "tls";
+    };
     grants = publishGrants;
   };
   terraformGateway = httpsGateway (gateway // {output = "hostname";});
@@ -721,6 +726,8 @@ in
   assert routed.deploymentBindings."production/edge".site.siteRoutes == manual.routes;
   assert routed.deploymentBindings."production/edge".site.sitePolicy == "staff";
   assert routed.deploymentBindings."production/edge".site.policy == "tls";
+  assert rejects (pkgs.lib.recursiveUpdate (staffRoute manual) {targets.proxy.provides.manual.operations.route."production/edge".policy = "staff";}) platform;
+  assert rejects (pkgs.lib.recursiveUpdate viaHost {targets.edge.provides.gateway.operations.publish."production/dns".policy = "tls";}) platform;
   assert published.sitePolicy == null && published.siteRoutes == publicManual.routes;
   assert rejects (changeRoute publicRoot) platform;
   assert rejects (pkgs.lib.recursiveUpdate (staffRoute manual) {targets.edge.bindings.site = publicRoot;}) platform;

@@ -159,13 +159,15 @@ checkout, not AZ.
   resolved bindings by resource, consumer and binding name. It reports only the
   operation, including for external resources with no graph target.
   [HTTPS gateways](../../README.md#route-a-host-backed-website) pair a route
-  binding and a hostname offer for one domain. Origin and DNS grants stay
-  independent. A NixOS gateway accepts only a granted, canonical HTTPS route
-  from another NixOS owner. Both host dependencies use `requires`, not inputs.
-  `requireEndpoint` checks the gateway's own route grant. The listener stays in
-  `config.deploymentBindings`, not the public claim or the v1 graph. The
-  [fold](../../lib/repo/deployment.nix) keeps the host (including bare IPv6)
-  separate from the port for service, route, PostgreSQL and S3 grants.
+  binding and a hostname offer for one domain. `httpsGateway` forwards
+  `requiredGrant` only to `httpsRoute`. The DNS consumer sets its own
+  requirement on `publicCname`. A NixOS gateway accepts only a granted,
+  canonical HTTPS route from another NixOS owner. Both host dependencies use
+  `requires`, not inputs. `requireEndpoint` checks the gateway's own route
+  grant. The listener stays in `config.deploymentBindings`, not the public claim
+  or the v1 graph. The [fold](../../lib/repo/deployment.nix) keeps the host
+  (including bare IPv6) separate from the port for service, route, PostgreSQL
+  and S3 grants.
   [Published sites](../../lib/services/websites/README.md#routing-and-access)
   expose the renderer's effective policy names, not its runtime settings. A
   gateway's `requiredPolicy` matches only the origin's whole-site policy.

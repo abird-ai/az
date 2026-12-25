@@ -17,10 +17,11 @@
     };
 
   # A whole-host HTTPS route, not a stream or an arbitrary rewrite.
-  httpsRoute = {
+  httpsRoute = args @ {
     domain,
     origin,
     provider,
+    requiredGrant ? null,
     requireEndpoint ? false,
     requirePublicRoot ? false,
     requiredPolicy ? null,
@@ -36,6 +37,8 @@
         operation = "route";
         claim = httpsClaim domain;
       }
+      # Only omission leaves the grant unconstrained.
+      // builtins.intersectAttrs args {inherit requiredGrant;}
       // (
         if requireEndpoint
         then {inherit requireEndpoint;}
@@ -181,11 +184,12 @@ in {
       );
 
   # The edge consumes a route grant and offers a separate DNS grant.
-  httpsGateway = {
+  httpsGateway = args @ {
     domain,
     origin,
     provider,
     output ? null,
+    requiredGrant ? null,
     requireEndpoint ? false,
     requirePublicRoot ? false,
     requiredPolicy ? null,
@@ -194,7 +198,9 @@ in {
   }: let
     alias = cname domain;
   in {
-    route = httpsRoute {inherit domain origin provider requireEndpoint requirePublicRoot requiredPolicy requiredRoutes;};
+    route = httpsRoute (builtins.intersectAttrs args {
+      inherit domain origin provider requiredGrant requireEndpoint requirePublicRoot requiredPolicy requiredRoutes;
+    });
     hostname =
       {
         inherit (alias) kind;
@@ -209,12 +215,14 @@ in {
   };
 
   # Public CNAME only. An address or private listener is not a public hostname.
-  publicCname = {
+  publicCname = args @ {
     domain,
     edge,
     provider,
+    requiredGrant ? null,
   }:
     cname domain
+    // builtins.intersectAttrs args {inherit requiredGrant;}
     // {
       resource = edge;
       provider = provider;

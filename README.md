@@ -1262,6 +1262,7 @@ let
     origin = "manual";
     provider = "hosts";
     output = "hostname";
+    requiredGrant = { identity = "edge"; policy = "tls"; };
     grants."production/dns" = { identity = "dns"; policy = "public"; };
   };
 in {
@@ -1278,9 +1279,14 @@ in {
     inherit domain;
     edge = "docs";
     provider = "gateway";
+    requiredGrant = { identity = "dns"; policy = "public"; };
   };
 }
 ```
+
+On `httpsGateway` or `httpsRoute`, `requiredGrant` checks the proxy's `route`
+grant to the edge. On `publicCname`, it checks the edge's `publish` grant to
+DNS. Omit either requirement independently.
 
 The proxy grants only `route`, not application access. To require a protected
 site, set `requiredPolicy = "staff";` on `httpsGateway` or `httpsRoute`. The
