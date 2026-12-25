@@ -566,9 +566,12 @@ implementation. Continue with the next unblocked change.
 175. [x] Choose a router explicitly for a directed fabric crossing when several
          routers attach both sides. Keep every candidate visible and require
          both attachment and a grant before generating rules.
-176. [ ] Project managed policy inputs per router from named calls. Keep
+176. [x] Project managed policy inputs per router from named calls. Keep
          attachment settings and quarantine defaults, replacing broad grants
          with only the assigned calls. Block partial projections.
+177. [ ] Show which named calls match each expanded fabric grant and which TCP
+         and UDP ports they leave unmatched. Keep the review available before
+         route selection succeeds.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -773,8 +776,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       rejected incomplete crossings. Ingress kept mail and OAuth2 callers
       separate. Named calls excluded other clients, collapsed duplicate rules
       and rejected denied access. Both candidates stayed visible for `app-cold`
-      to `east`; only the selected mirror got rules. Ambiguity, an unattached
-      choice or a missing grant blocked rule generation. Offline fabric,
+      to `east`; only the selected mirror got rules. Its policy rendered the TCP
+      443 address pair. Idle routers kept no broad grants. An unresolved
+      crossing blocked even an idle router's policy inputs. Offline fabric,
       service, binding, component and extraction evaluations and Nix lint
       passed.
 - [x] Offline component and extraction evaluations passed. The Incus comparison

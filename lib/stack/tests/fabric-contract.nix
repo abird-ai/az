@@ -384,6 +384,7 @@
     routers = redundant;
     via.app-cold.east = "mirror";
   };
+  mirrorPolicy = policy.mkManagedFabricPolicy chosenRoute.inputs.mirror;
   sshOnly = policy.mkManagedFabricPolicy ((policy.projectManagedFabrics withCold)
     // {
       forwardRules = policy.forwardRulesForListener {
@@ -550,6 +551,7 @@ in
     ["missing-grant" ["cold"]]
   ];
   assert !(builtins.tryEval across.forwardRules.core).success;
+  assert !(builtins.tryEval across.inputs.core.defaultPolicy).success;
   assert (route {calls = [standbyCall (webCall "web") standbyCall];}).forwardRules
   == {
     core = [];
@@ -565,6 +567,9 @@ in
     cold = [];
     mirror = callRules [standbyCall];
   };
+  assert builtins.mapAttrs (_: inputs: inputs.forwardRules) chosenRoute.inputs == chosenRoute.forwardRules;
+  assert pkgs.lib.all (check: check.assertion) mirrorPolicy.assertions;
+  assert pkgs.lib.hasInfix "ip saddr 10.20.2.21 ip daddr 10.20.3.20 tcp dport 443 accept" mirrorPolicy.nftablesTable.incusManagedFabricPolicy.content;
   assert !(builtins.tryEval (route {via.app-cold.east = "core";}).forwardRules).success;
   assert !(builtins.tryEval (callRules [
     {

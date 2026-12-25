@@ -1225,10 +1225,13 @@ attach both sides, the status is `unavailable-router`; AZ never substitutes
 another router. A missing grant takes precedence. Same-fabric calls need no
 router. AZ doesn't infer multi-hop paths.
 
-Use `routes.forwardRules.east` **instead of** that router's full forwarding
-list. Idle routers get `[]`. An unresolved crossing prevents rule generation for
-every router, even if you request just one. This checks declarations, not live
-routes.
+Use `incus.mkManagedFabricPolicy routes.inputs.east` for the east router. Its
+inputs keep the attachments and quarantine defaults but **replace** the full
+grant list with forwarding rules for assigned calls only. Idle routers get no
+forwarding rules. To inspect just the rules, read `routes.forwardRules.east`.
+
+An unresolved crossing blocks both outputs for every router. You can still
+inspect `routes.plan`. This checks declarations, not live routes.
 
 Each custom `forwardRules` entry takes `from`, `to` and at least one nonempty
 list of `tcpPorts` or `udpPorts`. Optional `source` and `destination` addresses

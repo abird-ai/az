@@ -298,12 +298,16 @@
     assigned = builtins.groupBy routerFor (builtins.filter (entry: !entry.trace.sameFabric) entries);
     rules = name: router:
       lib.unique (lib.concatMap (entry: router.rulesForCall entry.call entry.trace) (assigned.${name} or []));
+    # Resolve every crossing before exposing any router's rules or policy inputs.
+    forwardRules = builtins.seq assigned (builtins.mapAttrs rules fabrics);
   in
     assert lib.assertMsg (builtins.isAttrs via && builtins.all validSource (builtins.attrNames via)) "Expected via.<source fabric>.<destination fabric> to name a router for a crossing";
     assert builtins.all (router: builtins.seq router true) (builtins.attrValues fabrics); {
+      inherit forwardRules;
       plan = map (entry: entry.plan) entries;
-      # Fail on any unresolved crossing even if only one router's rules are read.
-      forwardRules = builtins.seq assigned (builtins.mapAttrs rules fabrics);
+      inputs = builtins.mapAttrs (name: selected:
+        fabrics.${name}.plan.inputs // {forwardRules = selected;})
+      forwardRules;
     };
 
   mkManagedFabricPolicy = {
