@@ -339,9 +339,22 @@
   };
   attachments = policy.projectManagedFabrics router;
   routerPlan = policy.planManagedFabrics router;
-  planWeb = selected: protocol: policy.planListenerAccess (webListener protocol // {router = selected;});
+  webOn = selected: protocol: webListener protocol // {router = selected;};
+  planWeb = selected: protocol: policy.planListenerAccess (webOn selected protocol);
+  webRules = selected: protocol: policy.forwardRulesForListener (webOn selected protocol);
   webPlan = planWeb router "tcp";
   withCold = pkgs.lib.recursiveUpdate router {routed.app-cold = "app";};
+  sshOnly = policy.mkManagedFabricPolicy ((policy.projectManagedFabrics withCold)
+    // {
+      forwardRules = policy.forwardRulesForListener {
+        router = withCold;
+        inherit serviceRegistry;
+        service = "standby";
+        portName = "ssh";
+        protocol = "tcp";
+      };
+    });
+  sshRules = sshOnly.nftablesTable.incusManagedFabricPolicy.content;
   coverage = policy.guestsForAccess {
     inherit (split) contract;
     inherit (fleet) assignments;
@@ -481,7 +494,13 @@ in
   assert webPlan.standby.status == "missing-attachment" && webPlan.standby.missingFabrics == ["app-cold"];
   assert (planWeb withCold "tcp").standby.status == "projected";
   assert (planWeb withCold "udp").standby.status == "missing-grant";
+  assert builtins.length (webRules withCold "tcp") == 2;
+  assert !(builtins.tryEval (webRules router "tcp")).success;
+  assert !(builtins.tryEval (webRules withCold "udp")).success;
   assert map (edge: edge.logicalEdge) (trace "web" "standby" "ssh" "tcp").grants == ["whole"];
+  assert pkgs.lib.all (check: check.assertion) sshOnly.assertions;
+  assert pkgs.lib.hasInfix "ip saddr 10.20.3.20 ip daddr 10.20.2.21 tcp dport 22 accept" sshRules;
+  assert pkgs.lib.hasInfix "ip6 saddr fd42:20:20:3::20 ip6 daddr fd42:20:20:2::21 tcp dport 22 accept" sshRules;
   assert !(builtins.tryEval (trace "standby" "standby" "ssh" "tcp")).success;
   assert checkedGrant "standby" "web" "https" "tcp"
   == caller

@@ -447,9 +447,12 @@ implementation. Continue with the next unblocked change.
 135. [x] Show which verbs a bound S3 grant offers beyond those requested by the
          consumer. Combine all bindings for the same resource, operation and
          consumer without widening permissions or inferring live use.
-136. [ ] Compose narrow Incus forwarding rules for one admitted listener. Use
+136. [x] Compose narrow Incus forwarding rules for one admitted listener. Use
          only assigned caller and service addresses and the requested protocol
          and port. Reject missing grants or attachments; skip local calls.
+137. [ ] Show which check-only prerequisites each selected root relies on in
+         graph and flake plan details. Follow hard dependencies across scopes
+         without changing selection or granting write access.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -620,8 +623,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       Service traces matched role and subnet grants and rejected a denied
       caller. Listener and grant checks agreed. Attaching the cold fabric
       projected the TCP grant; UDP still lacked a grant and the local caller
-      needed none. Offline fabric, binding, component and extraction evaluations
-      and Nix lint passed.
+      needed none. Listener-only rules narrowed a subnet grant to the SSH
+      address pair in both families and rejected incomplete crossings. Offline
+      fabric, binding, component and extraction evaluations and Nix lint passed.
 - [x] Offline component and extraction evaluations passed. The Incus comparison
       distinguished a missing guest, a state change and extra declarations on
       another controller.

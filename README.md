@@ -1138,12 +1138,13 @@ missing grants in sorted order.
 To check that listener against one router, replace `contract` with `router`:
 
 ```nix
-incus.planListenerAccess {
+listener = {
   inherit router serviceRegistry;
   service = "search";
   portName = "http";
   protocol = "tcp";
-}
+};
+callers = incus.planListenerAccess listener;
 ```
 
 Read each caller's `status` and matching `grants`. For example, `web.status` can
@@ -1151,6 +1152,21 @@ be `missing-attachment` even with a grant: check `web.missingFabrics` for the
 omitted fabric IDs. `missing-grant` takes precedence if both are missing.
 `same-fabric` needs no router rule. `projected` means the router plan includes
 the grant, not that traffic can pass.
+
+To forward only that listener, **replace** the projected forwarding rules for
+the same router rather than appending to them:
+
+```nix
+incus.mkManagedFabricPolicy (inputs // {
+  forwardRules = incus.forwardRulesForListener listener;
+})
+```
+
+Each rule connects the assigned caller and service addresses for one enabled
+family, protocol and port, even if a grant covers a subnet. Identical rules
+collapse; local calls need none. A missing grant or attachment for any admitted
+crossing fails evaluation. Services sharing an address are indistinguishable to
+the firewall.
 
 Each custom `forwardRules` entry takes `from`, `to` and at least one nonempty
 list of `tcpPorts` or `udpPorts`. Optional `source` and `destination` addresses
