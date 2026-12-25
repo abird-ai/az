@@ -1,4 +1,7 @@
-{lib}: value: let
+{
+  lib,
+  dnsOnly ? false,
+}: value: let
   match =
     if builtins.isString value && !builtins.hasContext value
     then builtins.match "https://([a-z0-9.-]+)(:([0-9]{1,5}))?" value
@@ -33,7 +36,7 @@ in
     match
     == null
     || builtins.stringLength host > 253
-    || !(ipv4 || dns)
+    || !(dns || (!dnsOnly && ipv4))
     || (port != null && (builtins.match "[1-9][0-9]{0,4}" port == null || lib.toInt port > 65535 || port == "443"))
   then null
   else {

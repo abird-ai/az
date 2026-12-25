@@ -414,9 +414,12 @@ implementation. Continue with the next unblocked change.
 124. [x] Trace an admitted service connection to matching fabric grants by
          placement, protocol and listener port. Distinguish registry admission
          from declared network access without claiming reachability.
-125. [ ] Compose a NixOS nginx gateway from a resolved HTTPS route and an
+125. [x] Compose a NixOS nginx gateway from a resolved HTTPS route and an
          independently admitted registry caller. Require the same private
          listener and use the claimed public name for the vhost, Host and SNI.
+126. [ ] Let listener owners require a matching fabric grant for cross-fabric
+         clients when resolving deployment grants. Keep registry admission
+         mandatory, same-fabric calls local and the existing grant shape intact.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -494,7 +497,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       external zone. Claim lookup identified the edge route and the delegated
       zone's DNS binding. Public routes traced both NixOS and Terraform gateways
       without assigning routes to unrelated aliases. Graph-only reads named both
-      bindings on exact claim and cross-zone CNAME conflicts.
+      bindings on exact claim and cross-zone CNAME conflicts. The nginx gateway
+      kept one public name and rejected a denied caller, a different admitted
+      port and a route without a private listener.
 - [x] Offline service-client, AI projection, inference and module, extraction
       and component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. HTTPS and TCP proxies used the

@@ -1469,17 +1469,22 @@ grant counts. Inspect
 `config.deploymentBindings."production/edge".manual.endpoint` for the private
 host and port. Keep the public hostname for HTTPS.
 
-To use that listener in nginx, name the calling service on the proxy or route.
-With the package-bound library:
+To build the NixOS gateway proxy with the package-bound library:
 
 ```nix
-(ab.services.nginx.ingressComposerFor serviceRegistry).mkHttpsServiceProxy {
+(ab.services.nginx.ingressComposerFor serviceRegistry).mkHttpsGatewayProxy {
+  route = config.deploymentBindings."production/edge".manual;
   client = "edge";
   serviceName = "manual";
-  hostGroup = "docs";
-  hostName = publicDomains.docs.name;
 }
 ```
+
+The route's whole-host claim sets the only server name, HTTP Host and TLS SNI.
+The registry must independently admit `edge` to `manual.https` and return the
+route's private host and port. Set `portName` to select another named HTTPS
+listener. The proxy uses `/etc/ssl/certs/ca-certificates.crt` for upstream
+verification; set `upstreamCaCertificate` to an absolute CA bundle path for
+private trust. The origin still owns user authentication.
 
 With `client`, HTTP proxies and routes (including HTTPS and edge-protected
 variants), `mkTcpServiceProxy` and `mkUdpServiceProxy` check `allowedServices`

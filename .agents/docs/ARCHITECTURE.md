@@ -282,6 +282,10 @@ checkout, not AZ.
   replaces only upstreams, retaining origin, policy and transport. It fixes the
   upstream port independently of the public listener. Only the dependency enters
   v1, never the endpoint or a public claim.
+- `mkHttpsGatewayProxy` binds the vhost, Host and SNI to one HTTPS claim. It
+  checks the named client's admitted upstream against the route endpoint before
+  exposing any proxy fields. The gateway supplies certificate trust; a route
+  grant authorizes neither private access nor users.
 - [Instance proxies and routes](../../lib/services/nginx/podman-projection.nix)
   use `nginxDefaultHost` and the exposed port unless the port supplies
   `upstreams`. Both bracket IPv6 once and leave explicit upstreams unchanged.

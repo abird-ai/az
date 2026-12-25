@@ -220,6 +220,43 @@ rec {
         upstreamTlsName = hostName;
       });
 
+    # The route fixes the public identity, not the caller's private admission.
+    mkHttpsGatewayProxy = {
+      route,
+      client,
+      serviceName,
+      portName ? "https",
+      upstreamCaCertificate ? "/etc/ssl/certs/ca-certificates.crt",
+    }: let
+      claim = route.claim or null;
+      name =
+        if builtins.isString claim && !builtins.hasContext claim
+        then builtins.match "https:([a-z0-9.-]+)/" claim
+        else null;
+      hostName = builtins.head name;
+      httpsOrigin = import ../support/origin.nix {
+        inherit lib;
+        dnsOnly = true;
+      };
+      proxy = mkHttpsServiceProxy {
+        inherit client serviceName portName hostName;
+        hostGroup = null;
+        serverNames = [hostName];
+        extra = {inherit upstreamCaCertificate;};
+      };
+    in
+      assert (route.kind or null == "https-origin" && route.operation or null == "route" && route ? endpoint.host && route ? endpoint.port)
+      || throw "Expected a resolved HTTPS route with a private listener";
+      assert (name != null && httpsOrigin "https://${hostName}" != null)
+      || throw "Expected a whole-host HTTPS claim";
+      assert (builtins.isString client && client != "")
+      || throw "An HTTPS gateway needs a named registry client";
+      assert (builtins.isString upstreamCaCertificate && builtins.match "/[A-Za-z0-9_./-]+" upstreamCaCertificate != null)
+      || throw "An HTTPS gateway needs an absolute upstream CA bundle path";
+      assert proxy.upstreams
+      == [(hostPort route.endpoint)]
+      || throw "HTTPS route listener differs from the admitted ${serviceName}.${portName} endpoint"; proxy;
+
     mkHttpsServiceRoute = args @ {hostName, ...}: let
       routeArgs = {portName = "https";} // without args ["hostName"];
     in
@@ -421,6 +458,7 @@ rec {
         mkEdgeAuth
         mkEdgeProtectedProxy
         mkEdgeProtectedRoute
+        mkHttpsGatewayProxy
         mkHttpsServiceProxy
         mkHttpsServiceRoute
         mkLogoutChainRoute

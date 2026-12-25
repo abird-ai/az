@@ -505,6 +505,14 @@
       };
     }).gpu;
   routed = fold (viaListener "edge") platform;
+  gatewayProxy = overrides:
+    composer.mkHttpsGatewayProxy ({
+        route = routed.deploymentBindings."production/edge".site;
+        client = "edge";
+        serviceName = "manual";
+      }
+      // overrides);
+  routedProxy = gatewayProxy {};
   hostGraph = (fold viaProxy platform).deployment;
   changeRoute = fields: pkgs.lib.recursiveUpdate viaProxy {targets.edge.bindings.site = fields;};
   storeHost = {
@@ -839,6 +847,14 @@ in
     host = "10.10.1.20";
     port = 8443;
   };
+  assert routedProxy.serverNames == [domain.name] && routedProxy.upstreams == ["10.10.1.20:8443"];
+  assert routedProxy.upstreamProtocol == "https" && routedProxy.upstreamHost == domain.name && routedProxy.upstreamTlsName == domain.name;
+  assert builtins.all (args: !(builtins.tryEval (gatewayProxy args).serverNames).success) [
+    {client = "backup";}
+    {portName = "web";}
+    {route = urlOnly.deploymentBindings."production/edge".site;}
+    {route = listener.binding;}
+  ];
   assert rejects privateRoute platform;
   assert rejects (viaListener "backup") platform;
   assert private.deployment.inspectionOnly;
