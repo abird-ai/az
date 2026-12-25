@@ -358,9 +358,12 @@ implementation. Continue with the next unblocked change.
 105. [x] Provide an IPv6-safe S3 endpoint URL on resolved bucket bindings.
          Derive it from the granted scheme, host and port. Keep bucket, prefix
          and credentials out of the URL and the graph.
-106. [ ] Let backup clients require the offered S3 bucket and region together.
+106. [x] Let backup clients require the offered S3 bucket and region together.
          Reject a different destination under the same logical resource name
          without changing grants, endpoints or graph selection.
+107. [ ] Trace a nested Incus memory budget to its backing guest, parent
+         controller and physical host. Identify the guest in budget errors
+         without changing the charges or inferring placement from SSH.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -421,7 +424,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       Unrequested mounts could not weaken site protection. A gateway requiring a
       listener rejected a route grant without one. Private grants kept bare IPv6
       outside v1 and preserved SSH. S3 URLs used the granted IPv4 or bracketed
-      IPv6 endpoint without changing the graph. Protected aliases kept the
+      IPv6 endpoint. Requiring the offered bucket and region preserved the graph
+      and narrower prefix; either mismatch failed. Protected aliases kept the
       admitted port and used their own domains for HTTPS. Invalid protocols,
       addresses, missing grants and policy overrides failed. State and address
       resolved the Worker and R2 resource names without changing the graph or

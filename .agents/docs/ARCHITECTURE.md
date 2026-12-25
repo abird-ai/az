@@ -175,8 +175,9 @@ checkout, not AZ.
   grant. The listener stays in `config.deploymentBindings`, not the public claim
   or the v1 graph. The [fold](../../lib/repo/deployment.nix) keeps the host
   (including bare IPv6) separate from the port for service, route, PostgreSQL
-  and S3 grants. Resolved `s3.endpointUrl` uses the granted scheme and the same
-  host and port formatting as registry upstreams. It stays outside v1.
+  and S3 grants. `requiredS3` matches the offer's bucket and region, not the
+  grant's endpoint or permissions. Resolved `s3.endpointUrl` uses the granted
+  scheme and registry host and port formatting. It stays outside v1.
   [Published sites](../../lib/services/websites/README.md#routing-and-access)
   expose the renderer's effective policy names, not its runtime settings. A
   gateway's `requiredPolicy` matches only the origin's whole-site policy.

@@ -454,6 +454,10 @@
   };
   # The backup consumer needs the registry's authorized endpoint and the
   # bucket grant. Neither changes the host connection or exports credentials.
+  archiveDestination = {
+    bucket = "controller-backups";
+    region = "garage";
+  };
   backup = granted: {serviceRegistry}:
     override {
       store = {
@@ -461,10 +465,7 @@
         provider = "garage";
         provides.archive = {
           kind = "bucket";
-          s3 = {
-            bucket = "controller-backups";
-            region = "garage";
-          };
+          s3 = archiveDestination;
           operations.backup."production/proxy" = {
             identity = "backup-client";
             policy = "verified-snapshots";
@@ -504,6 +505,7 @@
   backupWith = fields: pkgs.lib.recursiveUpdate archived.stacks.production.deployment {targets.proxy.bindings.archive = fields;};
   scopedBackup =
     fold (backupWith {
+      requiredS3 = archiveDestination;
       prefix = "controller-prod/reports";
       scheme = "http";
     })
@@ -780,6 +782,9 @@ in
   assert rejects (backup ["list" "get" "put"]) platform;
   assert scopedBackup.deployment == archived.deployment;
   assert scopedBackup.deploymentBindings."production/proxy".archive.s3 == archive // {prefix = "controller-prod/reports";};
+  assert rejects (backupWith {requiredS3 = archiveDestination // {bucket = "other";};}) platform;
+  assert rejects (backupWith {requiredS3 = archiveDestination // {region = "other";};}) platform;
+  assert denied {requiredS3 = null;};
   assert rejects (backupWith {scheme = "https";}) platform;
   assert builtins.all (prefix: rejects (backupWith {inherit prefix;}) platform) ["" "controller-prod-old" "controller-prod/../other"];
   assert denied {prefix = "reports";};

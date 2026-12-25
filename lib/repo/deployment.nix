@@ -274,7 +274,7 @@
       "${context}: ${qualified} does not meet the required mount and access policy at ${path}";
   in
     assert require (builtins.isAttrs binding) "${context}: expected a binding";
-    assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs" "prefix" "scheme" "requiredGrant" "requireEndpoint" "requiredPolicy" "requiredRoutes" "requiredPostgres"] binding context;
+    assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs" "prefix" "scheme" "requiredGrant" "requireEndpoint" "requiredPolicy" "requiredRoutes" "requiredPostgres" "requiredS3"] binding context;
     assert require (label input && label kind && label operation) "${context}: invalid binding";
     assert require (builtins.isString qualified && source != null) "${context}: unknown resource or missing capability";
     assert require (source.kind == kind && source.provider == (binding.provider or target.provider)) "${context}: incompatible kind or provider instance for ${qualified}";
@@ -304,6 +304,9 @@
     "${context}: ${qualified} does not grant the required PostgreSQL database and role";
     assert require (!host || (target.inputs or {}) == {}) "${context}: NixOS only accepts connection.host at runtime";
     assert require (objectStore == (binding ? verbs)) "${context}: specify verbs only for S3 bindings";
+    assert !(binding ? requiredS3)
+    || require (objectStore && binding.requiredS3 == source.s3)
+    "${context}: ${qualified} does not offer the required S3 bucket and region";
     assert !objectStore || validVerbs context grant.verbs binding.verbs;
     assert !(binding ? scheme) || require (objectStore && binding.scheme == grant.scheme) "${context}: expected the S3 transport granted by ${qualified}";
     assert !(binding ? prefix) || require (objectStore && validS3Prefix binding.prefix && withinPrefix grant.prefix binding.prefix) "${context}: expected an S3 prefix within the grant";

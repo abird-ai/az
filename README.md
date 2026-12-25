@@ -861,13 +861,16 @@ these fields to their declarations:
     kind = "bucket";
     provider = "garage";
     operation = "backup";
+    requiredS3 = { bucket = "controller-backups"; region = "garage"; };
     verbs = ["list" "get" "put" "delete"];
   };
 }
 ```
 
-The registry checks listener access. The fold checks the requested verbs and
-prefix against the grant, then exposes the path-style SigV4 client settings at
+The registry checks listener access. Optional `requiredS3` checks both the
+bucket and region so a change to the destination behind `archive` fails
+evaluation. Omit it to accept the offered pair. The fold checks the requested
+verbs and prefix against the grant, then exposes path-style SigV4 settings at
 `config.deploymentBindings."production/proxy".archive.s3`.
 
 Use `s3.endpointUrl` for the client endpoint, for example
