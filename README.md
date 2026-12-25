@@ -217,7 +217,11 @@ az fleet targets                                  # Everything declared
 az fleet bindings                                 # Which target owns each name
 az --json fleet graph --service production/website # The website and its dependencies
 az fleet graph --impact --target platform/dns      # Who depends on this zone?
+az fleet graph --impact --target platform/dns --from-output zone_id
 ```
+
+The last command starts with consumers of `zone_id`, then follows their
+dependents. It finds `production/site`, not the bundle that supplies it.
 
 For the website, AZ can check DNS and resolve the bundle independently. Only the
 site needs both results. If the zone needs a change, the website deployment

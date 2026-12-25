@@ -176,9 +176,12 @@ implementation. Continue with the next unblocked change.
 43. [x] Show declared output names and types and the Terraform readiness output
         in `graph --details`. Distinguish declarations from observations and
         package output selection without exposing values.
-44. [ ] Trace impact from one declared output of a selected producer. Start with
+44. [x] Trace impact from one declared output of a selected producer. Start with
         consumers of that output, or all hard dependents for a readiness gate.
         Continue along hard edges without changing deployment selection.
+45. [ ] Resolve each logout hop's upstream for its named ingress client. Use the
+        existing registry admission and placement rules without changing public
+        redirects, request handling or default upstreams.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -213,9 +216,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 - [x] Offline graph tests, CLI Clippy and workspace rustfmt passed. Synthetic
       Nix evaluation selected `out` and `doc`, rejecting a foreign derivation
       and a mismatched output path. Graph tests covered scoped selections, build
-      selectors, declared outputs and readiness, and dependency blockers. The
-      Nix-only preview kept imported Terraform nodes unplanned and the typed
-      host reference intact. No package build, CLI or provider invocation.
+      selectors and dependency blockers. Output impact distinguished the host
+      address binding from the Terraform readiness gate. The Nix-only preview
+      kept imported Terraform nodes unplanned and the typed host reference
+      intact. No package build, CLI or provider invocation.
 - [x] Offline `extraction` and `deployment-bindings` evaluation and Nix lint
       passed. A gateway accepted an inherited mount policy and rejected missing,
       public and differently matched mounts. A protected mount did not satisfy

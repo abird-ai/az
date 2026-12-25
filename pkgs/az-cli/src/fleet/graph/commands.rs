@@ -137,6 +137,9 @@ enum Inspection {
         /// Trace downstream consumers of the selected roots instead of prerequisites.
         #[arg(long, conflicts_with = "allow")]
         impact: bool,
+        /// Trace one declared export of a single producer instead of the whole target.
+        #[arg(long, requires = "impact", value_name = "NAME")]
+        from_output: Option<String>,
         /// Show Nix and Terraform selectors, declared outputs and readiness requirements.
         #[arg(long, conflicts_with = "impact")]
         details: bool,
@@ -380,13 +383,14 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
             input,
             mut roots,
             impact,
+            from_output,
             details,
         } => {
             let spec = input.load(nix)?;
             roots.resolve(&spec)?;
             let mut graph = spec.graph(&roots.target, roots.stack.as_deref(), &roots.allow)?;
             if impact {
-                return show_impact(spec.impact(graph.roots));
+                return show_impact(spec.impact(graph.roots, from_output.as_deref())?);
             }
             if details {
                 graph.add_details(&spec)?;
@@ -438,6 +442,9 @@ fn show_impact(impact: Impact<'_>) -> Result<()> {
     println!("Downstream impact (inspection only; no execution authority)");
     for root in impact.roots {
         println!("Producer: {root}");
+    }
+    if let Some(name) = impact.from_output {
+        println!("From output: {name}");
     }
     if impact.consumers.is_empty() {
         println!("No downstream consumers");
@@ -711,9 +718,9 @@ mod tests {
 
     #[test]
     fn impact_follows_hard_edges_not_shared_prerequisites_or_ordering() {
-        let spec = scoped_spec();
+        let mut spec = scoped_spec();
         let graph = spec.graph(&[], None, &[]).unwrap();
-        let impact = spec.impact(graph.roots);
+        let impact = spec.impact(graph.roots, None).unwrap();
         assert!(impact.inspection_only);
         assert_eq!(
             json!(impact.consumers),
@@ -727,10 +734,29 @@ mod tests {
         let targets = ["platform/edge".to_owned()];
         let graph = spec.graph(&targets, None, &[]).unwrap();
         assert_eq!(
-            json!(spec.impact(graph.roots).consumers),
+            json!(spec.impact(graph.roots, None).unwrap().consumers),
             json!({
                 "production/www": ["platform/edge"]
             })
+        );
+        // The worker needs the edge to be ready but doesn't use its address.
+        spec.targets
+            .get_mut("production/worker")
+            .unwrap()
+            .requires
+            .insert("platform/edge".into());
+        let roots = spec.graph(&targets, None, &[]).unwrap().roots;
+        let address = spec.impact(roots.clone(), Some("address")).unwrap();
+        assert_eq!(json!(address)["from_output"], "address");
+        assert_eq!(
+            json!(address.consumers),
+            json!({"production/www": ["platform/edge"]})
+        );
+        let ready = spec.impact(roots.clone(), Some("ready")).unwrap();
+        assert!(ready.consumers.contains_key("production/worker"));
+        assert!(spec.impact(roots, Some("unknown")).is_err());
+        assert!(
+            Inspection::try_parse_from(["fleet", "graph", "--from-output", "address"]).is_err()
         );
         assert!(
             Inspection::try_parse_from([

@@ -12,7 +12,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Serialize;
 
 pub use commands::dispatch;
-use manifest::{DeploymentSpec, OutputType};
+use manifest::{DeploymentSpec, Implementation, OutputType};
 
 use super::inventory::{DeployMode, Host};
 use super::preparation::select_inventory;
@@ -62,6 +62,8 @@ impl<'a> Graph<'a> {
 struct Impact<'a> {
     inspection_only: bool,
     roots: BTreeSet<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    from_output: Option<&'a str>,
     // Consumer -> direct predecessors on a path from a root.
     consumers: BTreeMap<&'a str, BTreeSet<&'a str>>,
 }
@@ -303,10 +305,40 @@ impl DeploymentSpec {
         })
     }
 
-    fn impact<'a>(&'a self, roots: BTreeSet<&'a str>) -> Impact<'a> {
+    fn impact<'a>(
+        &'a self,
+        roots: BTreeSet<&'a str>,
+        from_output: Option<&'a str>,
+    ) -> Result<Impact<'a>> {
+        let mut first_hop = None;
+        if let Some(name) = from_output {
+            ensure!(
+                roots.len() == 1,
+                "--from-output requires exactly one producer"
+            );
+            let &id = roots.first().expect("one producer");
+            let producer = &self.targets[id];
+            ensure!(
+                producer.outputs.contains_key(name),
+                "{id}: no declared output {name}"
+            );
+            // Readiness gates every hard dependent, even without a value binding.
+            if !matches!(&producer.implementation,
+                Implementation::Terraform(root) if root.readiness.as_deref() == Some(name))
+            {
+                first_hop = Some((id, name));
+            }
+        }
+
         let mut downstream: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         for (id, target) in &self.targets {
-            for dep in target.hard_edges() {
+            for (dep, output) in target.hard_edges_with_outputs() {
+                if let Some((producer, name)) = first_hop
+                    && dep == producer
+                    && output != Some(name)
+                {
+                    continue;
+                }
                 downstream.entry(dep).or_default().push(id);
             }
         }
@@ -326,11 +358,12 @@ impl DeploymentSpec {
                 via.insert(producer);
             }
         }
-        Impact {
+        Ok(Impact {
             inspection_only: true,
             roots,
+            from_output,
             consumers,
-        }
+        })
     }
 
     fn select<'a>(&'a self, roots: &BTreeSet<&'a str>) -> (BTreeSet<&'a str>, BTreeSet<&'a str>) {

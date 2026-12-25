@@ -14,6 +14,8 @@
   package output. Text and JSON share these fields. Inspection and execution
   share engine and workspace defaults. `graph --impact` reverses only hard edges
   from the resolved roots and reports consumers without granting authority.
+  `--from-output` filters only the producer's outgoing edges. Its readiness
+  output gates all hard dependents; other exports require a matching binding.
 - Flake plans and the artifact driver share package output selection and store
   path validation. An explicit output must belong to the package derivation;
   build that exact output. The inventory check runs even for packages alone.

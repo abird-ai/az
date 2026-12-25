@@ -270,10 +270,15 @@ impl Target {
             .chain(host)
     }
 
+    pub fn hard_edges_with_outputs(&self) -> impl Iterator<Item = (&String, Option<&str>)> {
+        self.requires.iter().map(|id| (id, None)).chain(
+            self.bindings()
+                .map(|(_, b)| (&b.from, Some(b.output.as_str()))),
+        )
+    }
+
     pub fn hard_edges(&self) -> impl Iterator<Item = &String> {
-        self.requires
-            .iter()
-            .chain(self.bindings().map(|(_, b)| &b.from))
+        self.hard_edges_with_outputs().map(|(id, _)| id)
     }
 
     fn normalize(&mut self, scope: &str, base: &Path) -> Result<()> {
