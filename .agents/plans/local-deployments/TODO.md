@@ -456,9 +456,12 @@ implementation. Continue with the next unblocked change.
 138. [x] Derive narrow Incus forwarding rules from named ingress calls. Keep
          HTTP, stream and edge authentication callers distinct. Require each
          crossing's grant and attachments without opening the whole listener.
-139. [ ] Compose nginx stream proxies from normalized ingress declarations.
+139. [x] Compose nginx stream proxies from normalized ingress declarations.
          Preserve named upstream admission, TCP SNI groups and port-only UDP
          routing through the existing composer and renderer.
+140. [ ] Let stream ingress listen on a public port distinct from the private
+         service port. Keep admission and fabric rules tied to the named
+         upstream; use the public port for nginx and port mappings.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -558,7 +561,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       Podman sources split by family; IPv4-only lookup rejected the mix. Ingress
       declarations kept application and OAuth callers separate. They rejected
       denied listeners, role overrides, unused auth callers and callback routes
-      with an application client. No build or live traffic.
+      with an application client. Stream declarations rendered TCP SNI and a
+      port-only UDP listener. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

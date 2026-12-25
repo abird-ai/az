@@ -2293,6 +2293,29 @@ in rec {
     ingressComposerLib.mkIngressComposer {
       inherit lib rateLimitProfiles serviceRegistry;
     };
+  streamProxiesFromDeclarations = serviceRegistry: declarations: let
+    composer = ingressComposerFor serviceRegistry;
+    expose = name: {
+      service,
+      port,
+      domain,
+      protocol,
+      client ? null,
+    }: let
+      args = {
+        inherit client;
+        serviceName = service;
+        portName = port;
+      };
+    in
+      if protocol == "tcp"
+      then composer.mkTcpServiceProxy (args // {hostGroup = domain;})
+      # UDP has no TLS SNI preread; route by listener port only.
+      else if protocol == "udp"
+      then composer.mkUdpServiceProxy args
+      else throw "nginx stream proxy ${name} requires tcp or udp";
+  in
+    streamProxiesFromExposedPorts (lib.mapAttrs expose declarations);
   authRequestType = authRequestTypeDef;
   inherit authTransportOptions authPolicyOptions authNamespacePaths staticReservedPaths;
   proxyVhostType = proxyVhostTypeDef;

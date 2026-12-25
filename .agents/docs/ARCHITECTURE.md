@@ -304,6 +304,9 @@ checkout, not AZ.
   replaces only upstreams, retaining origin, policy and transport. It fixes the
   upstream port independently of the public listener. Only the dependency enters
   v1, never the endpoint or a public claim.
+- `nginx.streamProxiesFromDeclarations` passes named clients through the TCP and
+  UDP composers and reuses the exposed-port projection. Only TCP carries domain
+  names into the stream renderer; UDP has no SNI preread.
 - `mkHttpsGatewayProxy` binds the vhost, Host and SNI to one HTTPS claim. It
   checks the named client's admitted upstream against the route endpoint before
   exposing any proxy fields. The gateway supplies certificate trust; a route

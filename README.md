@@ -1349,10 +1349,24 @@ dropping it. These lookups don't install firewall rules.
 
 In `ingress.declarations`, set `client = "proxy";` on a service-backed HTTP
 proxy, route or TCP/UDP proxy to check admission to its named `port`. HTTP
-defaults to `"http"`. Your renderer must pass `client` to the nginx composer and
-map `service` and `port` to `serviceName` and `upstreamPortName`. The
-declaration doesn't store the resolved address. Don't combine `client` with an
-`edge-auth` target or an `upstream.role` override.
+defaults to `"http"`. For HTTP, pass `client` to the nginx composer and map
+`service` and `port` to `serviceName` and `upstreamPortName`. Don't combine
+`client` with an `edge-auth` target or an `upstream.role` override.
+
+For TCP and UDP, pass the normalized declarations to the package-bound nginx
+library:
+
+```nix
+let
+  nginx = ab.services.nginx;
+  proxies = nginx.streamProxiesFromDeclarations stack.serviceRegistry
+    stack.ingress.declarations.stream.proxies;
+in nginx.renderStreamProxies proxies
+```
+
+You can also use `proxies` as the ingress model's `stream.proxies`. The named
+service port sets the listener port. TCP uses the domain group's names for SNI
+routing. UDP routes by port alone: use a distinct port for each UDP upstream.
 
 For HTTP proxies and routes with `policy.auth = "edge";`, set `edgeAuthClient`
 to check a separate caller against `oauth2-proxy.http`. Use the same field on

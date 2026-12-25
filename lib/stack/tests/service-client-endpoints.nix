@@ -151,7 +151,15 @@
       };
     };
     stream.proxies.relay = mail // {port = "smtp";};
+    stream.proxies.datagram =
+      mail
+      // {
+        port = "smtp";
+        protocol = "udp";
+      };
   };
+  declaredStreams = nginx.streamProxiesFromDeclarations colocated declared.stream.proxies;
+  streamConfig = nginx.renderStreamProxies declaredStreams;
   webmail = let
     listener = declared.http.proxies.mail;
   in {
@@ -327,10 +335,14 @@ in
       extra.upstreams = ["other:10026"];
     }));
   assert routes.inbox.client == "app" && declared.stream.proxies.relay.client == "app";
+  assert declaredStreams.relay.upstreams == ["host.containers.internal:10026"];
+  assert pkgs.lib.hasInfix "mail.example.test stream_relay;" streamConfig;
+  assert pkgs.lib.hasInfix "listen 10026 udp;" streamConfig;
   assert declared.http.proxies.mail.edgeAuthClient == routes.inbox.edgeAuthClient;
   assert map (call: [call.client call.service call.portName call.protocol]) (pkgs.lib.unique (ab.stack.ingress.clientCalls declared))
   == [
     ["app" "mail" "web" "tcp"]
+    ["app" "mail" "smtp" "udp"]
     ["app" "mail" "smtp" "tcp"]
     ["native" "oauth2-proxy" "http" "tcp"]
   ];
