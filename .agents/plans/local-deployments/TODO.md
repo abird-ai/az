@@ -77,9 +77,12 @@ implementation. Continue with the next unblocked change.
 12. [x] Bind reviewed retry to the pending projected action before changing job
         generations. Cover rollback during close. Reject an inapplicable retry
         instead of continuing unrelated publication or finalization.
-13. [ ] Bind materialized jobs to the requested job, transaction and resource.
+13. [x] Bind materialized jobs to the requested job, transaction and resource.
         Verify submission, retry and status replies against that immutable
         specification before accepting progress or success.
+14. [ ] Reject a different operation or requested service state in the initial
+        materialization reply, even when all IDs match. Share the agent's
+        operation decoder; keep policy and environment checks on the host.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -106,6 +109,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
+- [x] Job replies: ten offline agent and CLI tests, CLI Clippy and workspace
+      rustfmt passed. A wrong resource blocked submission. Polling survived a
+      dropped reply but rejected success for a different operation with the same
+      IDs. No live agents.
 - [x] Reviewed retry: ten focused tests passed, including refusal of missing
       rollback decision evidence, mismatched commands and child actions. A
       reviewed preparation left cutover pending. The initial runtime check

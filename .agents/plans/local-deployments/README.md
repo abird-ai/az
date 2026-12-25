@@ -21,6 +21,9 @@ library, package names and consumer checkout contract stable.
 - Match a failure to the job and child transaction on the actual executor.
   Operator review can resolve uncertainty, not an identity mismatch. Never infer
   failure of a compound instance step from just one sub-job.
+- Compare the full specification returned by the agent, not a manager-side
+  subset of known fields. Stop on a mismatched reply without assuming the job
+  failed. Keep older job inspection separate from executing current policy.
 - Limit a reviewed retry to one pending action on the same published projection.
   Require ordinary resume for any following action or closeout, even when the
   retry succeeds. Reject the flag on unprojected moves and already deployed

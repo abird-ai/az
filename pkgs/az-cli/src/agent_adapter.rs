@@ -15,6 +15,7 @@ use az_agent::deployment::{
 use az_agent::instance::{
     InstanceControlAction, InstanceControlRequest, InstanceMigrationPhase, InstanceMigrationRequest,
 };
+use az_agent::job::JobStatus;
 use az_agent::resource::{DataRoot, DataRootPlan};
 use az_agent::sha256::digest_bytes;
 use az_agent::transfer::RemoteSource;
@@ -1998,30 +1999,19 @@ impl NativeAdapter {
             else {
                 return Ok(None);
             };
-            let actual = status
-                .pointer("/result/spec")
-                .context("repository activation job has no immutable specification")?;
-            if actual != &expected {
-                bail!(
-                    "repository activation job {job_id:?} differs from the canonical projected job"
-                );
-            }
-            match status.pointer("/result/status").and_then(Value::as_str) {
-                Some("succeeded") => {
+            match checked_job_status(&endpoint.host, &status["result"], &expected)? {
+                JobStatus::Succeeded => {
                     let result = status.pointer("/result/result").unwrap_or(&Value::Null);
                     evidence.push(json!({
                         "host": endpoint.host,
                         "job_id": job_id,
                         "result_sha256": digest_bytes(&serde_json::to_vec(result)?),
-                        "spec_sha256": digest_bytes(&serde_json::to_vec(actual)?),
+                        "spec_sha256": digest_bytes(&serde_json::to_vec(&expected)?),
                     }));
                 }
-                Some("pending" | "running") => return Ok(None),
-                Some("failed") => {
+                JobStatus::Pending | JobStatus::Running => return Ok(None),
+                JobStatus::Failed => {
                     bail!("repository activation job {job_id:?} failed and cannot be adopted")
-                }
-                status => {
-                    bail!("repository activation job {job_id:?} returned invalid status {status:?}")
                 }
             }
         }
@@ -2295,18 +2285,12 @@ impl NativeAdapter {
             "preflight-{}",
             &digest_bytes(transaction.id.as_bytes())[..24]
         );
-        self.config.run_agent(
+        self.materialize_profile_job_spec(
             broker,
+            &job_id,
+            &transaction.id,
+            resource,
             &[
-                "--json".to_owned(),
-                "job".to_owned(),
-                "_materialize".to_owned(),
-                "--job-id".to_owned(),
-                job_id,
-                "--transaction".to_owned(),
-                transaction.id.clone(),
-                "--resource".to_owned(),
-                resource.to_owned(),
                 "--broker-copy".to_owned(),
                 serde_json::to_string(&source)?,
                 "--target-endpoint".to_owned(),
@@ -2384,27 +2368,21 @@ impl NativeAdapter {
         let profile = route.agent_operation.as_deref().unwrap_or(operation);
         ensure_profile(declaration, operation, route.kind, profile)?;
         if let Some(request) = nixbot_request {
-            let response = self.config.run_agent(
+            let spec = self.materialize_profile_job_spec(
                 executor,
+                &format!(
+                    "preflight-{}",
+                    &digest_bytes(format!("{}:{operation}", transaction.id).as_bytes())[..24]
+                ),
+                &transaction.id,
+                resource,
                 &[
-                    "--json".to_owned(),
-                    "job".to_owned(),
-                    "_materialize".to_owned(),
-                    "--job-id".to_owned(),
-                    format!(
-                        "preflight-{}",
-                        &digest_bytes(format!("{}:{operation}", transaction.id).as_bytes())[..24]
-                    ),
-                    "--transaction".to_owned(),
-                    transaction.id.clone(),
-                    "--resource".to_owned(),
-                    resource.to_owned(),
                     "--nixbot-deploy".to_owned(),
                     serde_json::to_string(&request)?,
                 ],
             )?;
-            let revision = response
-                .pointer("/result/spec/nixbot_deploy/revision")
+            let revision = spec
+                .pointer("/nixbot_deploy/revision")
                 .and_then(Value::as_str)
                 .context("controller did not materialize a pinned Nixbot revision")?;
             if revision == UNCOMMITTED_CONTROLLER_REVISION {
@@ -2593,12 +2571,12 @@ impl NativeAdapter {
             resource,
             operation_args,
         )?;
-        self.submit_or_reuse(host, &spec)
+        self.submit_or_reuse(host, &spec).map(|(_, job)| job)
     }
 
     // Submission checks the immutable spec and returns an existing job under
     // the same agent lock. No show-before-submit race or extra round trip.
-    fn submit_or_reuse(&self, host: &str, spec: &Value) -> Result<Value> {
+    fn submit_or_reuse(&self, host: &str, spec: &Value) -> Result<(JobStatus, Value)> {
         let mut submitted = self.config.run_agent_with_input(
             host,
             &[
@@ -2615,8 +2593,7 @@ impl NativeAdapter {
             .pointer_mut("/result/job")
             .map(Value::take)
             .context("agent job submission has no job record")?;
-        check_job_outcome(host, &job, JobSupersession::ConfirmedOnly)?;
-        Ok(job)
+        Ok((checked_job_status(host, &job, spec)?, job))
     }
 
     pub fn run_profile_job_result(
@@ -2634,15 +2611,11 @@ impl NativeAdapter {
             resource,
             operation_args,
         )?;
-        let job = self.submit_or_reuse(host, &spec)?;
-        match job
-            .get("status")
-            .and_then(Value::as_str)
-            .context("agent job has no status")?
-        {
-            "succeeded" => return Ok(job),
-            "failed" => {
-                self.config.run_agent_with_input(
+        let (status, job) = self.submit_or_reuse(host, &spec)?;
+        match status {
+            JobStatus::Succeeded => return Ok(job),
+            JobStatus::Failed => {
+                let retried = self.config.run_agent_with_input(
                     host,
                     &[
                         "--json".to_owned(),
@@ -2655,9 +2628,12 @@ impl NativeAdapter {
                     ],
                     &serde_json::to_vec(&spec)?,
                 )?;
+                let status = checked_job_status(host, &retried["result"]["job"], &spec)?;
+                if !matches!(status, JobStatus::Pending | JobStatus::Running) {
+                    bail!("host-agent job {job_id:?} retry did not return an active attempt");
+                }
             }
-            "pending" | "running" => {}
-            status => bail!("host-agent job {job_id:?} returned invalid status {status:?}"),
+            JobStatus::Pending | JobStatus::Running => {}
         }
 
         let deadline = Instant::now() + Duration::from_secs(self.config.ssh.job_timeout_seconds);
@@ -2695,7 +2671,7 @@ impl NativeAdapter {
                 );
             }
             thread::sleep(poll_interval);
-            let value = match self.config.run_agent(host, &status_args) {
+            let mut value = match self.config.run_agent(host, &status_args) {
                 Ok(value) => {
                     last_transport_error = None;
                     value
@@ -2705,7 +2681,11 @@ impl NativeAdapter {
                     continue;
                 }
             };
-            if let Some(progress) = value.pointer("/result/progress")
+            let job = value
+                .get_mut("result")
+                .context("agent job status response has no job record")?;
+            let status = checked_job_status(host, job, &spec)?;
+            if let Some(progress) = job.get("progress")
                 && progress != &Value::Null
                 && last_progress.as_ref() != Some(progress)
             {
@@ -2731,31 +2711,18 @@ impl NativeAdapter {
                 last_progress = Some(progress.clone());
                 last_report = Instant::now();
             }
-            check_job_outcome(host, &value["result"], JobSupersession::ConfirmedOnly)?;
-            let status = value
-                .pointer("/result/status")
-                .and_then(Value::as_str)
-                .context("agent job status response has no status")?;
             if self.progress.enabled() && last_report.elapsed() >= heartbeat_interval {
                 self.progress.detail(format!(
-                    "Waiting · {status} · {}",
+                    "Waiting · {} · {}",
+                    job["status"].as_str().unwrap_or("unknown"),
                     format_wait_duration(polling_started.elapsed())
                 ));
                 last_report = Instant::now();
             }
             match status {
-                "succeeded" => {
-                    return value
-                        .pointer("/result")
-                        .cloned()
-                        .context("agent job status response has no job record");
-                }
-                "failed" => bail!(
-                    "host-agent job {job_id:?} failed: {}",
-                    value.pointer("/result/error").unwrap_or(&Value::Null)
-                ),
-                "pending" | "running" => {}
-                status => bail!("host-agent job {job_id:?} returned invalid status {status:?}"),
+                JobStatus::Succeeded => return Ok(job.take()),
+                JobStatus::Failed => bail!("host-agent job {job_id:?} failed: {}", job["error"]),
+                JobStatus::Pending | JobStatus::Running => {}
             }
         }
     }
@@ -2779,19 +2746,24 @@ impl NativeAdapter {
             "--resource".to_owned(),
             resource.to_owned(),
         ];
-        if let Some(projection) = &self.projection {
+        let binding = if let Some(projection) = &self.projection {
             let hold_epoch = projection.hold_epoch_for_execution(host, resource)?;
-            materialize_args.extend([
-                "--projection".to_owned(),
-                serde_json::to_string(&projection.job_binding(hold_epoch))?,
-            ]);
-        }
+            let binding = serde_json::to_value(projection.job_binding(hold_epoch))?;
+            materialize_args.extend(["--projection".to_owned(), binding.to_string()]);
+            binding
+        } else {
+            Value::Null
+        };
         materialize_args.extend_from_slice(operation_args);
-        let materialized = self.config.run_agent(host, &materialize_args)?;
-        materialized
-            .pointer("/result/spec")
-            .cloned()
-            .context("agent job materialization response has no immutable spec")
+        let mut materialized = self.config.run_agent(host, &materialize_args)?;
+        let spec = materialized
+            .pointer_mut("/result/spec")
+            .context("agent job materialization response has no immutable spec")?;
+        require_job_identity(spec, job_id, transaction_id)?;
+        if spec["resource"] != resource || spec["projection"] != binding {
+            bail!("host-agent job {job_id:?} materialized a different resource or projection");
+        }
+        Ok(spec.take())
     }
 
     fn route_job(
@@ -3526,7 +3498,8 @@ impl<'a> WorkflowItemAdapter<'a> {
         if status.pointer("/result/status").and_then(Value::as_str) != Some("succeeded") {
             bail!("retained prepare job {job_id:?} on {host:?} is not succeeded");
         }
-        let spec = require_job_identity(&status["result"], &job_id, transaction)?;
+        let spec = &status["result"]["spec"];
+        require_job_identity(spec, &job_id, &transaction.id)?;
         let binding = spec
             .pointer("/projection")
             .context("retained prepare job has no projection binding")?;
@@ -3761,7 +3734,7 @@ impl<'a> WorkflowItemAdapter<'a> {
                 job_id.to_owned(),
             ],
         )?;
-        require_job_identity(&status["result"], job_id, transaction)?;
+        require_job_identity(&status["result"]["spec"], job_id, &transaction.id)?;
         check_job_outcome(&host, &status["result"], policy)?;
         let state = status
             .pointer("/result/status")
@@ -4709,16 +4682,24 @@ fn default_agent_poll_interval_ms() -> u64 {
     1_000
 }
 
-fn require_job_identity<'a>(
-    job: &'a Value,
-    job_id: &str,
-    transaction: &Transaction,
-) -> Result<&'a Value> {
-    let spec = &job["spec"];
-    if spec["job_id"] != job_id || spec["transaction_id"] != transaction.id.as_str() {
+fn require_job_identity(spec: &Value, job_id: &str, transaction_id: &str) -> Result<()> {
+    if spec["job_id"] != job_id || spec["transaction_id"] != transaction_id {
         bail!("host-agent job {job_id:?} has mismatched job or transaction identity");
     }
-    Ok(spec)
+    Ok(())
+}
+
+// Compare the complete wire document, including policy fields unknown to this
+// manager. A mismatched reply is not a transport drop and must not be polled past.
+fn checked_job_status(host: &str, job: &Value, expected: &Value) -> Result<JobStatus> {
+    if job.get("spec") != Some(expected) {
+        bail!(
+            "host-agent job {} on {host:?} returned a different immutable specification",
+            expected["job_id"]
+        );
+    }
+    check_job_outcome(host, job, JobSupersession::ConfirmedOnly)?;
+    JobStatus::deserialize(&job["status"]).context("invalid host-agent job status")
 }
 
 fn check_job_outcome(host: &str, job: &Value, policy: JobSupersession) -> Result<()> {
@@ -6058,34 +6039,46 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let marker = temp.path().join("dropped");
         let submitted = temp.path().join("submitted");
+        let reply = temp.path().join("show.json");
+        let spec = json!({
+            "schema_version": 1,
+            "job_id": "job-1",
+            "transaction_id": "move-1",
+            "resource": "service:zulip",
+            "operation": {"kind": "hold"}
+        });
         let ssh = temp.path().join("ssh");
         write_executable(
             &ssh,
             format!(
                 r#"#!/bin/sh
+spec='{spec}'
 case "$*" in
   *"'job' '_materialize'"*)
-    printf '%s\n' '{{"ok":true,"result":{{"spec":{{"schema_version":1,"job_id":"job-1"}}}}}}'
+    printf '{{"ok":true,"result":{{"spec":%s}}}}\n' "$spec"
     ;;
   *"'job' 'submit'"*)
     cat > '{}'
-    printf '%s\n' '{{"ok":true,"result":{{"job":{{"status":"pending"}}}}}}'
+    printf '{{"ok":true,"result":{{"job":{{"status":"failed","spec":%s}}}}}}\n' "$spec"
+    ;;
+  *"'job' 'retry'"*)
+    [ "$(cat)" = "$spec" ] || exit 2
+    printf '{{"ok":true,"result":{{"job":{{"status":"pending","spec":%s}}}}}}\n' "$spec"
     ;;
   *"'job' 'show'"*)
-    [ -e '{}' ] || exit 1
     if [ ! -e '{}' ]; then
       : > '{}'
       exit 255
     fi
-    printf '%s\n' '{{"ok":true,"result":{{"status":"succeeded"}}}}'
+    cat '{}'
     ;;
   *) exit 2 ;;
 esac
 "#,
                 submitted.display(),
-                submitted.display(),
                 marker.display(),
-                marker.display()
+                marker.display(),
+                reply.display()
             ),
         )
         .unwrap();
@@ -6114,15 +6107,39 @@ esac
             config_path.clone(),
         )
         .unwrap();
-        transaction.pending_action = Some(Action::Seed);
+        transaction.id = "move-1".to_owned();
+        transaction.pending_action = Some(Action::Prepare);
         transaction.active_job_id = Some("job-1".to_owned());
         transaction.active_step = Some("hold-source".to_owned());
         let mut adapter = NativeAdapter::load(&config_path).unwrap();
+        let error = adapter
+            .submit_profile_job_deferred(
+                "source",
+                "job-1",
+                &transaction.id,
+                "service:other",
+                &["--operation".into(), "hold".into()],
+            )
+            .unwrap_err();
+        assert!(error.to_string().contains("different resource"));
+        assert!(!submitted.exists());
+
+        let mut response = json!({"ok": true, "result": {"status": "succeeded", "spec": spec}});
+        fs::write(&reply, response.to_string()).unwrap();
         adapter.run("hold-source", &mut transaction).unwrap();
         assert!(marker.exists());
         assert_eq!(
-            serde_json::from_slice::<serde_json::Value>(&fs::read(submitted).unwrap()).unwrap(),
-            serde_json::json!({"schema_version": 1, "job_id": "job-1"})
+            serde_json::from_slice::<Value>(&fs::read(submitted).unwrap()).unwrap(),
+            spec
+        );
+
+        response["result"]["spec"]["operation"]["kind"] = json!("release");
+        fs::write(&reply, response.to_string()).unwrap();
+        let error = adapter.run("hold-source", &mut transaction).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("different immutable specification")
         );
     }
 
@@ -6138,11 +6155,10 @@ esac
 printf '%s\n' "$*" >> '{}'
 case " $* " in
   *" job _materialize "*)
-    printf '%s\n' '{{"ok":true,"result":{{"spec":{{"schema_version":1}}}}}}'
+    printf '{{"ok":true,"result":{{"spec":{{"schema_version":1,"job_id":"%s","transaction_id":"%s","resource":"%s"}}}}}}\n' "$5" "$7" "$9"
     ;;
   *" job submit "*)
-    cat >/dev/null
-    printf '%s\n' '{{"ok":true,"result":{{"job":{{"status":"succeeded","result":{{"instance_control":{{"existed":true,"was_running":true,"running":false}}}}}}}}}}'
+    printf '{{"ok":true,"result":{{"job":{{"spec":%s,"status":"succeeded","result":{{"instance_control":{{"existed":true,"was_running":true,"running":false}}}}}}}}}}\n' "$(cat)"
     ;;
   *) exit 2 ;;
 esac

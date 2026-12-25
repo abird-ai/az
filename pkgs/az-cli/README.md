@@ -1604,9 +1604,13 @@ writes no journal and asks the relevant agents only to describe and
 readiness-check resources. If setup must first create an unreachable target, the
 report validates setup and marks seed preflight as deferred until that target
 exists. Before submitting a mutation, the manager asks the selected agent to
-materialize resource policy into one complete versioned `JobSpec`, then submits
-that exact document. The agent persists the specification before execution and
-rejects same-ID drift.
+materialize resource policy into one complete versioned `JobSpec`. The manager
+checks the requested job, transaction, resource and projection before submitting
+that document. The agent persists it before execution and rejects same-ID drift.
+The manager checks the full specification again on submission, reuse, retry and
+each poll, before displaying progress or accepting success. A transport drop can
+be polled through. A mismatched reply stops the operation; it does not prove the
+original job stopped.
 
 External processes are invoked through structured Rust adapters. A shared
 `CommandSpec` and `cmd!` builder preserve argv and environment boundaries, bound
