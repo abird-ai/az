@@ -18,7 +18,10 @@
       };
     };
     dnsRouteDomains = [];
-    domains = ab.stack.registry.mkDomains {mail = ["mail.example.test"];};
+    domains = ab.stack.registry.mkDomains {
+      mail = ["mail.example.test"];
+      legacy = ["old.example.test"];
+    };
     internalDomain = "example.internal";
     roleHosts = {
       proxy = "server";
@@ -31,6 +34,7 @@
     serviceSpecs = {
       mail = {
         role = "proxy";
+        domain = "mail";
         ports = {
           smtp = {
             port = 10026;
@@ -146,6 +150,14 @@
   declared = declare {
     http = {
       proxies.mail = protectedMail // {upstream.host = "domain";};
+      redirects.legacy = {
+        domain = "legacy";
+        status = 308;
+        to = {
+          service = "mail";
+          path = "/inbox/";
+        };
+      };
       routes = {
         inherit auth;
         inbox = protectedMail // {path = "/inbox";};
@@ -168,6 +180,8 @@
         };
     };
   };
+  redirectVhosts = nginx.redirectVhostsFromDeclarations base declared.http.redirects;
+  redirectConfig = nginx.renderServers {inherit redirectVhosts;};
   calls = ab.stack.ingress.clientCalls declared;
   smtpCall = client: smtpClient client // {protocol = "tcp";};
   sources = mixedSources.clientSourcesForCalls (calls ++ [(smtpCall "native")]);
@@ -358,6 +372,9 @@ in
   assert pkgs.lib.hasInfix "proxy_pass stream_unnamed;" dedicated && !(pkgs.lib.hasInfix "ssl_preread" dedicated);
   assert fails (nginx.renderStreamProxies (declaredStreams // {another = declaredStreams.unnamed;}));
   assert pkgs.lib.hasInfix "listen 10026 udp;" streamConfig;
+  assert pkgs.lib.hasInfix "server_name old.example.test;" redirectConfig;
+  assert pkgs.lib.hasInfix "return 308 https://mail.example.test/inbox/$is_args$args;" redirectConfig;
+  assert fails (nginx.redirectVhostsFromDeclarations base (pkgs.lib.recursiveUpdate declared.http.redirects {legacy.to.path = "/$host";}));
   assert declared.http.proxies.mail.edgeAuthClient == routes.inbox.edgeAuthClient;
   assert mailProxy.upstreamProtocol == "http" && mailProxy.useUpstreamCsp && mailProxy.upstreams == proxy.upstreams;
   assert mailProxy.authRequest.upstream == "[fd42::62]:4180" && mailProxy.authRequest.publicOrigin == "https://mail.example.test";

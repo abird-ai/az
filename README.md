@@ -1432,6 +1432,32 @@ defaults to `"http"`. For HTTP, pass `client` to the nginx composer and map
 `service` and `port` to `serviceName` and `upstreamPortName`. Don't combine
 `client` with an `edge-auth` target or an `upstream.role` override.
 
+For a browser redirect, name a source domain group and a service with a public
+domain:
+
+```nix
+ingress.declarations.http.redirects.legacy = {
+  domain = "legacy";
+  status = 308;
+  to = { service = "mail"; path = "/inbox/"; };
+};
+```
+
+Pass the normalized redirects to the package-bound nginx library:
+
+```nix
+let
+  nginx = ab.services.nginx;
+  redirectVhosts = nginx.redirectVhostsFromDeclarations stack.serviceRegistry
+    stack.ingress.declarations.http.redirects;
+in nginx.renderServers {inherit redirectVhosts;}
+```
+
+Every source hostname redirects to the service's public HTTPS name. The literal
+path replaces the request path; nginx keeps the incoming query. Don't include
+variables, a query or a fragment in `to.path`. Redirects don't open a private
+connection or add a caller to `ingress.clientCalls`.
+
 For TCP and UDP, pass the normalized declarations to the package-bound nginx
 library:
 

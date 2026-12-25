@@ -314,6 +314,9 @@ checkout, not AZ.
   replaces only upstreams, retaining origin, policy and transport. It fixes the
   upstream port independently of the public listener. Only the dependency enters
   v1, never the endpoint or a public claim.
+- `nginx.redirectVhostsFromDeclarations` uses the source domain group and
+  `urlPublicFor` for the target. Only a literal path enters the nginx return
+  directive; the renderer appends the query. No private service call.
 - `nginx.streamProxiesFromDeclarations` passes named clients through the TCP and
   UDP composers and reuses the exposed-port projection. Only TCP carries domain
   names into the stream renderer; UDP has no SNI preread. Optional `listenPort`

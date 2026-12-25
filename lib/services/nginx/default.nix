@@ -2288,6 +2288,31 @@ in rec {
     ingressComposerLib.mkIngressComposer {
       inherit lib rateLimitProfiles serviceRegistry;
     };
+  redirectVhostsFromDeclarations = serviceRegistry: declarations: let
+    dnsOrigin = import ../support/origin.nix {
+      inherit lib;
+      dnsOnly = true;
+    };
+    validHost = host: (dnsOrigin "https://${host}").host or null == host;
+    redirect = name: {
+      domain,
+      status,
+      to,
+    }: let
+      serverNames = serviceRegistry.domains.${domain};
+      origin = serviceRegistry.urlPublicFor to.service;
+      destination = dnsOrigin origin;
+    in
+      assert lib.assertMsg (serverNames != [] && lib.all validHost serverNames) "nginx redirect ${name} requires source hostnames";
+      assert lib.assertMsg (destination != null && destination.port == null) "nginx redirect ${name} requires a public HTTPS host";
+      # The renderer appends the incoming query to this literal nginx argument.
+      assert lib.assertMsg (builtins.match "/[A-Za-z0-9._~!&()+,=:@%/-]*" to.path != null) "nginx redirect ${name} requires a literal absolute URL path";
+      assert redirectStatusType.check status; {
+        inherit serverNames status;
+        target = origin + to.path;
+      };
+  in
+    lib.mapAttrs redirect declarations;
   streamProxiesFromDeclarations = serviceRegistry: declarations: let
     composer = ingressComposerFor serviceRegistry;
     expose = name: declaration @ {

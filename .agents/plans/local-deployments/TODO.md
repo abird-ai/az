@@ -489,9 +489,12 @@ implementation. Continue with the next unblocked change.
 149. [x] Inspect all targets declaring a provider label across stacks. Support
          repeatable exact labels in `graph` and its traces only, without grants
          or execution changes.
-150. [ ] Compose nginx redirect vhosts from normalized HTTP declarations.
+150. [x] Compose nginx redirect vhosts from normalized HTTP declarations.
          Resolve the destination service's public HTTPS name and path, preserve
          status and query strings, and keep private listeners out of redirects.
+151. [ ] Compose declared static files into package-bound nginx sites. Reuse the
+         static site renderer and read-only mounts for root hostnames and routes
+         under other domain groups.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -596,7 +599,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       keeping upstream 10026. UDP defaulted to 10026. Dedicated TCP skipped
       preread; shared SNI used one fallback and rejected two. Protected aliases
       rendered their own Host and verified TLS name; the HTTP alias used a
-      separate OAuth2 caller. No build or live traffic.
+      separate OAuth2 caller. A 308 redirect kept the query on the public mail
+      URL and rejected a variable path. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave
