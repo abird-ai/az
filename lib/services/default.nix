@@ -20,10 +20,8 @@ assert core.name == "ab-core"; let
   builtInsFor = pkgs:
     assert builtins.isAttrs pkgs; let
       inherit (pkgs) lib;
-      support = import ./support {
-        inherit lib;
-        paths = core.validationPaths {inherit lib;};
-      };
+      paths = core.validationPaths {inherit lib;};
+      support = import ./support {inherit lib paths;};
       nginx = import ./nginx {inherit lib;};
       websites = import ./websites {inherit lib nginx support;};
     in {
@@ -65,6 +63,11 @@ assert core.name == "ab-core"; let
         nginx
         // {
           helper = import ./nginx/helper.nix {inherit pkgs;};
+          staticSitesFromDeclarations = import ./nginx/static-declarations.nix {
+            inherit pkgs paths;
+            inherit (core.validation) isDnsName;
+            inherit (nginx) mkStaticSite;
+          };
           module = ./nginx/module.nix;
           logsModule = import ./nginx/logs.nix;
           websitesModule = import ./nginx/websites.nix;

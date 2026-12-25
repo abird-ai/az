@@ -1458,6 +1458,34 @@ path replaces the request path; nginx keeps the incoming query. Don't include
 variables, a query or a fragment in `to.path`. Redirects don't open a private
 connection or add a caller to `ingress.clientCalls`.
 
+For a small public site, declare one `file` or a list of `files`. File paths are
+relative to the site root. **Contents enter the Nix store. Never include
+secrets.**
+
+```nix
+ingress.declarations.http.staticSites.help = {
+  hostNames = ["help.example.test"];
+  file = { path = "index.html"; content = "Mail help"; };
+  routes = [{ domain = "mail"; path = "/help"; }];
+};
+```
+
+Use `domain` to serve the site on a registry domain group, `hostNames` for
+literal names, or both. The route also serves these files under `/help/` on
+every hostname in the `mail` group. Pass the same sites to the renderer and the
+read-only volume override:
+
+```nix
+let
+  nginx = ab.services.nginx;
+  staticSites = nginx.staticSitesFromDeclarations stack.serviceRegistry
+    stack.ingress.declarations.http.staticSites;
+in {
+  config = nginx.renderServers {inherit staticSites;};
+  composeOverride = nginx.staticSiteComposeOverride staticSites;
+}
+```
+
 For TCP and UDP, pass the normalized declarations to the package-bound nginx
 library:
 

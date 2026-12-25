@@ -314,6 +314,10 @@ checkout, not AZ.
   replaces only upstreams, retaining origin, policy and transport. It fixes the
   upstream port independently of the public listener. Only the dependency enters
   v1, never the endpoint or a public claim.
+- [Static declarations](../../lib/services/nginx/static-declarations.nix)
+  resolve root hosts and extra route groups into `mkStaticSite`. Copy public
+  text files into one store directory per site. Only that directory is mounted
+  read-only at `/srv/<name>`; links to other store paths would break.
 - `nginx.redirectVhostsFromDeclarations` uses the source domain group and
   `urlPublicFor` for the target. Only a literal path enters the nginx return
   directive; the renderer appends the query. No private service call.

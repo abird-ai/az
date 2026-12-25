@@ -150,6 +150,19 @@
   declared = declare {
     http = {
       proxies.mail = protectedMail // {upstream.host = "domain";};
+      staticSites.help = {
+        hostNames = ["help.example.test"];
+        file = {
+          path = "index.html";
+          content = "Mail help";
+        };
+        routes = [
+          {
+            domain = "mail";
+            path = "/help";
+          }
+        ];
+      };
       redirects.legacy = {
         domain = "legacy";
         status = 308;
@@ -181,7 +194,8 @@
     };
   };
   redirectVhosts = nginx.redirectVhostsFromDeclarations base declared.http.redirects;
-  redirectConfig = nginx.renderServers {inherit redirectVhosts;};
+  staticSites = nginx.staticSitesFromDeclarations base declared.http.staticSites;
+  httpConfig = nginx.renderServers {inherit redirectVhosts staticSites;};
   calls = ab.stack.ingress.clientCalls declared;
   smtpCall = client: smtpClient client // {protocol = "tcp";};
   sources = mixedSources.clientSourcesForCalls (calls ++ [(smtpCall "native")]);
@@ -372,8 +386,11 @@ in
   assert pkgs.lib.hasInfix "proxy_pass stream_unnamed;" dedicated && !(pkgs.lib.hasInfix "ssl_preread" dedicated);
   assert fails (nginx.renderStreamProxies (declaredStreams // {another = declaredStreams.unnamed;}));
   assert pkgs.lib.hasInfix "listen 10026 udp;" streamConfig;
-  assert pkgs.lib.hasInfix "server_name old.example.test;" redirectConfig;
-  assert pkgs.lib.hasInfix "return 308 https://mail.example.test/inbox/$is_args$args;" redirectConfig;
+  assert pkgs.lib.hasInfix "server_name old.example.test;" httpConfig;
+  assert pkgs.lib.hasInfix "return 308 https://mail.example.test/inbox/$is_args$args;" httpConfig;
+  assert pkgs.lib.hasInfix "server_name help.example.test;" httpConfig && pkgs.lib.hasInfix "root /srv/help;" httpConfig;
+  assert pkgs.lib.hasInfix "location ^~ /help/" httpConfig && pkgs.lib.hasInfix "alias /srv/help/;" httpConfig;
+  assert pkgs.lib.hasInfix ":/srv/help:ro" (nginx.staticSiteComposeOverride staticSites);
   assert fails (nginx.redirectVhostsFromDeclarations base (pkgs.lib.recursiveUpdate declared.http.redirects {legacy.to.path = "/$host";}));
   assert declared.http.proxies.mail.edgeAuthClient == routes.inbox.edgeAuthClient;
   assert mailProxy.upstreamProtocol == "http" && mailProxy.useUpstreamCsp && mailProxy.upstreams == proxy.upstreams;
