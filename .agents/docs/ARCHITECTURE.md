@@ -25,10 +25,11 @@
   path validation. An explicit output must belong to the package derivation;
   build that exact output. The inventory check runs even for packages alone.
   Only execution checks output presence or builds. `plan --flake DIR --nix-only`
-  keeps Terraform nodes unplanned and NixOS runtime addresses unresolved. Its
-  markers are separate from execution outcomes, grants and saved comparisons.
-  Saved comparisons use the same required-host blockers for the exit status and
-  dependency explanations.
+  keeps Terraform nodes unplanned and NixOS runtime addresses unresolved.
+  `--status-file` compares only NixOS systems. The same required-host blockers
+  determine exit status and propagate through hard dependencies, including
+  packages and unplanned Terraform nodes. An unplanned node isn't itself a
+  blocker.
 - [Local execution](../../pkgs/az-cli/src/fleet/graph/execution.rs) rechecks
   hard ancestors in graph order before use and before committing a change. A
   driver error preserves earlier outcomes and traces known blockers through hard

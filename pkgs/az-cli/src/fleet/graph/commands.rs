@@ -167,7 +167,7 @@ enum Inspection {
         #[arg(long, value_name = "PATH", requires = "flake")]
         status_file: Option<PathBuf>,
         /// Preview desired systems and packages, leaving Terraform and runtime addresses unresolved.
-        #[arg(long, requires = "flake", conflicts_with_all = ["manifest", "allow", "status_file"])]
+        #[arg(long, requires = "flake", conflicts_with_all = ["manifest", "allow"])]
         nix_only: bool,
         #[command(flatten)]
         roots: Roots,
@@ -752,12 +752,14 @@ mod tests {
         assert!(
             Inspection::try_parse_from(args.into_iter().chain(["--manifest=az.toml"])).is_err()
         );
-        for option in ["--allow=activate:web", "--status-file=saved.json"] {
-            assert!(
-                Inspection::try_parse_from(args.into_iter().chain(["--flake=.", option]))
-                    .is_err_and(|e| e.kind() == clap::error::ErrorKind::ArgumentConflict)
-            );
-        }
+        let preview = args.into_iter().chain(["--flake=."]);
+        assert!(
+            Inspection::try_parse_from(preview.clone().chain(["--status-file=saved.json"])).is_ok()
+        );
+        assert!(
+            Inspection::try_parse_from(preview.chain(["--allow=activate:web"]))
+                .is_err_and(|e| e.kind() == clap::error::ErrorKind::ArgumentConflict)
+        );
         assert!(
             Inspection::try_parse_from(args)
                 .is_err_and(|e| e.kind() == clap::error::ErrorKind::MissingRequiredArgument)

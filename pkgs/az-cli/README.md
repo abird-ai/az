@@ -671,10 +671,9 @@ source, `plan` still uses the managed host workflow and can contact hosts.
   `result.nix_only` to `true`. Terraform targets stay in order with
   `unplanned: true`; their inputs and any NixOS `connection.host` references
   remain unresolved. Other NixOS inputs and unpinned package inputs are errors.
-- The preview requires at least one selected system or package. It accepts
-  neither `--allow` nor `--status-file`. Success means the desired Nix paths
-  resolved, not that deployment is ready. Use `graph` for inspection-only
-  exports.
+- The preview requires at least one selected system or package and rejects
+  `--allow`. Success means the desired Nix paths resolved, not that deployment
+  is ready. Use `graph` for inspection-only exports.
 - AZ resolves only selected derivations and rechecks the inventory before
   reporting. It does not build, check output presence or contact hosts.
 - For NixOS, JSON reports `nixos.configuration`, `nixos.drv_path` and
@@ -692,9 +691,11 @@ separate, authenticated operation.
 
 ```console
 az --json fleet plan --flake . --host web --status-file ../status.json
+az --json fleet plan --flake . --stack production --nix-only --status-file ../status.json
 ```
 
-- `--status-file` requires a selected NixOS system and skips package artifacts.
+- `--status-file` requires a selected NixOS system. It skips packages and
+  unplanned Terraform targets, leaving runtime address references unresolved.
   Use a trusted report from the intended fleet. Match each system by exact ID
   and configuration, not address or stack-local name. Duplicate hosts and
   mismatched configurations are errors. Saved facts can be stale.
@@ -708,9 +709,10 @@ az --json fleet plan --flake . --host web --status-file ../status.json
   targets are required, not the saved file. No report proves readiness or
   authorizes activation or recovery.
 - Follow `waiting_for` through direct dependencies to a blocked required system,
-  even through a package. A host can match its desired generation and still
-  depend on a blocked system. Ordering alone (`after`) and ordinary generation
-  differences do not block dependents.
+  even through a package or an unplanned Terraform target. A host can match its
+  desired generation and still depend on a blocked system. An unplanned target
+  alone, ordering (`after`) and ordinary generation differences don't block
+  dependents.
 
 ### Run a local deployment
 

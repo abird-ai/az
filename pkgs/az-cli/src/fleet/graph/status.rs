@@ -114,7 +114,7 @@ impl<'a> Graph<'a> {
         mut rows: BTreeMap<String, (String, Reading)>,
     ) -> Result<()> {
         for node in &mut self.targets {
-            if node.artifact.is_some() {
+            if node.unplanned || node.artifact.is_some() {
                 continue;
             }
             let system = node.nixos.as_mut().context("expected a NixOS plan")?;
@@ -175,7 +175,7 @@ impl<'a> Graph<'a> {
 
 #[cfg(test)]
 #[test]
-fn saved_blocker_crosses_packages_without_replacing_host_facts() {
+fn saved_blocker_crosses_packages_and_unplanned_roots_without_replacing_host_facts() {
     use super::flake::{ArtifactPlan, SystemPlan};
     use crate::fleet::build::NixStorePath;
     use serde_json::json;
@@ -186,12 +186,17 @@ fn saved_blocker_crosses_packages_without_replacing_host_facts() {
             "db": {"type": "nixos", "configuration": "db", "connection": {"host": "db"}},
             "bundle": {"type": "artifact", "builder": "nix", "package": "site", "requires": ["db"]},
             "docs": {"type": "artifact", "builder": "nix", "package": "site", "after": ["db"]},
-            "web": {"type": "nixos", "configuration": "web", "connection": {"host": "web"}, "requires": ["bundle"]}
+            "infra": {"type": "terraform", "directory": "infra", "requires": ["bundle"], "outputs": {"address": "string"}},
+            "web": {"type": "nixos", "configuration": "web", "connection": {"host": {"from": "infra", "output": "address"}}}
         }
     })).unwrap();
     let mut graph = spec.graph(&[], None, &[]).unwrap();
+    graph.nix_targets(&spec, true).unwrap();
     let generation = "/nix/store/b-nixos-system-web";
     for node in &mut graph.targets {
+        if node.unplanned {
+            continue;
+        }
         let drv_path = NixStorePath::derivation("/nix/store/a-plan.drv").unwrap();
         if let Some(configuration) = spec.targets[node.id].configuration() {
             node.nixos = Some(SystemPlan {
@@ -223,7 +228,9 @@ fn saved_blocker_crosses_packages_without_replacing_host_facts() {
     let nodes = json!(graph.targets);
     assert_eq!(nodes[1]["waiting_for"], json!(["db"]));
     assert!(nodes[2].get("waiting_for").is_none());
+    assert_eq!(nodes[3]["unplanned"], true);
     assert_eq!(nodes[3]["waiting_for"], json!(["bundle"]));
-    assert_eq!(nodes[3]["nixos"]["comparison"]["change"], "unchanged");
-    assert_eq!(nodes[3]["nixos"]["transition"], "not_assessed");
+    assert_eq!(nodes[4]["waiting_for"], json!(["infra"]));
+    assert_eq!(nodes[4]["nixos"]["comparison"]["change"], "unchanged");
+    assert_eq!(nodes[4]["nixos"]["transition"], "not_assessed");
 }

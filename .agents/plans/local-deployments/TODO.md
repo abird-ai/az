@@ -233,9 +233,12 @@ implementation. Continue with the next unblocked change.
         effective policy, not an omitted policy or missing route.
 63. [x] Let a NixOS gateway require a private origin listener on its own route
         grant. Keep the listener optional for existing routes and outside v1.
-64. [ ] Compare saved NixOS generations in mixed `--nix-only` flake previews.
+64. [x] Compare saved NixOS generations in mixed `--nix-only` flake previews.
         Keep Terraform unplanned and trace missing host observations across
         dependencies without contacting hosts or providers.
+65. [ ] Check that the default package path belongs to the derivation's `out`
+        output just as for named outputs. Keep the plan and build selection
+        consistent when a package overrides `outPath`.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -276,8 +279,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       explanations followed typed host inputs and other hard dependencies only.
       A mixed `requires`/`after` cycle excluded a blocked consumer. Output
       impact distinguished the host address binding from the Terraform readiness
-      gate. The Nix-only preview kept imported Terraform nodes unplanned and the
-      typed host reference intact. No package build, CLI or provider invocation.
+      gate. In a Nix-only preview a saved host blocker crossed a package and an
+      unplanned Terraform root without replacing the consumer's generation
+      facts. No package build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. Gateways
       saw all published mounts, none for a URL. Mount requirements matched exact
       keys, modes and effective policies. A public mount requirement rejected a
