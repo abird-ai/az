@@ -389,6 +389,13 @@ rollback. A newly confirmed target start counts toward reverse transfer. An
 existing rollback attempt and its failure remain in the journal until the normal
 retry or completion path advances them.
 
+If a target may have started, the published rollback must keep the source hold,
+use a new target hold and require a rollback receipt. This also applies when a
+deployment started the target without a local prepare step. A conflicting
+projection stops reconciliation before source activation or retry. Review the
+published move and retained writer history; do not clear the journal or reuse
+the released target hold.
+
 The inactive endpoint remains held after run or rollback. Projected
 `transaction close` persists canonical placement and a deployed closeout
 reconciler, so an older controller cannot release the final safety hold. The

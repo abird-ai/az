@@ -3304,6 +3304,12 @@ fn publish_projection_with_progress(
     let mut transient_started = None;
     let native_hints =
         is_nix_native_service_move(projection)?.then(|| NativeMovePublicationHints {
+            potential_writers: record
+                .items
+                .iter()
+                .filter(|(_, item)| item.target_ever_started)
+                .map(|(id, _)| id.clone())
+                .collect(),
             activation_attempts: record
                 .items
                 .iter()
@@ -4665,7 +4671,7 @@ fn close_transaction(
     record.set_projection(published.clone())?;
     store.save(&record)?;
 
-    let (terminal_projection, publish_rollback_projection) = match decision {
+    let (mut terminal_projection, publish_rollback_projection) = match decision {
         CloseDecision::Complete if published.move_phase()? == MovePhase::Cutover => {
             (published, false)
         }
@@ -4687,6 +4693,8 @@ fn close_transaction(
                     &published,
                     &mut adoption_adapter,
                 )?;
+            } else {
+                refresh_child_journals(&store, &mut record)?;
             }
             let rollback = MoveProjector::derive_with_observation(
                 &record.spec,
@@ -4701,7 +4709,9 @@ fn close_transaction(
     };
     prepare_closeout_deploy_request(&manager_config, &terminal_projection, None)?;
     if publish_rollback_projection {
-        publish_projection_with_progress(
+        // Nix evaluates its own leases and job attempts. Bind runtime and
+        // closeout to the published contract, not the rendering request.
+        terminal_projection = publish_projection_with_progress(
             &publisher,
             &terminal_projection,
             manager_config.controller_host()?,
@@ -4709,7 +4719,9 @@ fn close_transaction(
             &mut record,
             None,
             publication_mode,
-        )?;
+        )?
+        .projection;
+        prepare_closeout_deploy_request(&manager_config, &terminal_projection, None)?;
         record.set_projection(terminal_projection.clone())?;
         store.save(&record)?;
     }
@@ -7661,6 +7673,10 @@ fn reconcile_projected_transaction(
     )?;
     if args.supersession.is_some() {
         let action = projected_retry_action(&record, &actions)?;
+        if action == Action::Rollback {
+            // Never allocate a successor under an incompatible rollback.
+            adopt_prior_cutover_activation(store, &mut record, &mut adapter)?;
+        }
         preflight_workflow_action(&mut record, action, &mut adapter)?;
     }
     let command_execution = if let Some((command, state)) = projected_command {
@@ -7825,6 +7841,7 @@ fn execute_projected_actions(
             ensure_activation_receipt(store, record, adapter)?;
         }
         if action == Action::Rollback
+            && move_projection_observation(record).rollback_requires_barrier()
             && record
                 .projection
                 .as_ref()
@@ -7866,31 +7883,47 @@ fn adopt_prior_cutover_activation(
     record: &mut TransactionRecord,
     adapter: &mut NativeAdapter,
 ) -> Result<()> {
+    if matches!(
+        record.phase,
+        WorkflowPhase::RolledBack | WorkflowPhase::Closed
+    ) {
+        return Ok(());
+    }
     let current = record
         .projection
         .clone()
         .context("rollback reconciliation requires a current projection")?;
-    let Some(previous_digest) = current.previous_projection_sha256.as_deref() else {
-        return Ok(());
+    // Retries can republish a rollback with the same latch and hold epochs.
+    let mut origin = &current;
+    let previous = loop {
+        let Some(digest) = origin.previous_projection_sha256.as_deref() else {
+            break None;
+        };
+        origin = record.projection_by_digest(digest).with_context(|| {
+            format!("rollback projection references prior generation {digest}, but the manager journal does not retain it")
+        })?;
+        if origin.move_phase()? != MovePhase::RolledBack {
+            break Some(origin.clone());
+        }
     };
-    let Some(previous) = record.projection_by_digest(previous_digest).cloned() else {
-        bail!(
-            "rollback projection references prior generation {previous_digest}, but the manager journal does not retain it"
+    if let Some(cutover) = previous
+        .as_ref()
+        .filter(|p| p.phase == MovePhase::Cutover.as_str())
+    {
+        adapter.bind_projection(cutover.clone())?;
+        let adoption = adopt_repository_activation(
+            store,
+            record,
+            ActivationAdoption::BeforeRollback,
+            cutover,
+            adapter,
         );
-    };
-    if previous.move_phase()? != MovePhase::Cutover {
-        return Ok(());
+        adapter.bind_projection(current.clone())?;
+        adoption?;
+    } else {
+        refresh_child_journals(store, record)?;
     }
-    adapter.bind_projection(previous.clone())?;
-    let adoption = adopt_repository_activation(
-        store,
-        record,
-        ActivationAdoption::BeforeRollback,
-        &previous,
-        adapter,
-    );
-    adapter.bind_projection(current)?;
-    adoption.map(|_| ())
+    move_projection_observation(record).validate_rollback(&current, previous.as_ref())
 }
 
 enum ActivationAdoption {
@@ -7958,6 +7991,30 @@ fn adopt_repository_activation(
         }
         RepositoryActivation::Succeeded(evidence) => evidence,
     };
+    if prior_cutover
+        && let Some(rollback) = record.projection.as_ref()
+        && rollback.move_phase()? == MovePhase::RolledBack
+    {
+        // Complete target success is writer history even when it invalidates
+        // the published rollback. Preserve it without adopting either action.
+        let mut changed = false;
+        for child in record.items.values_mut() {
+            changed |= !child.target_ever_started;
+            child.target_ever_started = true;
+        }
+        if let Err(error) =
+            move_projection_observation(record).validate_rollback(rollback, Some(projection))
+        {
+            if changed {
+                let children = store.child_store(record.id())?;
+                for child in record.items.values() {
+                    children.save(child)?;
+                }
+                store.save(record)?;
+            }
+            return Err(error);
+        }
+    }
     let requirement = projection
         .activation_requirement
         .as_ref()
@@ -12083,12 +12140,23 @@ esac
         *service = "chat".into();
         spec.items.push(second);
         let cutover = cutover_projection_for(&spec);
-        let rollback = MoveProjector::derive(
+        let mut observation = MoveProjectionObservation::default();
+        for item in &spec.items {
+            observation.insert(
+                item.id(),
+                MoveItemObservation {
+                    target_ever_started: true,
+                    ..Default::default()
+                },
+            );
+        }
+        let rollback = MoveProjector::derive_with_observation(
             &spec,
             &config,
             MovePhase::RolledBack,
             Some(&cutover),
             Some("cutover-revision".into()),
+            &observation,
         )
         .unwrap();
         let mut record = TransactionRecord::new(spec, dir.path().join("config.json")).unwrap();
@@ -12155,6 +12223,49 @@ esac
         adopt_prior_cutover_activation(&store, &mut record, &mut adapter).unwrap();
         assert_eq!(record.activation_authorizations.len(), 1);
         assert!(record.items.values().all(|child| child.target_ever_started));
+    }
+
+    #[test]
+    fn prior_cutover_start_blocks_an_incompatible_published_rollback() -> Result<()> {
+        let (dir, config) = local_adoption_test_config(None);
+        let store = WorkflowStore::open(dir.path().join("state"))?;
+        let cutover = cutover_projection();
+        let mut record =
+            TransactionRecord::new(projection_test_spec(), dir.path().join("config.json"))?;
+        record.set_projection(cutover.clone())?;
+        let rollback = MoveProjector::derive(
+            &record.spec,
+            &config,
+            MovePhase::RolledBack,
+            Some(&cutover),
+            None,
+        )?;
+        record.set_projection(rollback)?;
+        begin_workflow_action(&store, &mut record, Action::Rollback)?;
+        for (path, job) in cutover_activation_jobs(dir.path(), &cutover) {
+            let reply = json!({"ok":true, "operation":"job_status", "result":job});
+            fs::write(path, format!("{reply}\n"))?;
+        }
+        let mut adapter = NativeAdapter::from_config(config);
+        let mut expected = record.clone();
+        expected.items.get_mut("zulip").unwrap().target_ever_started = true;
+        for _ in 0..2 {
+            let error = reconcile_projected_runtime(
+                &store,
+                &mut record,
+                MovePhase::RolledBack,
+                vec![Action::Rollback],
+                &mut adapter,
+            )
+            .unwrap_err();
+            assert!(
+                error.to_string().contains("rollback receipt barrier"),
+                "{error}"
+            );
+            assert_eq!(record, expected);
+            assert_eq!(store.load(record.id())?, expected);
+        }
+        Ok(())
     }
 
     #[test]

@@ -70,6 +70,11 @@
   Refresh child journals before checking prior cutover. A new observation can
   add writer history during rollback, not reset a step or retry. Child attempts
   survive parent refresh; keep new projection bindings and writer history.
+- [Rollback](../../pkgs/az-cli/src/projection.rs) checks the evaluated
+  publication against durable writer history, before source adoption or
+  dispatch. Compare opaque hold identities with the pre-rollback generation:
+  preserve the source, rotate a potentially released target. Rollback retries
+  inherit the first receipt requirement and reuse the new target lease.
 - [Activation receipts](../../pkgs/az-cli/src/projection.rs) use retained jobs.
   For a service stop assertion, require a successful status job with
   `expected_state: inactive` before hashing its evidence. Incus uses the typed

@@ -1275,11 +1275,11 @@ impl DesiredMove {
     }
 }
 
-/// Runtime retry ordinals are journal facts, not projected identities. Nix
-/// consumes these numbers and remains the only code that constructs canonical
-/// activation job IDs.
+/// Runtime retry ordinals and possible target starts are journal facts.
+/// Nix still constructs the canonical activation job and hold identities.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct NativeMovePublicationHints {
+    pub potential_writers: BTreeSet<String>,
     pub activation_attempts: BTreeMap<String, NativeMoveItemActivationAttempts>,
 }
 
@@ -1294,6 +1294,34 @@ pub struct NativeMoveItemActivationAttempts {
 struct NixMoveLease {
     source: Option<u64>,
     target: u64,
+}
+
+impl NixMoveLease {
+    fn for_phase(
+        phase: NixMovePhase,
+        previous: Option<(NixMovePhase, &Self)>,
+        target_ever_started: bool,
+    ) -> Result<Self> {
+        let source = (phase != NixMovePhase::Moved)
+            .then(|| previous.and_then(|(_, lease)| lease.source).unwrap_or(1));
+        let mut target = previous.map_or(1, |(_, lease)| lease.target);
+        // Re-preparing an activated target does not erase its released lease.
+        // Retrying the rollback itself must keep the new lease.
+        let rotate = match previous.map(|(phase, _)| phase) {
+            Some(NixMovePhase::TargetActive | NixMovePhase::AdoptingTarget) => true,
+            Some(NixMovePhase::Prepared) => target_ever_started,
+            _ => false,
+        };
+        if rotate
+            && matches!(
+                phase,
+                NixMovePhase::RolledBack | NixMovePhase::AdoptingSource
+            )
+        {
+            target = target.checked_add(1).context("target lease overflow")?;
+        }
+        Ok(Self { source, target })
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -3378,25 +3406,12 @@ impl ProjectionPublisher {
                         item.id
                     );
                 }
-                let previous_source = previous.and_then(|lease| lease.source);
-                let previous_target = previous.map(|lease| lease.target).unwrap_or(1);
-                let source = if desired_phase == NixMovePhase::Moved {
-                    None
-                } else {
-                    Some(previous_source.unwrap_or(1))
-                };
-                let target = if matches!(
+                let lease = NixMoveLease::for_phase(
                     desired_phase,
-                    NixMovePhase::RolledBack | NixMovePhase::AdoptingSource
-                ) && matches!(
-                    previous_phase,
-                    Some(NixMovePhase::TargetActive | NixMovePhase::AdoptingTarget)
-                ) {
-                    previous_target + 1
-                } else {
-                    previous_target
-                };
-                Ok((item.id.clone(), NixMoveLease { source, target }))
+                    previous_phase.zip(previous),
+                    hints.is_some_and(|hints| hints.potential_writers.contains(&item.id)),
+                )?;
+                Ok((item.id.clone(), lease))
             })
             .collect::<Result<BTreeMap<_, _>>>()?;
         let declaration = NixMoveDeclaration {
@@ -5429,6 +5444,25 @@ mod tests {
                 .to_string()
                 .contains("supports only signed 64-bit integers")
         );
+    }
+
+    #[test]
+    fn rollback_lease_rotates_once_after_a_target_start() -> Result<()> {
+        use NixMovePhase::{Prepared, RolledBack, TargetActive};
+
+        let prepared = NixMoveLease::for_phase(Prepared, None, false)?;
+        let rollback =
+            |phase, started| NixMoveLease::for_phase(RolledBack, Some((phase, &prepared)), started);
+        assert_eq!(rollback(Prepared, false)?, prepared);
+        let rotated = rollback(TargetActive, false)?;
+        assert_eq!(rotated.source, prepared.source);
+        assert_eq!(rotated.target, prepared.target + 1);
+        assert_eq!(rollback(Prepared, true)?, rotated);
+        assert_eq!(
+            NixMoveLease::for_phase(RolledBack, Some((RolledBack, &rotated)), true)?,
+            rotated
+        );
+        Ok(())
     }
 
     #[test]

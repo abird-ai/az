@@ -56,6 +56,11 @@ library, package names and consumer checkout contract stable.
 
 ## Decisions
 
+- Use the evaluated rollback, not the manager's request. A deployment-first
+  target start requires compensation without fabricating local preparation.
+  Preserve the observed start if the published barrier is stale; refuse source
+  activation rather than silently rewriting the move. Re-preparing a former
+  writer still requires a fresh target lease on rollback.
 - Treat prior cutover as writer history during rollback, not as an instruction
   to replay preparation. Recheck the jobs even when rollback is pending. Keep
   the durable child attempt and its error; a preparation receipt alone does not

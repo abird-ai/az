@@ -516,6 +516,15 @@ impl PhaseProjection {
         })
     }
 
+    fn move_endpoint(&self, item: &str, role: &str) -> Result<&ProjectedEndpoint> {
+        let id = format!("{item}:{role}");
+        self.resources
+            .iter()
+            .find(|resource| resource.id == id && resource.role == role)
+            .map(|resource| &resource.endpoint)
+            .with_context(|| format!("move projection lacks endpoint {id:?}"))
+    }
+
     pub fn move_phase(&self) -> Result<MovePhase> {
         if self.intent_kind != "move" {
             bail!("phase projection intent kind is not move");
@@ -710,6 +719,13 @@ impl MovePhase {
     }
 }
 
+fn same_writer(left: &ProjectedEndpoint, right: &ProjectedEndpoint) -> bool {
+    left.host == right.host
+        && left.host_resource == right.host_resource
+        && left.resource == right.resource
+        && left.transaction_id == right.transaction_id
+}
+
 pub struct MoveProjector;
 
 /// Host-local facts that affect how a move can safely converge without
@@ -727,6 +743,12 @@ pub struct MoveItemObservation {
     pub target_activation_job_id: Option<String>,
 }
 
+impl MoveItemObservation {
+    fn needs_source_activation(&self) -> bool {
+        self.source_held || self.target_ever_started
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct MoveProjectionObservation {
     items: BTreeMap<String, MoveItemObservation>,
@@ -741,10 +763,79 @@ impl MoveProjectionObservation {
         self.items.get(item_id).cloned().unwrap_or_default()
     }
 
-    fn rollback_requires_barrier(&self) -> bool {
+    pub fn rollback_requires_barrier(&self) -> bool {
         self.items
             .values()
-            .any(|item| item.source_held || item.target_ever_started)
+            .any(MoveItemObservation::needs_source_activation)
+    }
+
+    /// Compare opaque hold identities against the projection that rollback
+    /// supersedes. Nix leases and runtime-only epochs use different names.
+    pub fn validate_rollback(
+        &self,
+        rollback: &PhaseProjection,
+        previous: Option<&PhaseProjection>,
+    ) -> Result<()> {
+        if rollback.move_phase()? != MovePhase::RolledBack {
+            bail!("rollback validation requires a rolled-back projection");
+        }
+        if !self.rollback_requires_barrier()
+            && !rollback.resources.iter().any(|resource| {
+                resource.role == "source" && resource.endpoint.activation_job_id.is_some()
+            })
+        {
+            return Ok(());
+        }
+        let previous = previous.context("rollback has no retained pre-rollback projection")?;
+        let requirement = rollback
+            .activation_requirement
+            .as_ref()
+            .filter(|requirement| requirement.kind == "rollback_receipt")
+            .context("observed writer history requires a rollback receipt barrier")?;
+        // A subsequent rollback generation inherits the first rollback latch.
+        if requirement.requirement_sha256
+            != activation_requirement(
+                &rollback.projection_id,
+                &rollback.intent_sha256,
+                "rollback_receipt",
+                previous
+                    .generation
+                    .checked_add(1)
+                    .context("rollback generation overflow")?,
+                Some(&previous.projection_sha256),
+            )?
+        {
+            bail!("rollback receipt barrier does not match the retained transition");
+        }
+        for (id, observed) in &self.items {
+            if !observed.needs_source_activation() {
+                continue;
+            }
+            let transaction = format!("{}--{id}", rollback.projection_id);
+            let source = rollback.move_endpoint(id, "source")?;
+            let held = previous.move_endpoint(id, "source")?;
+            if source.desired_state != DesiredResourceState::Active
+                || held.desired_state != DesiredResourceState::Held
+                || source.activation_job_id.is_none()
+                || source.transaction_id.as_ref() != Some(&transaction)
+                || !same_writer(source, held)
+                || source.hold_epoch.as_deref().is_none_or(str::is_empty)
+                || source.hold_epoch != held.hold_epoch
+            {
+                bail!("rollback must activate the held source for item {id:?}");
+            }
+            let target = rollback.move_endpoint(id, "target")?;
+            let prior = previous.move_endpoint(id, "target")?;
+            if target.desired_state != DesiredResourceState::Held
+                || target.transaction_id.as_ref() != Some(&transaction)
+                || !same_writer(target, prior)
+                || target.hold_epoch.as_deref().is_none_or(str::is_empty)
+                || observed.target_ever_started && target.hold_epoch == prior.hold_epoch
+            {
+                bail!("rollback lacks a safe target hold epoch for item {id:?}");
+            }
+        }
+        Ok(())
     }
 }
 
@@ -1136,7 +1227,7 @@ fn project_move_item(
     };
     let source_hold = match phase {
         MovePhase::Seeded => None,
-        MovePhase::RolledBack if !observation.source_held => None,
+        MovePhase::RolledBack if !observation.needs_source_activation() => None,
         _ => Some(format!("{}:source-prepared", item.id())),
     };
     let target_hold = Some(format!(
@@ -1881,7 +1972,7 @@ mod tests {
         cutover_observation.insert(
             "item-001",
             MoveItemObservation {
-                source_held: true,
+                // The deployment started the target without a local prepare step.
                 target_ever_started: true,
                 ..MoveItemObservation::default()
             },
@@ -1906,6 +1997,53 @@ mod tests {
         assert_eq!(
             blocked.resources[0].endpoint.activation_job_id.as_deref(),
             Some("move-zulip--item-001-rollback-activate-source")
+        );
+        cutover_observation
+            .validate_rollback(&blocked, Some(&cutover))
+            .unwrap();
+        prepared_observation
+            .validate_rollback(&prepared_rollback, Some(&prepared))
+            .unwrap();
+        MoveProjectionObservation::default()
+            .validate_rollback(&seeded_rollback, Some(&seeded))
+            .unwrap();
+
+        // Nix preserves the source lease, but must rotate the target lease.
+        let mut native = cutover;
+        native.resources[0].endpoint.hold_epoch = Some("item-001:source-lease-1".into());
+        native.resources[1].endpoint.hold_epoch = Some("item-001:target-lease-1".into());
+        native.projection_sha256 = native.expected_projection_sha256().unwrap();
+        let mut rollback = MoveProjector::derive_with_observation(
+            &spec(),
+            &config(),
+            MovePhase::RolledBack,
+            Some(&native),
+            None,
+            &cutover_observation,
+        )
+        .unwrap();
+        rollback.resources[0].endpoint.hold_epoch = native.resources[0].endpoint.hold_epoch.clone();
+        rollback.resources[1].endpoint.hold_epoch = native.resources[1].endpoint.hold_epoch.clone();
+        rollback.projection_sha256 = rollback.expected_projection_sha256().unwrap();
+        rollback.validate().unwrap();
+        assert!(
+            cutover_observation
+                .validate_rollback(&rollback, Some(&native))
+                .is_err()
+        );
+        rollback.resources[1].endpoint.hold_epoch = Some("item-001:target-lease-2".into());
+        rollback.projection_sha256 = rollback.expected_projection_sha256().unwrap();
+        rollback.validate().unwrap();
+        cutover_observation
+            .validate_rollback(&rollback, Some(&native))
+            .unwrap();
+        rollback.resources[0].endpoint.hold_epoch = Some("item-001:source-lease-2".into());
+        rollback.projection_sha256 = rollback.expected_projection_sha256().unwrap();
+        rollback.validate().unwrap();
+        assert!(
+            cutover_observation
+                .validate_rollback(&rollback, Some(&native))
+                .is_err()
         );
     }
 
