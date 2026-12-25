@@ -302,19 +302,22 @@ checkout, not AZ.
   keeps streams separate from HTTP and rejects colliding upstream keys. Explicit
   callback routes require separate composition. `mkDeclaredServiceProxy` covers
   the domain group; `mkDeclaredServiceRoute` covers one literal prefix on one
-  host. Both use the same mapping for auth, rates, headers and independent
-  request/response buffering. Header buffer size is independent of body
-  streaming. Resolve named body limits and read/send timeouts to literals before
-  rendering. OAuth2 inherits the request limit unless explicitly configured; all
-  users of a callback must agree on its limit. The proxy adds logging switches
-  and an optional same-host redirect for `/` without replacing auth cache
-  headers. Unsupported overrides fail rather than dropping policy.
-  [`ingress.clientCalls`](../../lib/stack/ingress-model.nix) projects explicit
+  host. For HTTPS, the route uses that hostname for Host, SNI and certificate
+  verification with the system CA bundle. The private endpoint still comes from
+  the selected listener. Both adapters use the same mapping for auth, rates,
+  headers and independent request/response buffering. Header buffer size is
+  independent of body streaming. Resolve named body limits and read/send
+  timeouts to literals before rendering. OAuth2 inherits the request limit
+  unless explicitly configured; all users of a callback must agree on its limit.
+  The proxy adds logging switches and an optional same-host redirect for `/`
+  without replacing auth cache headers. Unsupported overrides fail rather than
+  dropping policy.
+- [`ingress.clientCalls`](../../lib/stack/ingress-model.nix) projects explicit
   application, stream and auth calls from normalized declarations. Incus
   `planCallAccess` and `forwardRulesForCalls` resolve the same distinct calls
   through `forService`, not the listener's full caller list. The preview reports
   incomplete paths; only the strict projection produces forwarding rules.
-  [Protected aliases](../../lib/stack/protected-ingress.nix) share both checks
+- [Protected aliases](../../lib/stack/protected-ingress.nix) share both checks
   and a fixed edge policy. Their `upstreamProtocol` is independent of the
   listener. `mkProtectedAliasProxy` consumes that normalized profile and the
   stack's registry. It binds the vhost, sign-in origin and Host to one name and

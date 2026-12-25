@@ -162,6 +162,11 @@
   };
   inboxRoute = pkgs.lib.recursiveUpdate protectedMail {
     path = "/inbox";
+    upstream = {
+      protocol = "https";
+      host = "domain";
+      tlsName = "domain";
+    };
     requestBody.maxSize = "upload";
     response.buffering = "stream";
     responseHeaderBufferSize = "8k";
@@ -562,6 +567,14 @@ in
   assert protected.authRequest.upstream == "[fd42::62]:4180";
   assert declaredInbox.useUpstreamCsp && declaredInbox.useUpstreamReferrer && declaredInbox.rateLimit == nginx.rateLimitProfiles.web;
   assert pkgs.lib.hasInfix "location ^~ /inbox/" inboxConfig && pkgs.lib.hasInfix "server 10.10.30.60:8443;" inboxConfig;
+  assert builtins.all (directive: pkgs.lib.hasInfix directive inboxConfig) [
+    "proxy_pass https://inbox;"
+    "proxy_set_header Host mail.example.test;"
+    "proxy_ssl_name mail.example.test;"
+    "proxy_ssl_verify on;"
+    "proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;"
+  ];
+  assert fails (composer.mkDeclaredServiceRoute (pkgs.lib.recursiveUpdate routes.inbox {upstream.tlsName = null;}));
   assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" inboxConfig && pkgs.lib.hasInfix "proxy_pass http://[fd42::62]:4180;" inboxConfig;
   assert pkgs.lib.hasInfix "no-cache, private" inboxConfig && inboxProxy.responseHeaders == declaredInbox.responseHeaders;
   assert inboxProxy.authRequest.clientMaxBodySize == "16m" && declaredInbox.authRequest == inboxProxy.authRequest;

@@ -1607,7 +1607,14 @@ policy, including rate limits. Set `policy.csp` or `policy.referrer` to
 `"upstream"` to let the application supply that header. With edge auth,
 `policy.authCache = "no-cache";` requests revalidation. nginx already serves
 `/oauth2/`; don't add a callback route. Use the lower-level composer for custom
-matches, upstream overrides or logout chains.
+matches, other upstream overrides or logout chains.
+
+Routes use HTTP to the service by default. For verified HTTPS, set
+`upstream = { protocol = "https"; host = "domain"; tlsName = "domain"; };` on
+the route. nginx connects to the selected private listener, sends the route
+hostname as Host and SNI, and verifies the certificate for that name against the
+system CA bundle. Select the TLS listener with `port`; the protocol doesn't
+change the port or the OAuth2 connection.
 
 To stream uploads on a proxy or route, set `requestBody.buffering = "stream";`.
 Set `response.buffering = "stream";` independently for streamed responses. Omit

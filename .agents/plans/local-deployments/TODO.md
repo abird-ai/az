@@ -545,9 +545,12 @@ implementation. Continue with the next unblocked change.
 168. [x] Apply named read/send timeouts and response header buffer sizes to
          declared proxies and routes. Keep streaming and authentication
          independent of upstream timing.
-169. [ ] Support verified HTTPS upstreams on declared service routes. Use the
+169. [x] Support verified HTTPS upstreams on declared service routes. Use the
          route hostname for Host and TLS, keeping the admitted listener and
          OAuth2 caller independent.
+170. [ ] Expose a single service endpoint without routing its descendants.
+         Compose a declared exact match on the route's literal path, leaving
+         other paths with the host proxy.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -660,11 +663,12 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       Dedicated TCP skipped preread; shared SNI used one fallback and rejected
       two. Protected aliases rendered their own Host and verified TLS name; the
       HTTP alias used a separate OAuth2 caller. The mail proxy streamed uploads
-      with a 30s timeout. The inbox route streamed responses with an 8k header
-      buffer and 90s read/10s send timeouts. Both kept private cache headers
-      with logs off and shared a 16m IPv6 OAuth2 check for 2m and 16m uploads.
-      Same-host and public mail redirects preserved queries. The public route
-      kept only the app listener.
+      with a 30s timeout. The inbox route kept port 8443 and rendered HTTPS with
+      Host and certificate verification for the mail name. Streaming kept an 8k
+      header buffer and 90s read/10s send timeouts. Both kept private cache
+      headers with logs off and shared a 16m IPv6 OAuth2 check for 2m and 16m
+      uploads. Same-host and public mail redirects preserved queries. The public
+      route kept only the app listener.
 - [x] The same evaluation split static roots and mounts with distinct callback
       hosts, preserving `/help.v1/` and `/help_v1/`, read-only volume and store
       context. Mount-only sign-in left siblings public. Denied callers, mixed

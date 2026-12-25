@@ -232,6 +232,10 @@ rec {
       });
 
     systemCa = "/etc/ssl/certs/ca-certificates.crt";
+    httpsOrigin = import ../support/origin.nix {
+      inherit lib;
+      dnsOnly = true;
+    };
     validCa = path: builtins.isString path && builtins.match "/[A-Za-z0-9_./-]+" path != null;
     withEdgeAuthClient = client:
       assert builtins.isString client && client != "";
@@ -364,14 +368,26 @@ rec {
       target,
       ...
     }: let
-      args = declaredServiceArgs (without route ["logout" "path" "target"]);
       prefix = lib.removeSuffix "/" path;
+      args = declaredServiceArgs (without route ["logout" "path" "target" "upstream"]) // {path = prefix;};
+      hostName = registry.domainFor domain;
     in
       assert target == "service" && logout == null || throw "Expected a service route without a logout chain";
       assert builtins.length registry.domains.${domain} == 1 || throw "A declared service route needs one hostname";
       assert literalPrefix prefix || throw "Expected a literal non-root service route path";
       assert policy.auth != "edge" || (prefix != "/oauth2" && !lib.hasPrefix "/oauth2/" prefix) || throw "The renderer owns the OAuth2 callback path";
-        mkServiceRoute (args // {path = prefix;});
+        if !(route ? upstream)
+        then mkServiceRoute args
+        else
+          assert route.upstream
+          == {
+            protocol = "https";
+            host = "domain";
+            tlsName = "domain";
+          }
+          || throw "Expected HTTPS with the route domain for Host and TLS";
+          assert (httpsOrigin "https://${hostName}").host or null == hostName || throw "A verified HTTPS route needs a DNS hostname";
+            mkHttpsServiceRoute (withExtra (args // {inherit hostName;}) {upstreamCaCertificate = systemCa;});
 
     # Only the fixed protectedServices profile, not arbitrary HTTP declarations.
     mkProtectedAliasProxy = {
@@ -443,10 +459,6 @@ rec {
         then builtins.match "https:([a-z0-9.-]+)/" claim
         else null;
       hostName = builtins.head name;
-      httpsOrigin = import ../support/origin.nix {
-        inherit lib;
-        dnsOnly = true;
-      };
       proxy = mkHttpsServiceProxy {
         inherit client serviceName portName hostName;
         hostGroup = null;
