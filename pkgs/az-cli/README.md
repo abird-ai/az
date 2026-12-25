@@ -507,7 +507,7 @@ az fleet targets
 az fleet stacks
 az fleet bindings
 az fleet graph
-az --json fleet graph --target production/site
+az --json fleet graph --details --target production/site
 az fleet graph --impact --target platform/dns
 az fleet graph --manifest example.json --stack production
 ```
@@ -552,6 +552,12 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   already selected targets. Each appears once, in dependency waves with ID
   tie-breaking. Imports and their dependencies are `check_only` unless also
   selected through their own scope. No view grants write access.
+- Use `graph --details` before choosing grants. Each selected target's JSON
+  `details` shows its NixOS configuration, package and output (default `out`),
+  or Terraform engine, workspace and optional provider label. Here the bundle
+  selects `site` / `out` and both Terraform roots use `tofu` / `default`. AZ
+  doesn't resolve derivations or read provider state. Use separately from
+  `--impact`.
 - `graph --impact` traces declared consumers across all stacks, starting only
   from the selected roots. Here `platform/dns` affects `production/site`, not
   its bundle. JSON maps each downstream ID in `consumers` to the direct

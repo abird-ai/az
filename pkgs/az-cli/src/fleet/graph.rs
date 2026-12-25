@@ -92,6 +92,9 @@ struct Node<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     rollback_of: Option<String>,
     authority: Authority,
+    // Opt-in declaration names only, never connection or backend settings.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    details: BTreeMap<&'static str, &'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     outcome: Option<execution::Outcome>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
@@ -236,6 +239,7 @@ impl DeploymentSpec {
                     target.operation()
                 },
                 rollback_of,
+                details: BTreeMap::new(),
                 outcome: None,
                 waiting_for: BTreeSet::new(),
                 authority: if allowed.contains(id) {

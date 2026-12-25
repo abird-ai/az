@@ -11,7 +11,7 @@ use serde_json::Value;
 use tempfile::TempDir;
 
 use super::{Driver, Values, program};
-use crate::fleet::graph::manifest::{Engine, OutputType, TerraformRoot};
+use crate::fleet::graph::manifest::{OutputType, TerraformRoot};
 use crate::fleet::terraform::saved_apply_args;
 
 pub(super) struct Project<'a> {
@@ -35,10 +35,6 @@ impl<'a> Project<'a> {
         path: PathBuf,
         outputs: &'a BTreeMap<String, OutputType>,
     ) -> Result<Self> {
-        let engine = match root.engine {
-            Engine::Tofu => "tofu",
-            Engine::Terraform => "terraform",
-        };
         ensure!(path.is_dir(), "expected Terraform directory");
         for file in root.var_files.iter().chain(&root.backend_config) {
             ensure!(file.is_file(), "missing declared Terraform input file");
@@ -47,13 +43,10 @@ impl<'a> Project<'a> {
         lock.try_lock()
             .context("Terraform directory has another writer")?;
         let scratch = tempfile::Builder::new().prefix("az-plan-").tempdir()?;
-        let mut command = CommandSpec::new(program(engine)?)
+        let mut command = CommandSpec::new(program(root.engine.as_str())?)
             .current_dir(path)
             .env("TF_DATA_DIR", scratch.path().join("data"))
-            .env(
-                "TF_WORKSPACE",
-                root.workspace.as_deref().unwrap_or("default"),
-            )
+            .env("TF_WORKSPACE", root.workspace())
             .env("TF_INPUT", "0")
             .env("TF_IN_AUTOMATION", "1")
             .env("CHECKPOINT_DISABLE", "1");

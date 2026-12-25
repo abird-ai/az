@@ -224,11 +224,11 @@ stops. The platform team can review `platform/dns` in its own scope.
 
 ### From inspection to deployment
 
-Preview what would happen if you allowed just two operations. This command still
-only reads the declaration:
+Preview two grants with `--details` to check the package output and Terraform
+workspaces. This command only reads the declaration:
 
 ```sh
-az fleet graph --service production/website \
+az fleet graph --details --service production/website \
   --allow build:production/bundle --allow apply:production/site
 ```
 

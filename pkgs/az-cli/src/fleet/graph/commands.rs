@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::execution::{self, Mode, Outcome};
 use super::flake::{Flake, Source};
-use super::manifest::DeploymentSpec;
+use super::manifest::{DeploymentSpec, Implementation};
 use super::{Graph, Impact};
 use crate::fleet::deploy::{GenerationChange, SystemGeneration};
 use crate::fleet::plan::{BlockedPlan, Transition};
@@ -120,6 +120,9 @@ enum Inspection {
         /// Trace downstream consumers of the selected roots instead of prerequisites.
         #[arg(long, conflicts_with = "allow")]
         impact: bool,
+        /// Show declared configurations, package outputs and Terraform workspaces.
+        #[arg(long, conflicts_with = "impact")]
+        details: bool,
         #[command(flatten)]
         input: Input,
         #[command(flatten)]
@@ -207,6 +210,38 @@ impl Execution {
 }
 
 impl<'a> Graph<'a> {
+    fn add_details(&mut self, spec: &'a DeploymentSpec) -> Result<()> {
+        for node in &mut self.targets {
+            let target = &spec.targets[node.id];
+            let attribute = |name: &'a str| {
+                if name.contains(['/', '\\']) || name.contains(char::is_control) {
+                    bail!("{}: expected a Nix attribute name for --details", node.id);
+                }
+                Ok(name)
+            };
+            let fields = &mut node.details;
+            match &target.implementation {
+                Implementation::Nixos { configuration, .. } => {
+                    fields.insert("configuration", attribute(configuration)?);
+                }
+                Implementation::Artifact {
+                    package, output, ..
+                } => {
+                    fields.insert("package", attribute(package)?);
+                    fields.insert("output", output.as_deref().unwrap_or("out"));
+                }
+                Implementation::Terraform(root) => {
+                    fields.insert("engine", root.engine.as_str());
+                    fields.insert("workspace", root.workspace());
+                    if let Some(provider) = &target.provider {
+                        fields.insert("provider", provider);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn record_stop(&mut self, spec: &'a DeploymentSpec) {
         for node in &mut self.targets {
             node.outcome.get_or_insert(Outcome::NotAttempted);
@@ -318,12 +353,16 @@ fn run(arguments: &[String], nix: &Path) -> Result<()> {
             input,
             mut roots,
             impact,
+            details,
         } => {
             let spec = input.load(nix)?;
             roots.resolve(&spec)?;
-            let graph = spec.graph(&roots.target, roots.stack.as_deref(), &roots.allow)?;
+            let mut graph = spec.graph(&roots.target, roots.stack.as_deref(), &roots.allow)?;
             if impact {
                 return show_impact(spec.impact(graph.roots));
+            }
+            if details {
+                graph.add_details(&spec)?;
             }
             return show_graph(graph);
         }
@@ -404,6 +443,9 @@ fn print_graph(graph: Graph<'_>) {
     for node in graph.targets {
         println!("{}  {}  {}", node.id, node.kind, node.selection);
         println!("  {}: {}", node.operation, node.authority.label());
+        for (key, value) in node.details {
+            println!("  {key}: {value}");
+        }
         if let Some(outcome) = node.outcome {
             let detail = match outcome {
                 Outcome::Current => "verified current",
@@ -501,9 +543,11 @@ mod tests {
                 "platform": {"targets": {
                     "dns": {"type": "terraform", "directory": "dns"},
                     "edge": {"type": "terraform", "directory": "edge", "requires": ["dns"],
+                             "engine": "terraform", "workspace": "prod", "provider": "edge",
                              "outputs": {"address": "string"}}
                 }},
                 "production": {"targets": {
+                    "docs": {"type": "artifact", "builder": "nix", "package": "site", "output": "doc"},
                     "www": {"type": "nixos", "configuration": "api",
                             "connection": {"host": {"from": "platform/edge", "output": "address"}}},
                     "worker": {"type": "terraform", "directory": "worker",
@@ -511,6 +555,35 @@ mod tests {
                 }}
             }
         })).unwrap()
+    }
+
+    #[test]
+    fn details_show_only_selected_declarations_without_changing_authority() {
+        let spec = scoped_spec();
+        let roots = ["production/www".into(), "production/docs".into()];
+        let mut graph = spec.graph(&roots, None, &[]).unwrap();
+        assert!(json!(graph.targets[0]).get("details").is_none());
+        graph.add_details(&spec).unwrap();
+        let nodes = json!(graph.targets);
+        assert!(graph.inspection_only);
+        assert_eq!(
+            nodes[0]["details"],
+            json!({"engine": "tofu", "workspace": "default"})
+        );
+        assert_eq!(
+            nodes[1]["details"],
+            json!({"package": "site", "output": "doc"})
+        );
+        assert_eq!(nodes[2]["authority"], "imported");
+        assert_eq!(
+            nodes[2]["details"],
+            json!({"engine": "terraform", "workspace": "prod", "provider": "edge"})
+        );
+        assert_eq!(nodes[3]["details"], json!({"configuration": "api"}));
+        assert!(
+            Inspection::try_parse_from(["fleet", "graph", "--impact", "--details"])
+                .is_err_and(|e| e.kind() == clap::error::ErrorKind::ArgumentConflict)
+        );
     }
 
     #[test]

@@ -8,8 +8,10 @@
   service or resource selects a whole owner. An ordering edge does not add a
   target. A cross-stack import is a check, not an implicit write grant.
 - [Graph commands](../../pkgs/az-cli/src/fleet/graph/commands.rs) expose the
-  selection. `graph --impact` reverses only hard edges from the resolved roots
-  and reports consumer IDs without producing executable nodes or grants.
+  selection. `graph --details` adds only declared names to selected nodes. Text
+  and JSON use the same fields. Inspection and the Terraform driver share engine
+  and workspace defaults. `graph --impact` reverses only hard edges from the
+  resolved roots and reports consumer IDs without producing nodes or grants.
 - Flake plans and the artifact driver share package output selection and store
   path validation. An explicit output must belong to the package derivation;
   build that exact output. The inventory check runs even for packages alone.

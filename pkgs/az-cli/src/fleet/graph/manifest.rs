@@ -115,12 +115,27 @@ pub(super) struct TerraformRoot {
     pub readiness: Option<String>,
 }
 
+impl TerraformRoot {
+    pub fn workspace(&self) -> &str {
+        self.workspace.as_deref().unwrap_or("default")
+    }
+}
+
 #[derive(Clone, Copy, Default, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub(super) enum Engine {
     #[default]
     Tofu,
     Terraform,
+}
+
+impl Engine {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Tofu => "tofu",
+            Self::Terraform => "terraform",
+        }
+    }
 }
 
 #[derive(Deserialize)]
