@@ -1073,6 +1073,12 @@ Inspect `config.deploymentBindings."production/proxy".search.endpoint` for
 proxy's prerequisites, not its runtime inputs or SSH connection. This neither
 opens a port nor grants a public route.
 
+For the listener's source addresses, use
+`serviceRegistry.allowedClientCidrsFor "search" "http"`. Its `ipv4` and `ipv6`
+lists contain only admitted callers' host addresses (`/32` or `/128`) or their
+co-located Podman subnets. `allowedClientIpv4CidrsFor` rejects any IPv6 source
+rather than silently dropping it. Neither lookup installs firewall rules.
+
 To use an inference service from a particular client, resolve its private `http`
 listener through the same registry:
 

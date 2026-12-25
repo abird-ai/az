@@ -173,6 +173,10 @@ checkout, not AZ.
   [Incus routing inputs](../../lib/stack/fabric/incus.nix) bind concrete
   segments to a local bridge and project both families into existing firewall
   rules. The physical owner still installs routes.
+- The [service registry](../../lib/stack/registry.nix) projects each listener's
+  explicit callers by address family, deduplicated in policy order. The same
+  placement check selects the Podman host for a co-located client and its subnet
+  for the listener. Shared placement alone grants no access.
 - [nginx HTTP and stream proxies](../../lib/services/nginx/ingress-composer.nix)
   and `websites.backendForClient` use the same
   [registry lookup](../../lib/services/support/backend-for-client.nix). The

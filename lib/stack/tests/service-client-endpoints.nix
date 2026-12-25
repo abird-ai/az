@@ -148,7 +148,7 @@
   };
   coldClient = fixture {serviceSpecs = fixtureArgs.serviceSpecs // {app = fixtureArgs.serviceSpecs.app // {placement = "cold";};};};
   ipv6 = fixture {roleEndpoints.client.address = "fd42::62";};
-  badSubnet = fixture {
+  mixedSources = fixture {
     serviceSpecs =
       fixtureArgs.serviceSpecs
       // {
@@ -239,7 +239,17 @@ in
   assert cidrs noPolicy == [];
   assert fails (cidrs unknownClient);
   assert fails (cidrs ipv6);
-  assert fails (cidrs badSubnet);
+  assert fails (cidrs mixedSources);
+  assert ipv6.allowedClientCidrsFor "mail" "smtp"
+  == {
+    ipv4 = [];
+    ipv6 = ["fd42::62/128"];
+  };
+  assert mixedSources.allowedClientCidrsFor "mail" "smtp"
+  == {
+    ipv4 = ["10.10.30.62/32"];
+    ipv6 = ["fd42::/64"];
+  };
     pkgs.runCommand "service-client-endpoints-test" {} ''
       touch "$out"
     ''

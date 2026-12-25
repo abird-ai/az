@@ -191,9 +191,12 @@ implementation. Continue with the next unblocked change.
 48. [x] Let AI deployments expose several HTTP listeners on one registry
         service. Select a named port per API alias and check client admission on
         that port, preserving the `http` shorthand.
-49. [ ] Project a named listener's allowed client CIDRs by address family. Use
+49. [x] Project a named listener's allowed client CIDRs by address family. Use
         the caller's placement or co-located Podman subnet. Keep the IPv4-only
         lookup strict and do not change firewall rules.
+50. [ ] Accept a named client on service-backed HTTP and stream ingress
+        declarations. Check listener admission and preserve the client for the
+        renderer. Reject competing role overrides and non-service targets.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -242,7 +245,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       admitted upstreams. Logout kept its public redirect. AI clients used the
       Podman host or bracketed IPv6. Access to the default listener did not
       authorize the GPU port. Consumer views kept the service URL and model IDs.
-      Denied clients and competing upstreams failed. No build or live traffic.
+      Mixed host and Podman sources split by family; IPv4-only lookup rejected
+      the mix. Denied clients and competing upstreams failed. No build or live
+      traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

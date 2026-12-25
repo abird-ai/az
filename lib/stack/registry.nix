@@ -349,9 +349,10 @@ in rec {
     splitHorizonRole ? "proxy",
     trustedCidrs ? [],
   }: let
+    isIpv6 = address: builtins.match ".*:.*" address != null;
     cidrsByFamily = cidrs: {
-      ipv4 = builtins.filter (cidr: builtins.match ".*:.*" cidr == null) cidrs;
-      ipv6 = builtins.filter (cidr: builtins.match ".*:.*" cidr != null) cidrs;
+      ipv4 = builtins.filter (cidr: !isIpv6 cidr) cidrs;
+      ipv6 = builtins.filter isIpv6 cidrs;
     };
     loopbackCidrsByFamily = cidrsByFamily loopbackCidrs;
     trustedCidrsByFamily = cidrsByFamily trustedCidrs;
@@ -461,6 +462,28 @@ in rec {
     dnsHostsLines = map (record: "${record.address} ${record.name}") dnsRecords;
     activeResolverAddress = (activeEndpoint splitHorizonRole).address;
     localResolverAddress = (localEndpoint splitHorizonRole).address;
+    localContainer = client: service:
+      serviceRegistry.servicesShareHost client service && (serviceRegistry.serviceFor client) ? podmanSubnet;
+    clientCidrs = {
+      service,
+      portName,
+      ipv4Only ? false,
+    }:
+      builtins.foldl' (cidrs: client: let
+        address = serviceRegistry.ipForService client;
+        cidr =
+          if localContainer client service
+          then (serviceRegistry.serviceFor client).podmanSubnet
+          else if isIpv6 address
+          then "${address}/128"
+          else "${address}/32";
+      in
+        if ipv4Only && isIpv6 cidr
+        then throw "Service '${service}.${portName}' requires an IPv4 source for '${client}'"
+        else if builtins.elem cidr cidrs
+        then cidrs
+        else cidrs ++ [cidr]) []
+      (serviceRegistry.allowedClientsFor service portName);
     serviceRegistry = {
       roles = roles;
       endpointGroups = endpointGroups;
@@ -529,38 +552,25 @@ in rec {
         client,
         service,
         portName,
-      }: let
-        caller = serviceRegistry.serviceFor client;
-        localContainer = serviceRegistry.servicesShareHost client service && caller ? podmanSubnet;
-      in
+      }:
         if !(builtins.elem client (serviceRegistry.allowedClientsFor service portName))
         then throw "Service '${client}' is not allowed to call '${service}.${portName}'"
         else {
           host =
-            if localContainer
+            if localContainer client service
             then "host.containers.internal"
             else serviceRegistry.ipForService service;
           port = serviceRegistry.portFor service portName;
         };
-      allowedClientIpv4CidrsFor = service: portName: let
-        sourceFor = client: let
-          caller = serviceRegistry.serviceFor client;
-          cidr =
-            if serviceRegistry.servicesShareHost client service && caller ? podmanSubnet
-            then caller.podmanSubnet
-            else "${serviceRegistry.ipForService client}/32";
-        in
-          if builtins.match ".*:.*" cidr != null
-          then throw "Service '${service}.${portName}' requires an IPv4 source for '${client}'"
-          else cidr;
+      allowedClientCidrsFor = service: portName: let
+        cidrs = clientCidrs {inherit service portName;};
       in
-        builtins.foldl' (cidrs: client: let
-          cidr = sourceFor client;
-        in
-          if builtins.elem cidr cidrs
-          then cidrs
-          else cidrs ++ [cidr]) []
-        (serviceRegistry.allowedClientsFor service portName);
+        builtins.seq cidrs (cidrsByFamily cidrs);
+      allowedClientIpv4CidrsFor = service: portName:
+        clientCidrs {
+          inherit service portName;
+          ipv4Only = true;
+        };
       portSpecFor = service: portName: (serviceRegistry.serviceFor service).ports.${portName};
       portFor = service: portName: (serviceRegistry.portSpecFor service portName).port;
       upstreamForService = service: portName: "${serviceRegistry.ipForService service}:${toString (serviceRegistry.portFor service portName)}";
