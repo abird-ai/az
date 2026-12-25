@@ -465,7 +465,7 @@
   archived = fold (backup ["list" "get" "put" "delete"]) platform;
   archive = archived.deploymentBindings."production/proxy".archive.s3;
   # Manual and backup share an address; edge has SQL but not listener admission.
-  reporting = postgres.allocate {
+  reporting = {
     registry = config.stacks.production.serviceRegistry;
     declarations = [
       {
@@ -476,14 +476,16 @@
       }
     ];
   };
-  reader = client:
-    reporting.clientForService {
-      inherit client;
-      service = "postgres";
-      portName = "sql";
-      database = "reporting";
-      role = "reader";
-    };
+  sql = {
+    service = "postgres";
+    portName = "sql";
+  };
+  allocation = postgres.allocate (reporting // {listener = sql;});
+  reader = client: {
+    inherit client;
+    database = "reporting";
+    role = "reader";
+  };
   withReports = grants:
     override {
       store = {
@@ -508,7 +510,7 @@
   reportGrant."production/proxy" = {
     identity = "manual";
     policy = "reports";
-    postgres = reader "manual";
+    postgres = allocation.clientForService (reader "manual");
   };
   reports = fold (withReports reportGrant) platform;
   app = reports.deployment.stacks.production.targets.proxy;
@@ -690,8 +692,15 @@ in
   };
   assert rejects (withReports {}) platform;
   assert rejects (withReports (pkgs.lib.recursiveUpdate reportGrant {"production/proxy".postgres.url = "unexpected";})) platform;
-  assert !(builtins.tryEval (reader "backup")).success;
-  assert !(builtins.tryEval (reader "edge")).success;
+  assert (postgres.allocate reporting).clientForService (reader "manual" // sql) == reportGrant."production/proxy".postgres;
+  assert !(builtins.tryEval (allocation.clientForService (reader "backup"))).success;
+  assert !(builtins.tryEval (allocation.clientForService (reader "edge"))).success;
+  # Edge is admitted to manual.web, but that is not this allocation's listener.
+  assert !(builtins.tryEval (allocation.clientForService (reader "edge"
+    // {
+      service = "manual";
+      portName = "web";
+    }))).success;
     pkgs.runCommand "deployment-bindings" {nativeBuildInputs = [cli pkgs.jq];} ''
       set -euo pipefail
       graph() { az --json fleet graph --manifest ${manifestFor graph} "$@"; }

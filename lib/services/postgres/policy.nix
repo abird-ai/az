@@ -1,6 +1,7 @@
 {lib}: {
   declarations,
   registry,
+  listener ? null,
   defaultAuth ? {method = "cert";},
   clusterConnections ? {},
   reservedDatabases ? [],
@@ -175,14 +176,16 @@ in
       # caller before resolving its separate network admission.
       clientForService = {
         client,
-        service,
-        portName,
+        service ? listener.service or null,
+        portName ? listener.portName or null,
         database,
         role,
       }: let
         endpoint = registry.clientEndpointForService {inherit client service portName;};
       in
         assert require (active ? ${database}.connections.${role} && builtins.elem client databases.${database}.connections.${role}.from.services) "${client} has no managed connection to ${database} as ${role}";
+        assert require (lib.all (value: builtins.isString value && value != "") [service portName]) "client lookup needs a service and port name";
+        assert require (listener == null || listener == {inherit service portName;}) "client lookup conflicts with the allocation listener";
           builtins.seq endpoint {
             inherit database role;
             inherit (endpoint) host port;

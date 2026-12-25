@@ -36,20 +36,19 @@ NOLOGIN owner plus allocated schemas when that authority is undesirable.
 
 ## Resolve a client connection
 
-Use `allocate` with the same arguments as `compile` when applications also need
-connection settings. For the reporting database above:
+Use `allocate` when applications also need connection settings. Set `listener`
+once to bind client lookups to the cluster's registry service and named port:
 
 ```nix
 let
   allocation = ab.services.postgres.allocate {
     declarations = [ (import ./databases.nix) ];
     registry = serviceRegistry;
+    listener = { service = "postgres"; portName = "sql"; };
   };
 in
   allocation.clientForService {
     client = "grafana";
-    service = "postgres";
-    portName = "sql";
     database = "reporting";
     role = "report_reader";
   }
@@ -59,6 +58,10 @@ The result contains only `host`, `port`, `database` and `role`. The provisioned
 database must admit that role from the named client, and the server's named port
 must allow the same client. A shared address is not enough. This checks
 declarations, not live access. Supply TLS and credentials separately.
+
+A caller cannot substitute another service or port, even if that listener admits
+it. Without `listener`, pass both `service` and `portName` to each
+`clientForService` call.
 
 Keep `allocation.policy` with the cluster administrator. It is the same server
 policy returned by `compile`, suitable for `mkReconciler`.

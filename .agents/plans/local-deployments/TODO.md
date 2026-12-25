@@ -209,9 +209,12 @@ implementation. Continue with the next unblocked change.
 54. [x] Let a placement's `protectedServices` shorthand name the ingress client
         and HTTP listener. Reuse service admission and preserve hostname lists,
         tunnel selection and edge authentication.
-55. [ ] Let the PostgreSQL allocation owner bind one registry listener for
+55. [x] Let the PostgreSQL allocation owner bind one registry listener for
         application clients. Reject conflicting listener selections without
         changing SQL admission, credentials or unbound allocations.
+56. [ ] Let an S3 binding request a narrower key prefix within its grant. Match
+        complete path segments and keep the granted prefix when omitted. No
+        provider changes, credentials or migration.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -241,8 +244,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 - [x] PostgreSQL compiler and deployment binding assertions passed in offline
       Nix evaluation, with formatting and lint. A co-located client without SQL
       admission and an admitted client without listener access were both
-      refused. The host dependency preserved SSH settings and rejected a missing
-      grant or extra client field. No build or live database access.
+      refused. A bound allocation rejected an otherwise admitted alternative
+      listener and agreed with the explicit lookup. The host dependency
+      preserved SSH settings and rejected a missing grant or extra client field.
+      No build or live database access.
 - [x] Offline graph tests, CLI Clippy and workspace rustfmt passed. Synthetic
       Nix evaluation selected `out` and `doc`, rejecting a foreign derivation
       and a mismatched output path. Graph details showed scoped services and

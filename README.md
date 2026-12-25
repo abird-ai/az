@@ -887,7 +887,9 @@ to supply the client settings for a `connect` grant:
 }
 ```
 
-The allocation checks SQL and listener admission for `grafana`. The deployment
+The allocation checks SQL and listener admission for `grafana`. Set
+`listener = { service = "postgres"; portName = "sql"; };` on the allocation to
+fix the destination and omit those two fields from each call. The deployment
 grant names the consuming target, `production/proxy`. Inspect
 `config.deploymentBindings."production/proxy".reports.postgres` for the host,
 port, database and role. No other client fields are accepted. The inspection
