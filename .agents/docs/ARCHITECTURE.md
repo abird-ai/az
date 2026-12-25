@@ -176,8 +176,9 @@ checkout, not AZ.
 - [nginx HTTP and stream proxies](../../lib/services/nginx/ingress-composer.nix)
   and `websites.backendForClient` use the same
   [registry lookup](../../lib/services/support/backend-for-client.nix). The
-  composer rejects competing upstreams. The website adapter replaces only the
-  publisher's local upstreams, retaining origin, policy and transport. A
+  composer rejects competing upstreams. Logout hops use the same HTTP route
+  lookup without changing public redirects. The website adapter replaces only
+  the publisher's local upstreams, retaining origin, policy and transport. A
   [private listener](../../README.md#bind-a-private-service-listener) requires a
   separate `connect` grant between NixOS targets. Only the dependency enters v1,
   never the endpoint or a public claim.

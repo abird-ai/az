@@ -87,6 +87,22 @@
         path = "/inbox";
       }
       // overrides);
+  logout = overrides:
+    (ingressComposerFor colocated).mkLogoutChainRoutes {
+      finalUrl = "https://mail.example.test/signed-out";
+      hops = [
+        ({
+            inherit (webmail) client serviceName hostGroup upstreamPortName;
+            name = "mail";
+            serverName = webmail.hostName;
+            portName = "https";
+            upstreamPath = "/session/end";
+            continueStatuses = [401];
+            extra.upstreamProtocol = "https";
+          }
+          // overrides)
+      ];
+    };
   published = {
     upstreams = ["127.0.0.1:8443"];
     origin = "https://${webmail.hostName}";
@@ -170,6 +186,16 @@ in
   assert (route {client = null;}).upstreams == proxy.upstreams;
   assert fails (route {client = "denied";});
   assert fails (route {extra.upstreams = ["other:8443"];});
+  assert (logout {}).mail.upstreams == ["host.containers.internal:8443"];
+  assert (logout {}).mail.errorRedirects
+  == [
+    {
+      status = 401;
+      target = "https://mail.example.test/signed-out";
+    }
+  ];
+  assert fails (logout {client = "denied";});
+  assert fails (logout {upstreams = ["other:8443"];});
   assert backend "app" == published // {inherit (proxy) upstreams;};
   assert fails (backend "denied");
   assert (endpoint differentAddress "app").host == "10.10.30.60";

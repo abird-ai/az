@@ -268,7 +268,7 @@
       rd,
     }: "https://${serverName}${path}?rd=${urlEncode rd}";
 
-    mkLogoutChainRoute = {
+    mkLogoutChainRoute = args @ {
       serviceName,
       hostGroup,
       nextUrl,
@@ -277,7 +277,8 @@
       portName ? "http",
       upstreamPortName ? portName,
       serverName ? registry.domainFor hostGroup,
-      upstreams ? registry.upstreamsForService serviceName upstreamPortName,
+      client ? null,
+      upstreams ? null,
       upstreamMethod ? "GET",
       upstreamBody ? null,
       requestHeaders ? [],
@@ -286,43 +287,44 @@
       rateLimit ? rateLimitProfiles.web,
       extra ? {},
     }:
-      mkServiceRoute {
-        inherit
-          serviceName
-          hostGroup
-          path
-          portName
-          upstreamPortName
-          serverName
-          upstreams
-          rateLimit
-          ;
-        extra =
-          {
-            location = "= ${path}";
-            proxyCookiePath = "/";
-            proxyMethod = upstreamMethod;
-            proxyRewritePath = upstreamPath;
-            proxyRedirects =
-              map (from: {
-                inherit from;
-                to = nextUrl;
-              })
-              upstreamRedirects;
-            errorRedirects =
-              map (status: {
-                inherit status;
-                target = nextUrl;
-              })
-              continueStatuses;
-          }
-          // optional (upstreamBody != null) {
-            proxyPassRequestBody = false;
-            proxySetBody = upstreamBody;
-          }
-          // optional (requestHeaders != []) {inherit requestHeaders;}
-          // extra;
-      };
+      mkServiceRoute ({
+          inherit
+            serviceName
+            hostGroup
+            path
+            portName
+            upstreamPortName
+            serverName
+            client
+            rateLimit
+            ;
+          extra =
+            {
+              location = "= ${path}";
+              proxyCookiePath = "/";
+              proxyMethod = upstreamMethod;
+              proxyRewritePath = upstreamPath;
+              proxyRedirects =
+                map (from: {
+                  inherit from;
+                  to = nextUrl;
+                })
+                upstreamRedirects;
+              errorRedirects =
+                map (status: {
+                  inherit status;
+                  target = nextUrl;
+                })
+                continueStatuses;
+            }
+            // optional (upstreamBody != null) {
+              proxyPassRequestBody = false;
+              proxySetBody = upstreamBody;
+            }
+            // optional (requestHeaders != []) {inherit requestHeaders;}
+            // extra;
+        }
+        // optional (args ? upstreams) {inherit upstreams;});
 
     logoutHopUrl = hop:
       mkLogoutUrl {

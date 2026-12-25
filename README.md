@@ -1168,6 +1168,10 @@ variants), `mkTcpServiceProxy` and `mkUdpServiceProxy` check `allowedServices`
 on `upstreamPortName` (default: `portName`). A co-located Podman client uses
 `host.containers.internal`. Listener ports, SNI and public names don't change.
 
+For logout, set `client` on `mkLogoutChainRoute` or on individual hops in
+`mkLogoutChainRoutes`. Each hop uses its own service listener. The browser still
+follows the next hop's public URL or the final redirect.
+
 Don't combine `client` with a stream `upstream` or an `upstreams` list, even in
 `extra` or `timeout`. Omit `client` to keep the original service address or an
 explicit upstream.

@@ -179,9 +179,12 @@ implementation. Continue with the next unblocked change.
 44. [x] Trace impact from one declared output of a selected producer. Start with
         consumers of that output, or all hard dependents for a readiness gate.
         Continue along hard edges without changing deployment selection.
-45. [ ] Resolve each logout hop's upstream for its named ingress client. Use the
+45. [x] Resolve each logout hop's upstream for its named ingress client. Use the
         existing registry admission and placement rules without changing public
         redirects, request handling or default upstreams.
+46. [ ] Project private AI service API URLs for a named registry client. Use the
+        admitted HTTP listener for the port, base URL and OpenAI-compatible URL.
+        Keep the existing projection for callers without a client.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -226,10 +229,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       whole-site access. A private listener required a connect grant and an
       endpoint. Only the dependency reached v1; SSH settings stayed intact.
 - [x] Offline service-client, extraction and component-boundary evaluation and
-      Nix lint passed. Website, HTTP and stream clients used admitted upstreams
-      without changing policy or transport. The legacy stream lookup worked
-      without the HTTP lookup. Denied clients and competing upstreams failed. No
-      build or live traffic.
+      Nix lint passed. Website, HTTP and stream clients used admitted upstreams.
+      A logout hop kept its public redirect with a co-located Podman upstream.
+      Denied clients and competing upstreams failed. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave
