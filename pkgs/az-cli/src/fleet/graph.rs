@@ -301,6 +301,8 @@ struct Details<'a> {
     wave_set_by: BTreeMap<&'a str, &'static str>,
     #[serde(skip_serializing_if = "BTreeSet::is_empty")]
     check_only: BTreeSet<&'a str>,
+    #[serde(skip_serializing_if = "BTreeSet::is_empty")]
+    required_by_roots: BTreeSet<&'a str>,
     #[serde(flatten)]
     names: BTreeMap<&'static str, &'a str>,
     #[serde(flatten)]

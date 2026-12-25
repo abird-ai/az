@@ -54,8 +54,9 @@
   follow those links to collect each selected root's own and inherited blocking
   hosts in `blocked_roots`. Separately, `root_changes` traces generation
   differences by passing selected roots back through all hard edges in reverse
-  graph order. Root `details.check_only` uses the same traversal to collect
-  imported targets under the combined selection. Neither changes admission.
+  graph order. In one such pass, details collect imported prerequisites per root
+  (`check_only`) and the other selected roots that need each target
+  (`required_by_roots`). Neither changes admission.
 - [Local execution](../../pkgs/az-cli/src/fleet/graph/execution.rs) rechecks
   hard ancestors in graph order before use and before committing a change. A
   driver error preserves earlier outcomes and traces known blockers through hard

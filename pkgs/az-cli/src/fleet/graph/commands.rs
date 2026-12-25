@@ -275,19 +275,18 @@ impl Execution {
 impl<'a> Graph<'a> {
     fn add_details(&mut self, spec: &'a DeploymentSpec) -> Result<()> {
         let mut check_only = DependencyLinks::new();
-        if self
-            .targets
-            .iter()
-            .any(|node| node.authority == Authority::Imported)
-        {
-            self.visit_with_roots(spec, |node, roots| {
-                if node.authority == Authority::Imported {
-                    for root in roots {
-                        check_only.entry(root).or_default().insert(node.id);
-                    }
+        let mut required_by_roots = DependencyLinks::new();
+        self.visit_with_roots(spec, |node, mut roots| {
+            if node.authority == Authority::Imported {
+                for &root in &roots {
+                    check_only.entry(root).or_default().insert(node.id);
                 }
-            });
-        }
+            }
+            roots.remove(node.id);
+            if !roots.is_empty() {
+                required_by_roots.insert(node.id, roots);
+            }
+        });
         let mut waves = BTreeMap::new();
         for node in &mut self.targets {
             let target = &spec.targets[node.id];
@@ -312,6 +311,7 @@ impl<'a> Graph<'a> {
                 wave: node.wave,
                 wave_set_by,
                 check_only: check_only.remove(node.id).unwrap_or_default(),
+                required_by_roots: required_by_roots.remove(node.id).unwrap_or_default(),
                 names: BTreeMap::new(),
                 selectors: target.selectors(node.id),
                 declared_outputs: &target.outputs,
@@ -685,6 +685,9 @@ fn print_graph(graph: Graph<'_>) {
             for id in details.check_only {
                 println!("  check-only prerequisite: {id}");
             }
+            for id in details.required_by_roots {
+                println!("  required by root: {id}");
+            }
             for (key, value) in details.names {
                 println!("  {key}: {value}");
             }
@@ -865,8 +868,13 @@ mod tests {
             unreachable!()
         };
         let roots = spec.all_stack_roots().unwrap();
-        let graph = spec.graph(&roots, None, &[]).unwrap();
+        let mut graph = spec.graph(&roots, None, &[]).unwrap();
         assert_eq!(graph.targets.len(), 3);
+        graph.add_details(&spec).unwrap();
+        assert_eq!(
+            json!(graph.targets[1])["details"]["required_by_roots"],
+            json!(["production/www"])
+        );
         let reason = graph.why(&spec, &id, [].into()).unwrap();
         assert_eq!(
             json!(reason.roots),
@@ -949,7 +957,10 @@ mod tests {
         assert!(graph.inspection_only);
         assert_eq!(
             nodes[0]["details"],
-            json!({"wave": 1, "engine": "tofu", "workspace": "default"})
+            json!({
+                "wave": 1, "engine": "tofu", "workspace": "default",
+                "required_by_roots": ["production/worker", "production/www"]
+            })
         );
         assert_eq!(
             nodes[1]["details"],
@@ -963,6 +974,7 @@ mod tests {
             nodes[2]["details"],
             json!({
                 "wave": 2, "wave_set_by": {"platform/dns": "hard", "production/docs": "after"},
+                "required_by_roots": ["production/www"],
                 "engine": "terraform", "workspace": "prod", "provider": "edge",
                 "resources": ["platform/gateway"],
                 "declared_outputs": {"address": "string", "ready": "bool"},

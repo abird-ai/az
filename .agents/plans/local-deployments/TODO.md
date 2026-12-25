@@ -504,9 +504,12 @@ implementation. Continue with the next unblocked change.
 154. [x] Inspect all stacks' declared roots together in `graph` and its traces.
          Keep project defaults, unselected targets and execution grants out of
          this explicit selection.
-155. [ ] Show which selected roots need each prerequisite in graph and flake
+155. [x] Show which selected roots need each prerequisite in graph and flake
          plan details. Follow hard dependencies across stacks, not ordering
          edges. Keep this separate from the full downstream impact trace.
+156. [ ] Export the selected graph as Graphviz DOT for dependency review.
+         Distinguish roots, imports, hard dependencies and ordering-only links
+         without exporting connection values or invoking a renderer.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -543,18 +546,18 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       wave setters (`hard` vs `after`), not earlier prerequisites. Cycle reports
       excluded blocked consumers. Both traces combined address reads and
       readiness gates without conflating them. Impact preserved the combined
-      view across overlapping roots. Root details listed transitive imports but
-      excluded ordering-only links and independently selected targets. Nix-only
-      previews kept host references unresolved and rejected NixOS exports. Saved
-      status attributed a database change and local profile drift to the web
-      root without blocking it or including an ordering-only root. Cold plans
-      and stopped runs traced blockers through dependencies, not ordering or
-      unrelated skipped work. Synthetic Nix evaluation accepted default and
-      named outputs but rejected foreign or switched paths. Provider selection
-      included unbound targets across stacks and rejected unknown labels and
-      grants. All-stack inspection traced a shared prerequisite to both roots
-      and rejected an empty union despite project defaults. No package build,
-      CLI or provider invocation.
+      view across overlapping roots. Details attributed shared prerequisites to
+      both roots and listed imports separately. Neither followed ordering links
+      or counted a root as its own prerequisite. Nix-only previews kept host
+      references unresolved and rejected NixOS exports. Saved status attributed
+      a database change and local profile drift to the web root without blocking
+      it or including an ordering-only root. Cold plans and stopped runs traced
+      blockers through dependencies, not ordering or unrelated skipped work.
+      Synthetic Nix evaluation accepted default and named outputs but rejected
+      foreign or switched paths. Provider selection included unbound targets
+      across stacks and rejected unknown labels and grants. All-stack inspection
+      traced a shared prerequisite to both roots and rejected an empty union
+      despite project defaults. No package build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
       matching bucket grant requirement preserved the graph; either a different
       identity or policy failed. Routing and DNS rejected mismatched grants

@@ -585,6 +585,11 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   `hard` (an input or `requires`) or `after` (ordering only). A hard dependency
   takes precedence if both apply. Earlier prerequisites don't set the wave. The
   map is omitted for wave 1.
+- `details.required_by_roots` lists the selected roots that need this target
+  through inputs or `requires`, directly or transitively. Here both DNS and the
+  bundle list `production/site`. A root can serve another root but never lists
+  itself. Ordering alone doesn't count. Empty lists are omitted. Use `--impact`
+  to look beyond the selection.
 - On each selected root, `details.check_only` lists its direct and transitive
   check-only prerequisites, excluding `after`. Here `production/site` lists
   `platform/dns`. Select DNS independently too and the list disappears: DNS is
@@ -720,17 +725,18 @@ With the inventory above, both commands list `db` before `web`. Only
 `plan --flake DIR` uses this metadata-only planner. Without either explicit
 source, `plan` still uses the managed host workflow and can contact hosts.
 
-- Use the same selections as `graph` or one exact `--host` from a host
-  inventory. The same `--inventory` choices apply. By default, select only NixOS
-  systems and Nix packages with no unresolved inputs.
+- Use project roots, one stack, target IDs, binding selectors or one exact
+  `--host` from a host inventory. The same `--inventory` choices apply as for
+  `graph`. By default, select only NixOS systems and Nix packages with no
+  unresolved inputs.
 - For a [mixed flake](../../README.md#put-it-all-in-one-flake), use
   `az fleet plan --flake . --stack production --nix-only`. JSON sets
   `result.nix_only` to `true`. Terraform targets stay in order with
   `unplanned: true`; their inputs and any NixOS `connection.host` references
   remain unresolved. In both modes, NixOS targets cannot declare outputs or
   accept inputs other than `connection.host`. Package inputs must be pinned.
-- Add `--details` to see the same check-only prerequisites, waves, selectors and
-  declarations as `graph --details` alongside the desired Nix paths. For
+- Add `--details` to see which roots need each target, check-only prerequisites,
+  waves, selectors and declarations alongside the desired Nix paths. For
   example, `az fleet plan --flake . --stack production --nix-only --details`
   shows the workspace and readiness requirement of each unplanned Terraform root
   without querying it. You can combine `--details` with `--status-file`.
