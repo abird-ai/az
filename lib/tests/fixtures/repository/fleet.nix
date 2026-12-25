@@ -66,9 +66,15 @@ ab.repo.config {
           allowedServices = ["edge"];
         };
         edge.edge = {};
-        store.garage.ports.s3 = {
-          port = 3900;
-          allowedServices = ["backup"];
+        store = {
+          garage.ports.s3 = {
+            port = 3900;
+            allowedServices = ["backup"];
+          };
+          postgres.ports.sql = {
+            port = 5432;
+            allowedServices = ["manual" "backup"];
+          };
         };
       };
       domains = {};

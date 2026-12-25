@@ -2,7 +2,7 @@
   lib,
   credential,
 }: let
-  compile = import ../policy.nix {inherit lib;};
+  inherit (import ../. {pkgs = {inherit lib;};}) compile;
   registry = {
     services.local = {};
     endpointForService = _: {address = "127.0.0.1";};

@@ -129,10 +129,14 @@ implementation. Continue with the next unblocked change.
 29. [x] Let a gateway require a named whole-site access policy before binding a
         website origin. A protected mount on a public site must not satisfy that
         requirement. Keep route grants separate from user access.
-30. [ ] Resolve a PostgreSQL client connection from a managed allocation and the
+30. [x] Resolve a PostgreSQL client connection from a managed allocation and the
         caller's permitted service endpoint. Require explicit database, role and
         source service admission. Keep credentials and live database access out
         of deployment inspection.
+31. [ ] Bind a host-backed PostgreSQL database to an application host in the
+        existing deployment graph. Reuse the admitted client settings and
+        require an explicit connection grant. Keep the graph inspection-only,
+        without introducing a runtime input or changing SQL policy.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -159,6 +163,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
+- [x] PostgreSQL compiler and deployment binding assertions passed in offline
+      Nix evaluation, with formatting and lint. A co-located client without SQL
+      admission and an admitted client without listener access were both
+      refused. No build or live database access.
 - [x] Offline graph and inventory tests, CLI Clippy and workspace rustfmt
       passed. The same in-memory graph covered downstream impact and partial
       reports: an unconfirmed change blocked a typed consumer transitively;

@@ -163,9 +163,28 @@ in
       globals = globals;
       rendered = rendered;
     } {
-      databases = normalized;
-      inherit roles managedRoles managedDatabases;
-      globalConnections = globals;
-      hba = lib.concatStringsSep "\n" (lib.concatMap (r: r.hba) rendered ++ deny);
-      ident = lib.concatStringsSep "\n" (lib.unique (lib.concatMap (r: r.ident) rendered));
+      policy = {
+        databases = normalized;
+        inherit roles managedRoles managedDatabases;
+        globalConnections = globals;
+        hba = lib.concatStringsSep "\n" (lib.concatMap (r: r.hba) rendered ++ deny);
+        ident = lib.concatStringsSep "\n" (lib.unique (lib.concatMap (r: r.ident) rendered));
+      };
+
+      # HBA collapses co-located services to one address. Check the declared
+      # caller before resolving its separate network admission.
+      clientForService = {
+        client,
+        service,
+        portName,
+        database,
+        role,
+      }: let
+        endpoint = registry.clientEndpointForService {inherit client service portName;};
+      in
+        assert require (active ? ${database}.connections.${role} && builtins.elem client databases.${database}.connections.${role}.from.services) "${client} has no managed connection to ${database} as ${role}";
+          builtins.seq endpoint {
+            inherit database role;
+            inherit (endpoint) host port;
+          };
     }

@@ -162,6 +162,10 @@ checkout, not AZ.
   resolves a permitted service endpoint and bucket grant per client. A
   host-backed bucket adds a prerequisite, not a runtime input. Client settings
   stay outside v1; the application supplies credentials and restore checks.
+- [PostgreSQL allocations](../../lib/services/postgres/README.md#resolve-a-client-connection)
+  check the named service against both the active database role and registry
+  listener. Address-based HBA rules do not identify the application. Keep server
+  policy and credentials out of client settings.
 - [Address bindings](../../lib/repo/deployment.nix) project a granted
   `host-address` to the existing v1 `connection.host`. Switching a machine
   provider need not change the consuming NixOS identity. This is the only

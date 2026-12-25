@@ -277,7 +277,7 @@
   rejectsWorker = fields: rejects (override {worker = pkgs.lib.recursiveUpdate (worker "compute") fields;}) machines;
   # Host publication is a hard dependency, not an invented Terraform output.
   domain = config.stacks.production.publicDomains.site;
-  websites = (ab.forPkgs {inherit pkgs;}).services.websites;
+  inherit ((ab.forPkgs {inherit pkgs;}).services) websites postgres;
   hosted =
     (pkgs.lib.evalModules {
       modules = [
@@ -407,6 +407,26 @@
     };
   archived = fold (backup ["list" "get" "put" "delete"]) platform;
   archive = archived.deploymentBindings."production/proxy".archive.s3;
+  # Manual and backup share an address; edge has SQL but not listener admission.
+  reporting = postgres.allocate {
+    registry = config.stacks.production.serviceRegistry;
+    declarations = [
+      {
+        databases.reporting = {
+          owner = "report_owner";
+          connections.reader.from.services = ["manual" "edge"];
+        };
+      }
+    ];
+  };
+  reader = client:
+    reporting.clientForService {
+      inherit client;
+      service = "postgres";
+      portName = "sql";
+      database = "reporting";
+      role = "reader";
+    };
   # A tool registration grants only the operation explicitly selected.
   tools = operation:
     (override {
@@ -563,6 +583,15 @@ in
   == "s3:http://10.10.1.40:3900/controller-backups/controller-prod";
   assert archived.deployment.stacks.production.targets.proxy.connection == proxy.connection;
   assert rejects (backup ["list" "get" "put"]) platform;
+  assert reader "manual"
+  == {
+    host = "10.10.1.40";
+    port = 5432;
+    database = "reporting";
+    role = "reader";
+  };
+  assert !(builtins.tryEval (reader "backup")).success;
+  assert !(builtins.tryEval (reader "edge")).success;
     pkgs.runCommand "deployment-bindings" {nativeBuildInputs = [cli pkgs.jq];} ''
       set -euo pipefail
       graph() { az --json fleet graph --manifest ${manifestFor graph} "$@"; }

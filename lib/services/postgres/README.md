@@ -34,6 +34,35 @@ replication or RLS-bypass rights. The allocator refuses role membership drift. A
 database owner can administer and drop its own database; use an independent
 NOLOGIN owner plus allocated schemas when that authority is undesirable.
 
+## Resolve a client connection
+
+Use `allocate` with the same arguments as `compile` when applications also need
+connection settings. For the reporting database above:
+
+```nix
+let
+  allocation = ab.services.postgres.allocate {
+    declarations = [ (import ./databases.nix) ];
+    registry = serviceRegistry;
+  };
+in
+  allocation.clientForService {
+    client = "grafana";
+    service = "postgres";
+    portName = "sql";
+    database = "reporting";
+    role = "report_reader";
+  }
+```
+
+The result contains only `host`, `port`, `database` and `role`. The provisioned
+database must admit that role from the named client, and the server's named port
+must allow the same client. A shared address is not enough. This checks
+declarations, not live access. Supply TLS and credentials separately.
+
+Keep `allocation.policy` with the cluster administrator. It is the same server
+policy returned by `compile`, suitable for `mkReconciler`.
+
 ## Authentication
 
 All generated network rules require TLS. `auth.method` defaults to `cert`; the
