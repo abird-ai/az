@@ -112,6 +112,26 @@ mount must select that policy via route or whole-site `access.policy`. This does
 not select a policy for you, publish a route or grant application roles. A
 private API needs no identity installation until mounted.
 
+For an API on another host, pass its published HTTP record through
+`websites.backendForClient` in the `websites.module` or `websites.resolve`
+arguments:
+
+```nix
+httpServices.search.http = websites.backendForClient {
+  inherit serviceRegistry;
+  client = "proxy";
+  service = "search";
+  portName = "http";
+  backend = owner.connections.http.search.http;
+};
+```
+
+Set `sites.docs.routes."/search".service = "search";` on the website. The
+registry must admit `proxy` on `search.http`. Only `upstreams` changes; the
+owner's origin, access policy, TLS and resolver settings still apply. The owner
+must already provide a reachable listener. This doesn't expose a loopback
+service or open a firewall.
+
 For gateway planning, read `publishedSites.<site>` from the module or resolver.
 The record contains `origin`, the whole-site `policy` and `routes` keyed by
 mount path. Each route has a `match` (`exact` or `prefix`) and its effective

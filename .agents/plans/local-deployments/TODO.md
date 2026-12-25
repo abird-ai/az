@@ -160,9 +160,13 @@ implementation. Continue with the next unblocked change.
 38. [x] Let nginx HTTP proxies and routes resolve the upstream visible to a
         named client through the service registry. Respect listener admission
         and placement. Keep existing defaults for callers that don't opt in.
-39. [ ] Mount an owner-published HTTP backend from another placement using the
+39. [x] Mount an owner-published HTTP backend from another placement using the
         website client's admitted registry endpoint. Preserve the application's
         origin, policy and transport options without copying a local address.
+40. [ ] Let a website host declare its private service listener dependency in
+        the inspection graph. Require an explicit connect grant, retain the
+        caller's endpoint outside v1 and select the service host as a
+        prerequisite.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -204,10 +208,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       passed. A gateway accepted an inherited mount policy and rejected missing,
       public and differently matched mounts. A protected mount did not satisfy
       whole-site access. The v1 graph stayed unchanged.
-- [x] Offline service-client evaluation and Nix lint passed. The nginx composer
-      selected remote and co-located upstreams without changing the listener or
-      TLS name. Denied clients and upstream overrides failed. No build or live
-      traffic.
+- [x] Offline service-client, extraction and component-boundary evaluation and
+      Nix lint passed. Website and nginx clients used admitted upstreams without
+      changing the published policy or transport. Denied clients and competing
+      nginx upstreams failed. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

@@ -2,7 +2,8 @@
   ab,
   pkgs,
 }: let
-  inherit ((ab.forPkgs {inherit pkgs;}).services.nginx) ingressComposerFor;
+  inherit ((ab.forPkgs {inherit pkgs;}).services) nginx websites;
+  inherit (nginx) ingressComposerFor;
   fixtureArgs = {
     endpointGroups = {
       live = {
@@ -78,6 +79,22 @@
         path = "/inbox";
       }
       // overrides);
+  published = {
+    upstreams = ["127.0.0.1:8443"];
+    origin = "https://${webmail.hostName}";
+    requiredPolicy = "staff";
+    upstreamProtocol = "https";
+    upstreamTlsName = webmail.hostName;
+    resolver = "127.0.0.53";
+  };
+  backend = client:
+    websites.backendForClient {
+      inherit client;
+      serviceRegistry = base;
+      service = webmail.serviceName;
+      portName = webmail.upstreamPortName;
+      backend = published;
+    };
   differentAddress = fixture {roleHosts = fixtureArgs.roleHosts // {client = "server";};};
   differentProject = fixture {
     roleHosts = fixtureArgs.roleHosts // {client = "server";};
@@ -138,6 +155,8 @@ in
   assert (route {client = null;}).upstreams == proxy.upstreams;
   assert fails (route {client = "denied";});
   assert fails (route {extra.upstreams = ["other:8443"];});
+  assert backend "app" == published // {inherit (proxy) upstreams;};
+  assert fails (backend "denied");
   assert (endpoint differentAddress "app").host == "10.10.30.60";
   assert cidrs differentAddress == ["10.10.30.62/32"];
   assert (endpoint differentProject "app").host == "10.10.30.60";

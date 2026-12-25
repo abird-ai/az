@@ -64,27 +64,24 @@
         inherit clientMaxBodySize;
       };
 
+    backendForClient = import ../support/backend-for-client.nix;
     # Resolve after all overrides so none can replace an admitted endpoint.
     withServiceUpstreams = {
       client,
       serviceName,
       upstreamPortName,
-    }: config: let
-      endpoint = registry.clientEndpointForService {
-        inherit client;
-        service = serviceName;
-        portName = upstreamPortName;
-      };
-      host =
-        if lib.hasInfix ":" endpoint.host
-        then "[${endpoint.host}]"
-        else endpoint.host;
-    in
+    }: config:
       if client == null
       then {upstreams = registry.upstreamsForService serviceName upstreamPortName;} // config
       else if config ? upstreams
       then throw "Cannot override upstreams with a named client for ${serviceName}.${upstreamPortName}"
-      else builtins.seq endpoint (config // {upstreams = ["${host}:${toString endpoint.port}"];});
+      else
+        backendForClient {
+          inherit serviceRegistry client;
+          service = serviceName;
+          portName = upstreamPortName;
+          backend = config;
+        };
 
     mkServiceProxy = args @ {
       serviceName,
