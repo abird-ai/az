@@ -264,10 +264,11 @@ checkout, not AZ.
 - [nginx HTTP and stream proxies](../../lib/services/nginx/ingress-composer.nix)
   and `websites.backendForClient` use the same
   [registry lookup](../../lib/services/support/backend-for-client.nix). The
-  composer rejects competing upstreams. `withEdgeAuthClient` selects one
-  admitted `oauth2-proxy.http` endpoint for auth subrequests and callbacks,
-  independently of application admission. Logout hops use the same HTTP route
-  lookup without changing public redirects. The composer's `binding` and
+  composer rejects competing upstreams. `withEdgeAuthClient` selects the
+  registry's `oauth2-proxy.http` endpoint; `withEdgeAuthBinding` selects a
+  private listener instead. Auth subrequests and callbacks share that endpoint
+  independently of application admission. Each logout hop chooses its own HTTP
+  upstream without changing public redirects. The composer's `binding` and
   `websites.backendForBinding` use the NixOS target's resolved
   [private listener](../../README.md#bind-a-private-service-listener) instead of
   repeating registry selection. Both require `connect`, not `route`. A binding

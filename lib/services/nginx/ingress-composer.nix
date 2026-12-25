@@ -4,6 +4,7 @@ rec {
     rateLimitProfiles,
     serviceRegistry,
     edgeAuthClient ? null,
+    edgeAuthBinding ? null,
     oauth2ProxyListenPort ? serviceRegistry.portFor "oauth2-proxy" "http",
   }: let
     registry = serviceRegistry;
@@ -49,8 +50,16 @@ rec {
           };
       };
 
+    inherit (import ../support/backend-for-client.nix) backendForBinding backendForClient endpointForBinding;
+    hostPort = import ../support/host-port.nix;
+    edgeAuthEndpoint =
+      if options ? edgeAuthBinding
+      then endpointForBinding edgeAuthBinding
+      else null;
     edgeAuthUpstream =
-      if edgeAuthClient == null
+      if edgeAuthEndpoint != null
+      then hostPort edgeAuthEndpoint
+      else if edgeAuthClient == null
       then "host.containers.internal:${toString oauth2ProxyListenPort}"
       else
         registry.upstreamForClient {
@@ -59,10 +68,9 @@ rec {
           portName = "http";
         };
     checkEdgeOverride = field: args:
-      edgeAuthClient
-      == null
+      (edgeAuthClient == null && edgeAuthEndpoint == null)
       || !(args ? ${field} || args ? extra.${field} || args ? timeout.${field})
-      || throw "Cannot override ${field} with a named edge authentication client";
+      || throw "Cannot override ${field} with an edge authentication client or binding";
 
     mkEdgeAuth = clientMaxBodySize:
       {
@@ -80,7 +88,6 @@ rec {
         inherit clientMaxBodySize;
       };
 
-    inherit (import ../support/backend-for-client.nix) backendForBinding backendForClient;
     # Resolve after all overrides so none can replace an admitted endpoint.
     withServiceUpstreams = {
       args,
@@ -304,6 +311,7 @@ rec {
       portName ? "http",
       upstreamPortName ? portName,
       serverName ? registry.domainFor hostGroup,
+      binding ? null,
       client ? null,
       upstreams ? null,
       upstreamMethod ? "GET",
@@ -320,7 +328,6 @@ rec {
             hostGroup
             path
             portName
-            upstreamPortName
             serverName
             client
             rateLimit
@@ -351,7 +358,7 @@ rec {
             // optional (requestHeaders != []) {inherit requestHeaders;}
             // extra;
         }
-        // optional (args ? upstreams) {inherit upstreams;});
+        // builtins.intersectAttrs {inherit binding upstreamPortName upstreams;} args);
 
     logoutHopUrl = hop:
       mkLogoutUrl {
@@ -404,30 +411,32 @@ rec {
       };
       stream.proxies = streamProxies;
     };
-  in {
-    inherit
-      concatServiceAttr
-      mergeServiceAttr
-      mkIngressModel
-      mkCspServiceProxy
-      mkEdgeAuth
-      mkEdgeProtectedProxy
-      mkEdgeProtectedRoute
-      mkHttpsServiceProxy
-      mkHttpsServiceRoute
-      mkLogoutChainRoute
-      mkLogoutChainRoutes
-      mkLogoutUrl
-      mkOauth2SignOutUrl
-      mkOauth2ProxyRoute
-      mkServiceProxy
-      mkServiceRoute
-      mkTcpServiceProxy
-      mkUdpServiceProxy
-      ;
-    inherit logoutPath urlEncode;
-    withEdgeAuthClient = client:
-      assert builtins.isString client && client != "";
-        mkIngressComposer (options // {edgeAuthClient = client;});
-  };
+  in
+    assert edgeAuthEndpoint == null || edgeAuthClient == null || throw "Choose either an edge authentication client or a listener binding"; {
+      inherit
+        concatServiceAttr
+        mergeServiceAttr
+        mkIngressModel
+        mkCspServiceProxy
+        mkEdgeAuth
+        mkEdgeProtectedProxy
+        mkEdgeProtectedRoute
+        mkHttpsServiceProxy
+        mkHttpsServiceRoute
+        mkLogoutChainRoute
+        mkLogoutChainRoutes
+        mkLogoutUrl
+        mkOauth2SignOutUrl
+        mkOauth2ProxyRoute
+        mkServiceProxy
+        mkServiceRoute
+        mkTcpServiceProxy
+        mkUdpServiceProxy
+        ;
+      inherit logoutPath urlEncode;
+      withEdgeAuthBinding = binding: mkIngressComposer (options // {edgeAuthBinding = binding;});
+      withEdgeAuthClient = client:
+        assert builtins.isString client && client != "";
+          mkIngressComposer (options // {edgeAuthClient = client;});
+    };
 }

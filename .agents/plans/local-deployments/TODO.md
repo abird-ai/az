@@ -405,9 +405,12 @@ implementation. Continue with the next unblocked change.
 121. [x] Show which projected Incus guests each concrete fabric grant covers.
          Match both role and subnet selectors, including reserved endpoints,
          without treating a grant as a verified route.
-122. [ ] Let nginx use a resolved private listener for edge auth requests and
+122. [x] Let nginx use a resolved private listener for edge auth requests and
          OAuth2 callbacks. Allow each logout hop to bind its own upstream. Keep
          application admission and public redirects independent.
+123. [ ] Show which prerequisites hold up selected roots in local cold plans and
+         stopped runs. Trace waiting links to the original outcomes, not
+         ordering edges or work skipped only because execution stopped.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -488,24 +491,25 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       and component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. HTTPS and TCP proxies used the
       same bound IPv6 listener. HTTPS kept its public port and TLS name and
-      rejected competing upstreams and a route grant. Logout kept its public
-      redirect. Registry and AI clients used the Podman host or bracketed IPv6.
-      Instance proxies and routes both bracketed the IPv6 default host. Edge
-      auth and callbacks shared an admitted IPv6 endpoint and rejected
-      overrides. A denied caller could obtain neither a private URL nor a source
-      CIDR. Single-caller lookups matched Podman and IPv6 sources. Shared
-      listener grants resolved distinct Podman and native endpoints and rejected
-      denied clients and endpoint overrides. Access to the default listener did
-      not authorize the GPU port, device or model IDs. A bound listener produced
-      native and OpenAI HTTPS URLs over IPv6 without a registry. A route grant
-      failed even on a model ID lookup. Device and model groups kept HTTPS over
-      IPv6 and endpoint order. Catalog selection used the named listener's HTTPS
-      URL and admitted model alias. Consumers kept `/prefix/` natively and
-      derived `/prefix/v1` for OpenAI. Mixed host and Podman sources split by
-      family; IPv4-only lookup rejected the mix. Ingress declarations kept
-      application and OAuth callers separate. They rejected denied listeners,
-      role overrides, unused auth callers and callback routes with an
-      application client. No build or live traffic.
+      rejected competing upstreams and a route grant. A bound logout hop kept
+      its public redirect. Registry and AI clients used the Podman host or
+      bracketed IPv6. Instance proxies and routes both bracketed the IPv6
+      default host. Offline binding evaluation passed: auth requests and
+      callbacks shared the selected IPv6 listener independently of the IPv4
+      application and rejected overrides. A denied caller could obtain neither a
+      private URL nor a source CIDR. Single-caller lookups matched Podman and
+      IPv6 sources. Shared listener grants resolved distinct Podman and native
+      endpoints and rejected denied clients and endpoint overrides. Access to
+      the default listener did not authorize the GPU port, device or model IDs.
+      A bound listener produced native and OpenAI HTTPS URLs over IPv6 without a
+      registry. A route grant failed even on a model ID lookup. Device and model
+      groups kept HTTPS over IPv6 and endpoint order. Catalog selection used the
+      named listener's HTTPS URL and admitted model alias. Consumers kept
+      `/prefix/` natively and derived `/prefix/v1` for OpenAI. Mixed host and
+      Podman sources split by family; IPv4-only lookup rejected the mix. Ingress
+      declarations kept application and OAuth callers separate. They rejected
+      denied listeners, role overrides, unused auth callers and callback routes
+      with an application client. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

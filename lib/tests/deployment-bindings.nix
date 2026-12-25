@@ -473,6 +473,29 @@
         serverNames = [domain.name];
       }
       // overrides);
+  boundAuth = composer.withEdgeAuthBinding listener.binding;
+  callback = {
+    inherit (listener) serviceName portName;
+    hostGroup = "site";
+    serverName = domain.name;
+    path = "/oauth2";
+  };
+  protectedRoute = boundAuth.mkEdgeProtectedRoute (callback
+    // {
+      path = "/";
+      binding = private.deploymentBindings."production/edge".manual;
+    });
+  logout = composer.mkLogoutChainRoutes {
+    finalUrl = manual.origin;
+    hops = [
+      (listener
+        // {
+          name = "manual";
+          hostGroup = "site";
+          upstreamPath = "/sign-out";
+        })
+    ];
+  };
   boundApi = binding:
     (ab.services.ai.projection.mkServiceApis {
       services.gpu = {
@@ -828,6 +851,12 @@ in
   assert (boundProxy {}).upstreams == ["[fd42::20]:8443"] && (boundProxy {}).port == 8081;
   assert (boundProxy {}).upstreamTlsName == domain.name;
   assert (composer.mkTcpServiceProxy listener).upstreams == (boundProxy {}).upstreams;
+  assert protectedRoute.upstreams == ["10.10.1.20:8443"] && protectedRoute.authRequest.upstream == "[fd42::20]:8443";
+  assert (boundAuth.mkOauth2ProxyRoute callback).upstreams == [protectedRoute.authRequest.upstream];
+  assert !(builtins.tryEval (composer.withEdgeAuthBinding routed.deploymentBindings."production/edge".site)).success;
+  assert !(builtins.tryEval (boundAuth.withEdgeAuthClient "edge")).success;
+  assert !(builtins.tryEval (boundAuth.mkOauth2ProxyRoute (callback // {extra.upstreams = ["other:4180"];}))).success;
+  assert logout.manual.upstreams == (boundProxy {}).upstreams && (builtins.head logout.manual.proxyRedirects).to == manual.origin;
   assert boundApi listener.binding
   == {
     port = 8443;
