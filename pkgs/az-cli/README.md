@@ -368,9 +368,11 @@ transaction and activation job. They may therefore be intermixed at every
 boundary: a deployment adopts a job already completed by the controller, and the
 controller adopts the identical job already completed during deploy. A reviewed
 Nix deployment is authorized by repository provenance. Dynamic manager
-activation must first retain the matching brokered receipt. Both remain bounded
-by the exact projection, hold epoch, local resource allowlist, and unrelated
-holds.
+activation must first retain the matching brokered receipt. For preparation and
+rollback, a successful service status job proves a stopped writer only if the
+job explicitly required `inactive`. A status query without that requirement is
+for inspection only. Both activation paths remain bounded by the exact
+projection, hold epoch, local resource allowlist, and unrelated holds.
 
 Run activates and verifies the target before applying the allowlisted route
 profile. Manager-brokered rollback from an activated target holds the target,

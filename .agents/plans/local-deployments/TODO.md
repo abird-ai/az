@@ -89,9 +89,12 @@ implementation. Continue with the next unblocked change.
 16. [x] Preflight the broker operations in the transaction's actual step plan.
         Match copy versus verification, direction, producing resource and root
         mapping. Do not require a broker for rollback without a transfer.
-17. [ ] Require retained stopped-writer evidence to prove the requested inactive
+17. [x] Require retained stopped-writer evidence to prove the requested inactive
         state. A successful status job with no expectation or an active
         expectation must not authorize activation.
+18. [ ] Distinguish absent repository activation from unreadable or in-flight
+        evidence when reconciling a prior cutover before rollback. Do not let
+        one missing job hide another target that may have started.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -118,6 +121,12 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
+- [x] Retained stops: 39 focused offline tests passed. With the same successful
+      job and inactive result, missing, any, active and unknown expectations
+      blocked rollback evidence. An inactive expectation produced a valid
+      rollback receipt. CLI Clippy lost its incremental cache mid-run, then
+      passed without incremental caching. Workspace rustfmt passed. No live
+      agents.
 - [x] Broker preflight: 35 focused offline tests, CLI Clippy and workspace
       rustfmt passed. Reverse copy and verification used the target alias,
       swapped roots and one pin check per peer. Verify requested no copy.

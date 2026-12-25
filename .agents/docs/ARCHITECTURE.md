@@ -62,6 +62,10 @@
   submission, retry, polling and activation adoption before accepting progress
   or completion. Recovery can inspect an older policy by retained job and
   transaction IDs.
+- [Activation receipts](../../pkgs/az-cli/src/projection.rs) use retained jobs.
+  For a service stop assertion, require a successful status job with
+  `expected_state: inactive` before hashing its evidence. Incus uses the typed
+  stopped-instance request instead.
 - [Reviewed retries](../../pkgs/az-cli/src/main.rs) bind the retained projection
   digest and the next pending action. Validate the frozen command and all
   [child journals](../../pkgs/az-cli/src/workflow_runtime.rs) before allocating

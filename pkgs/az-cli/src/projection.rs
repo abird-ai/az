@@ -1805,6 +1805,62 @@ mod tests {
             Some("move-zulip--item-001")
         );
 
+        // Even a successful check reporting inactive must have required it.
+        let temp = tempfile::tempdir().unwrap();
+        let record = crate::workflow_runtime::TransactionRecord::new(
+            spec(),
+            temp.path().join("config.json"),
+        )
+        .unwrap();
+        let child = &record.items["item-001"];
+        let mut inventory = config();
+        let target = inventory.hosts.get_mut("target").unwrap();
+        target.local = true;
+        target.agent_program = temp.path().join("agent");
+        crate::test_support::write_executable(
+            &target.agent_program,
+            "#!/bin/sh\n[ \"$2 $3\" = 'job show' ] || exit 2\ncat \"$0.$5\"\n",
+        )
+        .unwrap();
+        let mut adapter = crate::agent_adapter::NativeAdapter::from_config(inventory);
+        adapter.bind_projection(prepared_rollback.clone()).unwrap();
+        let endpoint = &prepared_rollback.resources[1].endpoint;
+        let reply = |step, kind: &str, state: Option<&str>| {
+            let id = crate::deterministic_job_id(child, crate::Action::Rollback, step);
+            let mut spec = json!({
+                "job_id": id, "transaction_id": child.id, "resource": endpoint.resource,
+                "projection": prepared_rollback.job_binding(endpoint.hold_epoch.clone()),
+                "operation": {"kind": kind},
+            });
+            if let Some(state) = state {
+                spec["expected_state"] = json!(state);
+            }
+            let response = json!({"ok":true, "result":{
+                "status":"succeeded", "spec":spec, "result":{"all_inactive":true}
+            }});
+            std::fs::write(
+                temp.path().join(format!("agent.{id}")),
+                response.to_string(),
+            )
+            .unwrap();
+        };
+        reply("hold-target", "hold", Some("any"));
+        for state in [None, Some("any"), Some("active"), Some("unknown")] {
+            reply("assert-target-stopped", "status", state);
+            let error = adapter.retained_rollback_evidence(&record).unwrap_err();
+            assert!(
+                error
+                    .to_string()
+                    .contains("did not require inactive services")
+            );
+        }
+        reply("assert-target-stopped", "status", Some("inactive"));
+        let evidence = adapter.retained_rollback_evidence(&record).unwrap();
+        MoveProjector::derive_rollback_receipt(&prepared_rollback, &evidence)
+            .unwrap()
+            .validate_for(&prepared_rollback)
+            .unwrap();
+
         let cutover = MoveProjector::derive(
             &spec(),
             &config(),

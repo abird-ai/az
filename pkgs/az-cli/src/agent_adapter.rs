@@ -3619,6 +3619,9 @@ impl<'a> WorkflowItemAdapter<'a> {
         if spec.pointer("/operation/kind").and_then(Value::as_str) != Some(expected_kind) {
             bail!("retained prepare job {job_id:?} has mismatched operation");
         }
+        if expected_kind == "status" && spec["expected_state"] != STOPPED_WRITER_STATE {
+            bail!("retained job {job_id:?} for {operation} did not require inactive services");
+        }
         if let Some((direction, _)) = broker {
             let transfer = self.native.move_transfer(transaction, direction)?;
             let source = serde_json::to_value(transfer.source)?;
@@ -4431,6 +4434,9 @@ impl BrokerTransfer<'_> {
     }
 }
 
+const STOPPED_WRITER_STATE: &str = "inactive";
+const STOPPED_WRITER_ARGS: [&str; 4] = ["--operation", "status", "--expect", STOPPED_WRITER_STATE];
+
 impl Adapter for NativeAdapter {
     fn run(&mut self, operation: &str, transaction: &mut Transaction) -> Result<()> {
         if let Some((direction, mode)) = broker_step(operation) {
@@ -4526,23 +4532,13 @@ impl Adapter for NativeAdapter {
                 &transaction.source,
                 transaction,
                 &source_resource,
-                &[
-                    "--operation".to_owned(),
-                    "status".to_owned(),
-                    "--expect".to_owned(),
-                    "inactive".to_owned(),
-                ],
+                &STOPPED_WRITER_ARGS.map(str::to_owned),
             ),
             "assert-target-stopped" => self.run_job(
                 &transaction.target,
                 transaction,
                 &target_resource,
-                &[
-                    "--operation".to_owned(),
-                    "status".to_owned(),
-                    "--expect".to_owned(),
-                    "inactive".to_owned(),
-                ],
+                &STOPPED_WRITER_ARGS.map(str::to_owned),
             ),
             "activate-source" => self.run_job(
                 &transaction.source,

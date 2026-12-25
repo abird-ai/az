@@ -56,6 +56,9 @@ library, package names and consumer checkout contract stable.
 
 ## Decisions
 
+- Accept retained service stop evidence only from a successful status job that
+  required inactive services. Keep weaker historical observations inspectable
+  without granting them activation authority.
 - Derive transfer admission from the planned operations, not the action name.
   Preparation after a target start copies back; rollback before a target start
   does not copy. Keep declaration checks independent of broker admission.
