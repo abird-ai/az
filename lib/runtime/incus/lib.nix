@@ -156,8 +156,16 @@
       };
     placements = lib.mapAttrs place instances;
     rows = builtins.attrValues placements;
+    # Normalize only the ownership key, not the machine or inventory address.
     addresses = lib.concatMap (row:
-      map (address: row // {inherit address;}) (builtins.attrValues (row.endpoint.addresses or {})))
+      lib.mapAttrsToList (family: address: {
+        inherit (row) manager logicalName;
+        inherit (row.endpoint) fabric;
+        address =
+          if family == "ipv6"
+          then (lib.network.ipv6.fromString address).address
+          else address;
+      }) (row.endpoint.addresses or {}))
     rows;
     managers = builtins.groupBy (row: row.manager) rows;
     managerConfigs = lib.mapAttrs (_: managed: let
@@ -171,7 +179,7 @@
   in
     assert uniqueAssignments (row: [row.manager row.logicalName]) rows;
     assert uniqueAssignments controllerIdentity rows;
-    assert uniqueAssignments (row: [row.endpoint.fabric row.address]) addresses;
+    assert uniqueAssignments (row: [row.fabric row.address]) addresses;
     assert lib.assertMsg (lib.all (group: lib.all (row: row.controller == (builtins.head group).controller) group) (builtins.attrValues managers)) "An Incus manager cannot manage multiple controllers"; {
       assignments = placements;
       managers = managerConfigs;

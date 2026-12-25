@@ -216,11 +216,11 @@ checkout, not AZ.
   preferences. A member or reservation can select its sole attached target.
   Multiple matches require an explicit target. Inventory defaults to IPv4 except
   on IPv6-only attachments. The inventory family never narrows the machine's
-  addresses or their per-fabric exclusivity. Subnet-wide grants and DNS/TLS
-  trust do not expand on their own.
-  [Incus routing inputs](../../lib/stack/fabric/incus.nix) bind concrete
-  segments to a local bridge and project both families into existing firewall
-  rules. The physical owner still installs routes.
+  addresses or their per-fabric exclusivity. Normalize IPv6 only for ownership
+  comparisons across attachments. Subnet-wide grants and DNS/TLS trust do not
+  expand on their own. [Incus routing inputs](../../lib/stack/fabric/incus.nix)
+  bind concrete segments to a local bridge and project both families into
+  existing firewall rules. The physical owner still installs routes.
 - The [service registry](../../lib/stack/registry.nix) projects each listener's
   explicit callers by address family, deduplicated in policy order.
   `clientSourceCidrForService` uses the same source calculation before

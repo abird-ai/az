@@ -258,14 +258,21 @@
       };
     };
   };
-  # A second view of the same fabric still owns the same IPv4 address.
-  mirrored =
+  mirrored = addresses:
     targets
     // {
       mirror = primary (pkgs.lib.recursiveUpdate targets.east.fabric {
-        members.app.addresses.ipv6 = "fd42:20:20:3::21";
+        members.app.addresses = addresses;
       });
     };
+  mirrorConflict = addresses:
+    !(builtins.tryEval (incus.projectFleet {
+      targets = mirrored addresses;
+      instances = {
+        app = app // {target = "east";};
+        other = app // {target = "mirror";};
+      };
+    })).success;
   policy = stackComponent.fabric.incus {inherit (pkgs) lib;};
   attachments = policy.projectManagedFabrics {
     contract = split.contract;
@@ -364,16 +371,15 @@ in
   assert fleet.assignments.app.target == "east";
   assert fleet.assignments.spare.target == "cold";
   assert !(builtins.tryEval (incus.projectFleet {
-    targets = mirrored;
+    targets = mirrored {};
     instances = {inherit app;};
   })).success;
-  assert !(builtins.tryEval (incus.projectFleet {
-    targets = mirrored;
-    instances = {
-      app = app // {target = "east";};
-      other = app // {target = "mirror";};
-    };
-  })).success;
+  # Either address can collide, regardless of the inventory family.
+  assert mirrorConflict {ipv6 = "fd42:20:20:3::21";};
+  assert mirrorConflict {
+    ipv4 = "10.20.3.21";
+    ipv6 = "FD42:0020:0020:0003:0000:0000:0000:0020";
+  };
   assert splitApp.address == "10.20.3.20" && fleet.hosts.app.target == splitApp.address;
   assert (v6Only.endpointGroupsFor splitDefinition).live.roles.app.address == splitApp.addresses.ipv6;
   assert !(builtins.tryEval (mkFabricStack (v6Args // {preferredServiceFamily = "ipv4";})).contract).success;

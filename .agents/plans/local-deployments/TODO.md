@@ -364,9 +364,12 @@ implementation. Continue with the next unblocked change.
 107. [x] Trace a nested Incus memory budget to its backing guest, parent
          controller and physical host. Identify the guest in budget errors
          without changing the charges or inferring placement from SSH.
-108. [ ] Reject the same IPv6 address written differently on mirrored Incus
+108. [x] Reject the same IPv6 address written differently on mirrored Incus
          fabric attachments. Preserve the declared spelling for inventory and
          machine settings and keep ownership local to the fabric.
+109. [ ] Force IPv6 parsing during Incus fabric policy validation. Reject
+         malformed IPv6 addresses and prefixes through the existing policy
+         assertions rather than accepting a lazy parser result.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -510,11 +513,12 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       were rejected. A matching unconfirmed job still required operator review.
 - [x] Fabric contract, service endpoints, stack assembly, component boundaries
       and external stack and runtime passed. The same guest declaration followed
-      a role from the base fabric to another manager. A mirrored attachment
-      required an explicit target and a shared IPv4 address failed even with a
-      different IPv6 address. Offline fabric, component, deployment binding and
-      extraction evaluations passed. IPv6-only stacks selected IPv6 for both
-      services and inventory and rejected explicit IPv4 choices.
+      a role from the base fabric to another manager. Mirrored attachments
+      required an explicit target. Shared IPv4 or equivalent IPv6 failed even
+      when the other family differed. Distinct fabrics kept the declared
+      spelling. Offline fabric, component, deployment binding and extraction
+      evaluations passed. IPv6-only stacks selected IPv6 for both services and
+      inventory and rejected explicit IPv4 choices.
 - [x] Memory budgets: component boundaries, stack assembly, deployment bindings
       and external stack and repo passed. The physical budget listed both
       stopped guests by assignment name. Only the nested budget charged the

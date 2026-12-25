@@ -979,7 +979,8 @@ Here the manager owns `prod.site`, Incus runs `site01` and the fleet selects
 attached segment and the guest follows it. Use `reservation` instead of `member`
 for a reserved address. If more than one target carries the same member or
 reservation, specify `target = "east"` to choose one. Two guests cannot share an
-IPv4 or IPv6 address on the same fabric.
+IPv4 or IPv6 address on the same fabric. This includes equivalent IPv6 spellings
+on different attachments. The machine and inventory keep the declared spelling.
 
 Without a fabric, specify `target` and keep the machine's existing network. Omit
 `host` for a machine that must stay out of fleet selection. The target inherits
