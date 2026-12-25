@@ -239,9 +239,11 @@ checkout, not AZ.
   shared with nginx and website upstreams.
 - [Object storage](../../README.md#bind-a-garage-bucket-to-a-backup-client)
   resolves a permitted service endpoint and bucket grant per client. A binding
-  can narrow verbs and select a prefix within the grant on a path boundary. A
-  host-backed bucket adds a prerequisite, not a runtime input. Client settings
-  stay outside v1; the application supplies credentials and restore checks.
+  can narrow verbs and select a prefix within the grant on a path boundary. An
+  optional `scheme` must match the grant's transport; it never rewrites the
+  endpoint. A host-backed bucket adds a prerequisite, not a runtime input.
+  Client settings stay outside v1; the application supplies credentials and
+  restore checks.
 - [PostgreSQL allocations](../../lib/services/postgres/README.md#resolve-a-client-connection)
   check the named service against both the active database role and registry
   listener. An owner-bound listener limits client lookups without changing

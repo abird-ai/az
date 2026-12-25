@@ -851,6 +851,10 @@ The registry checks listener access. The fold checks the requested verbs and
 prefix against the grant, then exposes the path-style SigV4 client settings at
 `config.deploymentBindings."production/proxy".archive.s3`.
 
+Set `proxy.bindings.archive.scheme = "https";` to require HTTPS. This would
+reject the HTTP grant above, not upgrade it. Omit `scheme` to accept the granted
+transport. The fold doesn't verify certificates or contact the server.
+
 Omit `proxy.bindings.archive.prefix` to use the granted prefix, or set it to the
 same path or a child such as `"controller-prod/reports"`. Use the full
 bucket-relative path: `"controller-prod-old"` is a sibling, not a child. An

@@ -249,7 +249,7 @@
       "${context}: ${qualified} does not meet the required mount and access policy at ${path}";
   in
     assert require (builtins.isAttrs binding) "${context}: expected a binding";
-    assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs" "prefix" "requireEndpoint" "requiredPolicy" "requiredRoutes"] binding context;
+    assert requireOnly ["resource" "provider" "kind" "operation" "claim" "verbs" "prefix" "scheme" "requireEndpoint" "requiredPolicy" "requiredRoutes"] binding context;
     assert require (label input && label kind && label operation) "${context}: invalid binding";
     assert require (builtins.isString qualified && source != null) "${context}: unknown resource or missing capability";
     assert require (source.kind == kind && source.provider == (binding.provider or target.provider)) "${context}: incompatible kind or provider instance for ${qualified}";
@@ -274,6 +274,7 @@
     assert require (!host || (target.inputs or {}) == {}) "${context}: NixOS only accepts connection.host at runtime";
     assert require (objectStore == (binding ? verbs)) "${context}: specify verbs only for S3 bindings";
     assert !objectStore || validVerbs context grant.verbs binding.verbs;
+    assert !(binding ? scheme) || require (objectStore && binding.scheme == grant.scheme) "${context}: expected the S3 transport granted by ${qualified}";
     assert !(binding ? prefix) || require (objectStore && validS3Prefix binding.prefix && withinPrefix grant.prefix binding.prefix) "${context}: expected an S3 prefix within the grant";
     assert if input == "connection.host"
     then

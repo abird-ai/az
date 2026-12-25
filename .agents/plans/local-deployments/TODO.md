@@ -289,9 +289,12 @@ implementation. Continue with the next unblocked change.
 82. [x] Carry a separate edge-auth caller through ingress declarations for
         protected proxies, routes and OAuth callbacks. Check the auth listener
         independently of the application and keep the local default.
-83. [ ] Let S3 consumers require a transport scheme on their own grant. Reject
+83. [x] Let S3 consumers require a transport scheme on their own grant. Reject
         mismatches without rewriting endpoints or changing existing private HTTP
         declarations.
+84. [ ] Show affected service and resource selectors in `graph --impact`. Use
+        the downstream targets' scopes and honor output filters without
+        selecting consumers for deployment.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -442,11 +445,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       subnet grant and denied an unused segment. No live routing or backend
       plans.
 - [x] The fixture resolved a registry-authorized Garage endpoint and preserved
-      the backup repository path. Offline evaluation accepted a child prefix
-      without changing v1 and rejected sibling, traversal, broader and non-S3
-      requests. Missing delete permission failed the fold. The CLI selected the
-      storage host as a prerequisite without adding an application input to
-      NixOS. No storage operations.
+      the backup repository path. Offline evaluation accepted a matching scheme
+      and child prefix without changing v1. It rejected HTTPS on an HTTP grant,
+      non-S3 constraints, out-of-scope prefixes and missing delete permission.
+      Nix lint and extraction evaluation passed. Earlier CLI coverage selected
+      the storage host without adding a NixOS input. No storage operations.
 - [x] In a networkless namespace the packaged agent retained exit 255 from the
       synthetic deployment child. Identical submission did not rerun it; retry
       was refused. Packaged CLI show and list flagged the unconfirmed outcome.
