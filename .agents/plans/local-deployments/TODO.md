@@ -102,9 +102,12 @@ implementation. Continue with the next unblocked change.
         source adoption or execution. A late target start must not bypass the
         rollback receipt or reuse the pre-cutover hold epoch. Preserve rollback
         before any writer change.
-21. [ ] Resume a brokered rollback after source activation without replaying the
+21. [x] Resume a brokered rollback after source activation without replaying the
         barrier or reporting failure after completing the route. Check the
         retained receipt against the required compensation before proceeding.
+22. [ ] Keep route-only items behind the shared rollback barrier when other
+        items need source activation. Match each item's evidence to its actual
+        compensation and the evaluated projection. Preserve reverse wave order.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -131,6 +134,12 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
+- [x] Brokered rollback: 60 focused offline tests, CLI Clippy and workspace
+      rustfmt passed. Across a projection retry, only the retained route
+      successor ran. Missing authorization, a journal gap, changed job evidence
+      and a newly required reverse copy blocked resume. A trusted source
+      activation could be adopted once, but not over a pending rollback job.
+      Synthetic agents only.
 - [x] Published rollback: 58 focused offline tests, CLI Clippy and workspace
       rustfmt passed. Two attempts against a missing receipt barrier retained
       the late writer without adopting a job or changing the rollback. Direct

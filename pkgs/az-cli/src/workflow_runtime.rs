@@ -771,6 +771,15 @@ impl TransactionRecord {
         Ok(())
     }
 
+    pub fn rollback_authorization(&self) -> Option<&ActivationAuthorization> {
+        let requirement = self.projection.as_ref()?.activation_requirement.as_ref()?;
+        if requirement.kind != "rollback_receipt" {
+            return None;
+        }
+        self.activation_authorizations
+            .get(&requirement.requirement_sha256)
+    }
+
     pub fn projection_by_digest(&self, digest: &str) -> Option<&PhaseProjection> {
         self.projection
             .as_ref()

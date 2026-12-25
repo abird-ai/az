@@ -7805,15 +7805,15 @@ fn reconcile_projected_runtime(
     mut actions: Vec<Action>,
     adapter: &mut NativeAdapter,
 ) -> Result<()> {
-    if desired_phase == MovePhase::RolledBack {
-        adopt_prior_cutover_activation(store, record, adapter)?;
-        actions = reconciliation_actions(record, desired_phase)?;
-    }
     let projection = record
         .projection
         .clone()
         .context("projected reconciliation requires a current projection")?;
     adapter.bind_projection(projection.clone())?;
+    if desired_phase == MovePhase::RolledBack {
+        adopt_prior_cutover_activation(store, record, adapter)?;
+        actions = reconciliation_actions(record, desired_phase)?;
+    }
     if adopt_repository_activation(
         store,
         record,
@@ -7842,33 +7842,8 @@ fn execute_projected_actions(
         }
         if action == Action::Rollback
             && move_projection_observation(record).rollback_requires_barrier()
-            && record
-                .projection
-                .as_ref()
-                .and_then(|projection| projection.activation_requirement.as_ref())
-                .is_some_and(|requirement| {
-                    requirement.kind == "rollback_receipt"
-                        && !matches!(
-                            record
-                                .activation_authorizations
-                                .get(&requirement.requirement_sha256),
-                            Some(ActivationAuthorization::RepositoryDeploy { .. })
-                        )
-                })
         {
-            let completed = execute_workflow_action_until(
-                store,
-                record,
-                action,
-                adapter,
-                Some("activate-source"),
-            )?;
-            if completed {
-                bail!("rollback activation barrier was not reached");
-            }
             ensure_rollback_receipt(store, record, adapter)?;
-            execute_workflow_action(store, record, action, adapter)?;
-            continue;
         }
         execute_workflow_action(store, record, action, adapter)?;
         if action == Action::Prepare {
@@ -7923,7 +7898,9 @@ fn adopt_prior_cutover_activation(
     } else {
         refresh_child_journals(store, record)?;
     }
-    move_projection_observation(record).validate_rollback(&current, previous.as_ref())
+    move_projection_observation(record).validate_rollback(&current, previous.as_ref())?;
+    // Check before both source adoption and reviewed job supersession.
+    validate_rollback_resume(record, adapter)
 }
 
 enum ActivationAdoption {
@@ -7962,6 +7939,11 @@ fn adopt_repository_activation(
         }
         _ => return Ok(false),
     };
+    // The manager and deployment use the same source activation ID. Seeing
+    // our own job again cannot authorize clearing an in-progress rollback.
+    if action == Action::Rollback && record.rollback_authorization().is_some() {
+        return Ok(false);
+    }
     let evidence = match adapter.retained_repository_activation(role)? {
         RepositoryActivation::Absent => return Ok(false),
         RepositoryActivation::Incomplete if matches!(purpose, ActivationAdoption::Reconcile(_)) => {
@@ -7991,6 +7973,13 @@ fn adopt_repository_activation(
         }
         RepositoryActivation::Succeeded(evidence) => evidence,
     };
+    if action == Action::Rollback
+        && record.items.values().any(|child| {
+            child.pending_action == Some(Action::Rollback) && child.active_step.is_some()
+        })
+    {
+        bail!("repository activation cannot supersede a pending rollback job");
+    }
     if prior_cutover
         && let Some(rollback) = record.projection.as_ref()
         && rollback.move_phase()? == MovePhase::RolledBack
@@ -8109,41 +8098,112 @@ fn adopt_repository_activation(
     Ok(true)
 }
 
+fn validate_rollback_resume(record: &TransactionRecord, adapter: &mut NativeAdapter) -> Result<()> {
+    let authorization = record.rollback_authorization();
+    for (id, child) in &record.items {
+        let steps = child.action_steps(Action::Rollback)?;
+        let Some(barrier) = steps.iter().position(|step| *step == "activate-source") else {
+            continue;
+        };
+        let active = child.pending_action == Some(Action::Rollback);
+        let mut incomplete = false;
+        for (index, step) in steps.iter().copied().enumerate() {
+            let key = format!("rollback:{step}");
+            let done = child.completed_steps.contains(&key);
+            let pending = active && child.active_step.as_deref() == Some(step);
+            match authorization {
+                None => {
+                    if index >= barrier && (done || pending) {
+                        bail!(
+                            "rollback item {id:?} reached source activation without a retained receipt"
+                        );
+                    }
+                }
+                Some(ActivationAuthorization::RepositoryDeploy { .. }) => {
+                    if step != "deploy-rollback"
+                        && (!child.overridden_steps.contains(&key) || pending)
+                    {
+                        bail!("rollback item {id:?} conflicts with retained repository activation");
+                    }
+                }
+                Some(ActivationAuthorization::BrokeredReceipt { .. }) => {
+                    // Never add a reverse transfer once the source may be writing.
+                    if index < barrier && (!done || pending) {
+                        bail!(
+                            "rollback receipt for item {id:?} lacks completed compensation step {step:?}"
+                        );
+                    }
+                    // Completed steps form a prefix; only its successor may be active.
+                    if child.overridden_steps.contains(&key)
+                        || (done || pending) && incomplete
+                        || done && pending
+                    {
+                        bail!("rollback item {id:?} has inconsistent progress at {step:?}");
+                    }
+                    incomplete |= !done;
+                }
+            }
+        }
+    }
+    if let Some(ActivationAuthorization::BrokeredReceipt { receipt }) = authorization {
+        let projection = record
+            .projection
+            .as_ref()
+            .context("transaction has no rollback projection")?;
+        receipt.validate_for(projection)?;
+        let evidence = adapter.retained_rollback_evidence(record)?;
+        if MoveProjector::derive_rollback_receipt(projection, &evidence)? != *receipt {
+            bail!("retained rollback receipt does not match the required compensation jobs");
+        }
+    }
+    Ok(())
+}
+
 fn ensure_rollback_receipt(
     store: &WorkflowStore,
     record: &mut TransactionRecord,
     adapter: &mut NativeAdapter,
 ) -> Result<()> {
+    // Existing authority was checked against the refreshed children before
+    // adoption. Only first issuance runs the bounded compensation pass.
+    if record.rollback_authorization().is_some() {
+        return Ok(());
+    }
     let projection = record
         .projection
         .clone()
         .context("transaction has no rollback projection")?;
-    let requirement = projection
+    if projection
         .activation_requirement
         .as_ref()
-        .filter(|requirement| requirement.kind == "rollback_receipt")
-        .context("rollback projection has no rollback activation requirement")?;
-    if let Some(authorization) = record
-        .activation_authorizations
-        .get(&requirement.requirement_sha256)
-        .cloned()
+        .is_none_or(|requirement| requirement.kind != "rollback_receipt")
     {
-        match authorization {
-            ActivationAuthorization::BrokeredReceipt { receipt } => {
-                receipt.validate_for(&projection)?
-            }
-            ActivationAuthorization::RepositoryDeploy { .. } => return Ok(()),
-        }
-    } else {
-        let evidence = adapter.retained_rollback_evidence(record)?;
-        let receipt = MoveProjector::derive_rollback_receipt(&projection, &evidence)?;
-        record.activation_authorizations.insert(
-            receipt.requirement_digest.clone(),
-            ActivationAuthorization::BrokeredReceipt { receipt },
-        );
+        bail!("rollback projection has no rollback activation requirement");
     }
-    store.save(record)?;
-    Ok(())
+    if record.items.values().any(|child| {
+        child
+            .overridden_steps
+            .iter()
+            .any(|step| step.starts_with("rollback:"))
+    }) {
+        bail!("rollback overrides require retained repository authorization");
+    }
+    if execute_workflow_action_until(
+        store,
+        record,
+        Action::Rollback,
+        adapter,
+        Some("activate-source"),
+    )? {
+        bail!("rollback activation barrier was not reached");
+    }
+    let evidence = adapter.retained_rollback_evidence(record)?;
+    let receipt = MoveProjector::derive_rollback_receipt(&projection, &evidence)?;
+    record.activation_authorizations.insert(
+        receipt.requirement_digest.clone(),
+        ActivationAuthorization::BrokeredReceipt { receipt },
+    );
+    store.save(record)
 }
 
 fn ensure_activation_receipt(
@@ -12026,6 +12086,17 @@ mod tests {
             &agent,
             r###"#!/bin/sh
 case "$*" in
+  "--json resource describe --resource "*)
+    printf '%s\n' '{"ok":true,"result":{"resource":{"data_paths":["/synthetic"],"file_states":{"zulip@host:source":{}}}}}'
+    ;;
+  "--json job _materialize "*" --file-state "*)
+    printf '{"ok":true,"operation":"job_materialize","result":{"spec":{"schema_version":1,"job_id":"%s","transaction_id":"%s","resource":"%s","projection":%s,"operation":{"kind":"file_state","name":"%s"},"expected_state":"any"}}}\n' "$5" "$7" "$9" "${11}" "${13}"
+    ;;
+  "--json job submit --spec - --defer")
+    IFS= read -r spec || [ -n "$spec" ] || exit 64
+    printf '%s\n' "$spec" >> "$0.submitted"
+    printf '{"ok":true,"result":{"job":{"spec":%s,"status":"succeeded","result":{}}}}\n' "$spec"
+    ;;
   "--json job _materialize "*)
     printf '{"ok":true,"operation":"job_materialize","result":{"spec":{"schema_version":1,"job_id":"%s","transaction_id":"%s","resource":"%s","projection":%s,"operation":{"kind":"activate"},"expected_state":"any"}}}\n' "$5" "$7" "$9" "${11}"
     ;;
@@ -12101,11 +12172,14 @@ esac
         (directory, config)
     }
 
-    fn cutover_activation_jobs(dir: &Path, cutover: &PhaseProjection) -> Vec<(PathBuf, Value)> {
-        cutover
+    fn projected_activation_jobs(
+        dir: &Path,
+        projection: &PhaseProjection,
+    ) -> Vec<(PathBuf, Value)> {
+        projection
             .resources
             .iter()
-            .filter(|resource| resource.role == "target")
+            .filter(|resource| resource.endpoint.activation_job_id.is_some())
             .map(|resource| {
                 let ep = &resource.endpoint;
                 let job_id = ep.activation_job_id.as_ref().unwrap();
@@ -12113,7 +12187,7 @@ esac
                     "spec": {
                         "schema_version": 1, "job_id": job_id,
                         "transaction_id": ep.transaction_id, "resource": ep.resource,
-                        "projection": cutover.job_binding(ep.hold_epoch.clone()),
+                        "projection": projection.job_binding(ep.hold_epoch.clone()),
                         "operation": {"kind": "activate"}, "expected_state": "any"
                     },
                     "status": "succeeded", "attempts": 1,
@@ -12164,7 +12238,7 @@ esac
         record.set_projection(rollback).unwrap();
         let store = WorkflowStore::open(dir.path().join("state")).unwrap();
         let mut adapter = NativeAdapter::from_config(config);
-        let jobs = cutover_activation_jobs(dir.path(), &cutover);
+        let jobs = projected_activation_jobs(dir.path(), &cutover);
         let write_list = |count: usize, jobs: Value| {
             let reply =
                 json!({"ok":true,"operation":"job_list","result":{"count":count,"jobs":jobs}});
@@ -12226,6 +12300,209 @@ esac
     }
 
     #[test]
+    fn deployed_rollback_adopts_source_but_not_over_a_pending_job() -> Result<()> {
+        let (dir, config) = local_adoption_test_config(None);
+        let store = WorkflowStore::open(dir.path().join("state"))?;
+        let mut record =
+            TransactionRecord::new(projection_test_spec(), dir.path().join("config.json"))?;
+        record.phase = WorkflowPhase::Cutover;
+        record.set_projection(cutover_projection())?;
+        let child = record.items.get_mut("zulip").unwrap();
+        child.phase = ItemPhase::Cutover;
+        child.target_ever_started = true;
+        let rollback = MoveProjector::derive_with_observation(
+            &record.spec,
+            &config,
+            MovePhase::RolledBack,
+            record.projection.as_ref(),
+            None,
+            &move_projection_observation(&record),
+        )?;
+        record.set_projection(rollback.clone())?;
+        for (path, job) in projected_activation_jobs(dir.path(), &rollback) {
+            let reply = json!({"ok":true, "operation":"job_status", "result":job});
+            fs::write(path, format!("{reply}\n"))?;
+        }
+        let mut adapter = NativeAdapter::from_config(config);
+        adapter.bind_projection(rollback.clone())?;
+        let adopt = |record: &mut TransactionRecord, adapter: &mut NativeAdapter| {
+            adopt_repository_activation(
+                &store,
+                record,
+                ActivationAdoption::Reconcile(MovePhase::RolledBack),
+                &rollback,
+                adapter,
+            )
+        };
+        let mut pending = record.clone();
+        let child = pending.items.get_mut("zulip").unwrap();
+        child.pending_action = Some(Action::Rollback);
+        child.active_step = Some("hold-target".into());
+        child.active_job_id = Some(deterministic_job_id(child, Action::Rollback, "hold-target"));
+        let before = pending.clone();
+        let error = adopt(&mut pending, &mut adapter).unwrap_err();
+        assert!(
+            error.to_string().contains("pending rollback job"),
+            "{error:#}"
+        );
+        assert_eq!(pending, before);
+
+        assert!(adopt(&mut record, &mut adapter)?);
+        assert!(matches!(
+            record.rollback_authorization(),
+            Some(ActivationAuthorization::RepositoryDeploy { .. })
+        ));
+        validate_rollback_resume(&record, &mut adapter)?;
+        assert!(!adopt(&mut record, &mut adapter)?);
+        assert!(
+            record.items["zulip"]
+                .overridden_steps
+                .contains("rollback:activate-source")
+        );
+        assert!(!dir.path().join("agent.submitted").exists());
+        Ok(())
+    }
+
+    #[test]
+    fn brokered_rollback_resumes_the_retained_route_after_source_activation() -> Result<()> {
+        let (dir, config) = local_adoption_test_config(None);
+        let store = WorkflowStore::open(dir.path().join("state"))?;
+        let spec = projection_test_spec();
+        let seeded = MoveProjector::derive(&spec, &config, MovePhase::Seeded, None, None)?;
+        let prepared =
+            MoveProjector::derive(&spec, &config, MovePhase::Prepared, Some(&seeded), None)?;
+        // The publisher reserved a fresh target hold. A later writer observation
+        // would fit the projection, but not the manager's original receipt.
+        let project = |prior: &PhaseProjection, job: Option<&str>| {
+            let mut observed = MoveProjectionObservation::default();
+            observed.insert(
+                "zulip",
+                MoveItemObservation {
+                    source_held: true,
+                    target_ever_started: true,
+                    source_activation_job_id: job.map(str::to_owned),
+                    ..Default::default()
+                },
+            );
+            MoveProjector::derive_with_observation(
+                &spec,
+                &config,
+                MovePhase::RolledBack,
+                Some(prior),
+                None,
+                &observed,
+            )
+        };
+        let rollback = project(&prepared, None)?;
+        let retry = project(
+            &rollback,
+            Some("move-lineage--zulip-rollback-activate-source-attempt-1"),
+        )?;
+        let mut record = TransactionRecord::new(spec, dir.path().join("config.json"))?;
+        record.phase = WorkflowPhase::Prepared;
+        record.set_projection(prepared)?;
+        record.set_projection(rollback.clone())?;
+        let child = record.items.get_mut("zulip").unwrap();
+        child.phase = ItemPhase::Prepared;
+        child.completed_steps.extend(
+            [
+                "prepare:hold-source",
+                "rollback:hold-target",
+                "rollback:assert-target-stopped",
+            ]
+            .map(str::to_owned),
+        );
+        let hold = dir.path().join(format!(
+            "agent.{}",
+            deterministic_job_id(child, Action::Rollback, "hold-target")
+        ));
+        for (step, kind, expected) in [
+            ("hold-target", "hold", "any"),
+            ("assert-target-stopped", "status", "inactive"),
+        ] {
+            let id = deterministic_job_id(child, Action::Rollback, step);
+            let spec = json!({"job_id":id, "transaction_id":child.id, "resource":"service:zulip",
+                "operation":{"kind":kind}, "expected_state":expected,
+                "projection":rollback.job_binding(rollback.resources[1].endpoint.hold_epoch.clone())});
+            let reply = json!({"ok":true,"operation":"job_status","result":{"spec":spec,"status":"succeeded","result":{"all_inactive":true}}});
+            fs::write(dir.path().join(format!("agent.{id}")), format!("{reply}\n"))?;
+        }
+        let mut adapter = NativeAdapter::from_config(config);
+        adapter.bind_projection(rollback)?;
+        ensure_rollback_receipt(&store, &mut record, &mut adapter)?;
+        let auth = record.activation_authorizations.clone();
+        assert!(retry.generation > record.projection.as_ref().unwrap().generation);
+        record.set_projection(retry)?;
+        let child = record.items.get_mut("zulip").unwrap();
+        child.completed_steps.extend(
+            ["rollback:activate-source", "rollback:verify-source-ready"].map(str::to_owned),
+        );
+        child.active_step = Some("deploy-rollback".into());
+        child.active_job_id = Some(deterministic_job_id(
+            child,
+            Action::Rollback,
+            "deploy-rollback",
+        ));
+        let (_, route) = az_cli::supersede_active_job(
+            &store.child_store("move-lineage")?,
+            child,
+            |_, _| Ok(()),
+        )?;
+        store.save(&record)?;
+
+        let mut stale = record.clone();
+        stale.items.get_mut("zulip").unwrap().target_ever_started = true;
+        let error = validate_rollback_resume(&stale, &mut adapter).unwrap_err();
+        assert!(error.to_string().contains("reverse-transfer"), "{error}");
+        let mut missing = record.clone();
+        missing.activation_authorizations.clear();
+        assert!(validate_rollback_resume(&missing, &mut adapter).is_err());
+        let mut gap = record.clone();
+        gap.items
+            .get_mut("zulip")
+            .unwrap()
+            .completed_steps
+            .remove("rollback:activate-source");
+        assert!(validate_rollback_resume(&gap, &mut adapter).is_err());
+
+        let resume = |record: &mut TransactionRecord, adapter: &mut NativeAdapter| {
+            reconcile_projected_runtime(
+                &store,
+                record,
+                MovePhase::RolledBack,
+                vec![Action::Rollback],
+                adapter,
+            )
+        };
+        let submitted = dir.path().join("agent.submitted");
+        let original = fs::read_to_string(&hold)?;
+        let mut changed: Value = serde_json::from_str(&original)?;
+        changed["result"]["result"]["all_inactive"] = json!(false);
+        fs::write(&hold, format!("{changed}\n"))?;
+        let before = record.clone();
+        let error = resume(&mut record, &mut adapter).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("does not match the required compensation"),
+            "{error:#}"
+        );
+        assert_eq!(record, before);
+        assert!(!submitted.exists());
+
+        fs::write(hold, original)?;
+        resume(&mut record, &mut adapter)?;
+        assert_eq!(record.phase, WorkflowPhase::RolledBack);
+        assert_eq!(record.activation_authorizations, auth);
+        assert!(record.items["zulip"].active_job_id.is_none());
+        assert_eq!(store.load(record.id())?, record);
+        let job: Value = serde_json::from_str(&fs::read_to_string(submitted)?)?;
+        assert_eq!(job["job_id"], route);
+        assert_eq!(job["operation"]["kind"], "file_state");
+        Ok(())
+    }
+
+    #[test]
     fn prior_cutover_start_blocks_an_incompatible_published_rollback() -> Result<()> {
         let (dir, config) = local_adoption_test_config(None);
         let store = WorkflowStore::open(dir.path().join("state"))?;
@@ -12242,7 +12519,7 @@ esac
         )?;
         record.set_projection(rollback)?;
         begin_workflow_action(&store, &mut record, Action::Rollback)?;
-        for (path, job) in cutover_activation_jobs(dir.path(), &cutover) {
+        for (path, job) in projected_activation_jobs(dir.path(), &cutover) {
             let reply = json!({"ok":true, "operation":"job_status", "result":job});
             fs::write(path, format!("{reply}\n"))?;
         }
@@ -12314,7 +12591,7 @@ esac
         ));
         child.last_error = Some("hold failed".into());
         store.child_store(record.id())?.save(&child)?;
-        for (path, job) in cutover_activation_jobs(dir.path(), &cutover) {
+        for (path, job) in projected_activation_jobs(dir.path(), &cutover) {
             let reply = json!({"ok":true, "operation":"job_status", "result":job});
             fs::write(path, format!("{reply}\n"))?;
         }

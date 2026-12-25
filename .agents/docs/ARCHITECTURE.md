@@ -79,6 +79,12 @@
   For a service stop assertion, require a successful status job with
   `expected_state: inactive` before hashing its evidence. Incus uses the typed
   stopped-instance request instead.
+- [Brokered rollback](../../pkgs/az-cli/src/main.rs) stops before source
+  activation only for first receipt issuance. On resume, check the compensation
+  steps and reproduce the receipt from confirmed jobs. An activation retry may
+  reuse those proofs from its rollback lineage with the same requirement and
+  hold epochs. The shared activation ID alone cannot turn a brokered attempt
+  into a trusted deployment override.
 - [Reviewed retries](../../pkgs/az-cli/src/main.rs) bind the retained projection
   digest and the next pending action. Validate the frozen command and all
   [child journals](../../pkgs/az-cli/src/workflow_runtime.rs) before allocating

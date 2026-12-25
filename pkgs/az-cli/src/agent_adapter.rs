@@ -16,7 +16,7 @@ use az_agent::deployment::{
 use az_agent::instance::{
     InstanceControlAction, InstanceControlRequest, InstanceMigrationPhase, InstanceMigrationRequest,
 };
-use az_agent::job::JobStatus;
+use az_agent::job::{JobProjectionBinding, JobStatus};
 use az_agent::resource::{DataRoot, DataRootPlan};
 use az_agent::sha256::digest_bytes;
 use az_agent::transfer::RemoteSource;
@@ -34,7 +34,7 @@ use crate::projection::{DesiredResourceState, PhaseProjection, ProjectionEffect}
 use crate::repository::Repository;
 use crate::ssh_runtime::SshRuntime;
 use crate::workflow::{InstanceEndpoint, MoveItem};
-use crate::workflow_runtime::TransactionRecord;
+use crate::workflow_runtime::{ActivationAuthorization, TransactionRecord};
 use crate::{Action, Adapter, ResourceKind, Transaction, deterministic_job_id};
 
 #[derive(Debug)]
@@ -1986,6 +1986,30 @@ impl NativeAdapter {
             .projection
             .clone()
             .context("runtime adapter has no phase projection")?;
+        let mut generations = vec![&projection];
+        // Only an existing receipt can attest to compensation performed
+        // before an activation retry. Never mint a receipt from older jobs.
+        if matches!(
+            record.rollback_authorization(),
+            Some(ActivationAuthorization::BrokeredReceipt { .. })
+        ) {
+            let mut current = &projection;
+            while let Some(previous) = current
+                .previous_projection_sha256
+                .as_deref()
+                .and_then(|digest| record.projection_by_digest(digest))
+            {
+                if previous.generation >= current.generation
+                    || previous.phase != projection.phase
+                    || previous.activation_requirement != projection.activation_requirement
+                    || previous.intent_sha256 != projection.intent_sha256
+                {
+                    break;
+                }
+                generations.push(previous);
+                current = previous;
+            }
+        }
         record
             .spec
             .items
@@ -1995,7 +2019,7 @@ impl NativeAdapter {
                     format!("transaction item {:?} has no durable journal", item.id())
                 })?;
                 WorkflowItemAdapter::new(self, item)
-                    .retained_rollback_evidence(transaction, &projection)
+                    .retained_rollback_evidence(transaction, &generations)
             })
             .collect()
     }
@@ -3425,7 +3449,7 @@ impl<'a> WorkflowItemAdapter<'a> {
                             host.clone(),
                             job_id,
                             transaction,
-                            projection,
+                            &[projection],
                         )
                     })
                     .collect::<Result<Vec<_>>>()?
@@ -3438,7 +3462,7 @@ impl<'a> WorkflowItemAdapter<'a> {
                         self.job_executor(operation, transaction)?,
                         deterministic_job_id(transaction, Action::Prepare, operation),
                         transaction,
-                        projection,
+                        &[projection],
                     )
                 })
                 .collect::<Result<Vec<_>>>()?,
@@ -3453,7 +3477,7 @@ impl<'a> WorkflowItemAdapter<'a> {
     fn retained_rollback_evidence(
         &self,
         transaction: &Transaction,
-        projection: &PhaseProjection,
+        generations: &[&PhaseProjection],
     ) -> Result<Value> {
         let operations = if transaction.target_ever_started {
             vec![
@@ -3486,7 +3510,7 @@ impl<'a> WorkflowItemAdapter<'a> {
                                 deterministic_job_id(transaction, Action::Rollback, operation)
                             ),
                             transaction,
-                            projection,
+                            generations,
                         )
                     })
                     .collect::<Result<Vec<_>>>()?
@@ -3499,7 +3523,7 @@ impl<'a> WorkflowItemAdapter<'a> {
                         self.job_executor(operation, transaction)?,
                         deterministic_job_id(transaction, Action::Rollback, operation),
                         transaction,
-                        projection,
+                        generations,
                     )
                 })
                 .collect::<Result<Vec<_>>>()?,
@@ -3517,26 +3541,40 @@ impl<'a> WorkflowItemAdapter<'a> {
         host: String,
         job_id: String,
         transaction: &Transaction,
-        projection: &PhaseProjection,
+        generations: &[&PhaseProjection],
     ) -> Result<Value> {
-        let status = self.native.config.run_agent(
-            &host,
-            &[
-                "--json".to_owned(),
-                "job".to_owned(),
-                "show".to_owned(),
-                "--job-id".to_owned(),
-                job_id.clone(),
-            ],
-        )?;
-        if status.pointer("/result/status").and_then(Value::as_str) != Some("succeeded") {
-            bail!("retained prepare job {job_id:?} on {host:?} is not succeeded");
-        }
-        let spec = &status["result"]["spec"];
+        let status = self
+            .native
+            .config
+            .run_agent(
+                &host,
+                &[
+                    "--json".to_owned(),
+                    "job".to_owned(),
+                    "show".to_owned(),
+                    "--job-id".to_owned(),
+                    job_id.clone(),
+                ],
+            )
+            .map_err(|_| anyhow::anyhow!("cannot read retained job {job_id:?} on {host:?}"))?;
+        let job = &status["result"];
+        let spec = &job["spec"];
         require_job_identity(spec, &job_id, &transaction.id)?;
-        let binding = spec
-            .pointer("/projection")
-            .context("retained prepare job has no projection binding")?;
+        check_job_outcome(&host, job, JobSupersession::ConfirmedOnly)?;
+        if status["ok"] != true
+            || job["status"] != "succeeded"
+            || !job["error"].is_null()
+            || !job["result"].is_object()
+        {
+            bail!("retained job {job_id:?} on {host:?} has no confirmed success");
+        }
+        let binding = JobProjectionBinding::deserialize(&spec["projection"]).map_err(|_| {
+            anyhow::anyhow!("retained job {job_id:?} has invalid projection binding")
+        })?;
+        let projection = generations
+            .iter()
+            .find(|projection| binding.projection_digest == projection.projection_sha256)
+            .with_context(|| format!("retained job {job_id:?} has mismatched projection digest"))?;
         let expected_resource = match self.item {
             MoveItem::Instance { source, target, .. } => match operation {
                 "hold-source" | "assert-source-stopped" => instance_resource(source)?,
@@ -3551,36 +3589,20 @@ impl<'a> WorkflowItemAdapter<'a> {
                 .retained_evidence_resource(transaction, operation)?,
         };
         if spec.get("resource").and_then(Value::as_str) != Some(expected_resource.as_str()) {
-            bail!("retained prepare job {job_id:?} has mismatched resource");
+            bail!("retained job {job_id:?} has mismatched resource");
         }
         self.validate_retained_job_operation(operation, spec, transaction, &job_id)?;
-        for (field, expected) in [
-            ("intent_digest", projection.intent_sha256.as_str()),
-            ("projection_digest", projection.projection_sha256.as_str()),
-        ] {
-            if binding.get(field).and_then(Value::as_str) != Some(expected) {
-                bail!("retained prepare job {job_id:?} has mismatched {field}");
-            }
+        let epoch = projection.hold_epoch_for_execution(&host, &expected_resource)?;
+        if projection.activation_requirement.is_none() || binding != projection.job_binding(epoch) {
+            bail!("retained job {job_id:?} has mismatched projection binding");
         }
-        if binding.get("generation").and_then(Value::as_u64) != Some(projection.generation) {
-            bail!("retained prepare job {job_id:?} has mismatched generation");
-        }
-        let requirement = projection
-            .activation_requirement
-            .as_ref()
-            .context("phase projection has no activation requirement")?;
-        if binding
-            .get("activation_requirement_digest")
-            .and_then(Value::as_str)
-            != Some(requirement.requirement_sha256.as_str())
+        let current = generations[0];
+        if current.generation != projection.generation
+            && binding.hold_epoch != current.hold_epoch_for_execution(&host, &expected_resource)?
         {
-            bail!("retained prepare job {job_id:?} has mismatched activation requirement");
+            bail!("retained job {job_id:?} has mismatched hold epoch");
         }
-        let expected_epoch = projection.hold_epoch_for_execution(&host, &expected_resource)?;
-        if binding.get("hold_epoch").and_then(Value::as_str) != expected_epoch.as_deref() {
-            bail!("retained prepare job {job_id:?} has mismatched hold epoch");
-        }
-        let result = status.pointer("/result/result").unwrap_or(&Value::Null);
+        let result = &job["result"];
         let spec_sha256 = digest_bytes(&serde_json::to_vec(spec)?);
         let result_sha256 = digest_bytes(&serde_json::to_vec(result)?);
         Ok(json!({
@@ -3660,7 +3682,7 @@ impl<'a> WorkflowItemAdapter<'a> {
                 _ => bail!("unsupported retained evidence operation {operation:?}"),
             };
             if spec.get("operation") != Some(&expected) {
-                bail!("retained prepare job {job_id:?} has mismatched typed operation");
+                bail!("retained job {job_id:?} has mismatched typed operation");
             }
             return Ok(());
         }
@@ -3674,7 +3696,7 @@ impl<'a> WorkflowItemAdapter<'a> {
             _ => bail!("unsupported retained evidence operation {operation:?}"),
         };
         if spec.pointer("/operation/kind").and_then(Value::as_str) != Some(expected_kind) {
-            bail!("retained prepare job {job_id:?} has mismatched operation");
+            bail!("retained job {job_id:?} has mismatched operation");
         }
         if expected_kind == "status" && spec["expected_state"] != STOPPED_WRITER_STATE {
             bail!("retained job {job_id:?} for {operation} did not require inactive services");
@@ -3691,10 +3713,10 @@ impl<'a> WorkflowItemAdapter<'a> {
                     .and_then(Value::as_bool)
                     != Some(false)
             {
-                bail!("retained prepare job {job_id:?} has mismatched broker endpoints");
+                bail!("retained job {job_id:?} has mismatched broker endpoints");
             }
             if spec.get("data_root_plan") != Some(&serde_json::to_value(transfer.roots)?) {
-                bail!("retained prepare job {job_id:?} has mismatched data-root plan");
+                bail!("retained job {job_id:?} has mismatched data-root plan");
             }
         }
         Ok(())

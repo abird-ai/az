@@ -56,6 +56,10 @@ library, package names and consumer checkout contract stable.
 
 ## Decisions
 
+- Keep the first brokered rollback receipt. Validate it before retry or
+  continuation; never replace it to cover new writer history. A confirmed source
+  job can establish deployment-first authority, not supersede an active manager
+  job. Resume the pending step rather than rerunning the barrier.
 - Use the evaluated rollback, not the manager's request. A deployment-first
   target start requires compensation without fabricating local preparation.
   Preserve the observed start if the published barrier is stale; refuse source

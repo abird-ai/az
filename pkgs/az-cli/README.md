@@ -389,6 +389,13 @@ rollback. A newly confirmed target start counts toward reverse transfer. An
 existing rollback attempt and its failure remain in the journal until the normal
 retry or completion path advances them.
 
+After the manager records a rollback receipt, resume checks the original
+compensation jobs against current writer history. If the source was already
+activated, only unfinished readiness or route work runs. Missing evidence,
+changed results or a newly required reverse copy stop reconciliation. Inspect
+both writers and their holds before recovery; do not repeat the copy into a
+source that may be running.
+
 If a target may have started, the published rollback must keep the source hold,
 use a new target hold and require a rollback receipt. This also applies when a
 deployment started the target without a local prepare step. A conflicting
