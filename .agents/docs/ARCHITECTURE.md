@@ -34,12 +34,13 @@
   and inputs other than `connection.host` on selected targets. Inspection still
   shows declarations. `plan --flake DIR --nix-only` keeps Terraform nodes
   unplanned and NixOS runtime addresses unresolved. `--status-file` compares
-  only NixOS systems. Missing rows, unavailable observations and missing
-  profiles have distinct comparison reasons derived from the saved facts, not
-  report diagnostics. Installed blockers retain precedence for the transition.
-  The same required-host blockers determine exit status and propagate through
-  hard dependencies, including packages and unplanned Terraform nodes. An
-  unplanned node isn't itself a blocker.
+  only NixOS systems. On profile drift, `desired_matches` identifies the
+  matching generation, if any. Missing rows, unavailable observations and
+  missing profiles have distinct reasons derived from saved facts, not report
+  diagnostics. Installed blockers retain precedence for the transition. The same
+  required-host blockers determine exit status and propagate through hard
+  dependencies, including packages and unplanned Terraform nodes. An unplanned
+  node isn't itself a blocker.
 - [Local execution](../../pkgs/az-cli/src/fleet/graph/execution.rs) rechecks
   hard ancestors in graph order before use and before committing a change. A
   driver error preserves earlier outcomes and traces known blockers through hard

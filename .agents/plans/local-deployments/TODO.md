@@ -322,9 +322,12 @@ implementation. Continue with the next unblocked change.
 93. [x] Explain declared Terraform readiness gates on dependency paths in
         `graph --why` and `graph --impact`. Distinguish a gate from a typed
         input, honor output filters and report no live values.
-94. [ ] Explain profile drift in saved-status plans. When running and persistent
+94. [x] Explain profile drift in saved-status plans. When running and persistent
         generations differ, show which matches the desired system, if either.
         Keep change classification and blockers unchanged.
+95. [ ] Let an application require a specific database and role on a PostgreSQL
+        binding. Reject a mismatched grant without constraining placement or
+        changing the allocation, listener or server policy.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -374,7 +377,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       package and an unplanned Terraform root without replacing the consumer's
       generation facts. Saved comparisons distinguished missing rows,
       unavailable hosts and missing profiles without masking a missing
-      dispatcher. No package build, CLI or provider invocation.
+      dispatcher. Drift reported whether the running system, the persistent
+      profile or neither matched the desired generation. No package build, CLI
+      or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. Gateways
       saw all published mounts, none for a URL. A public root requirement
       accepted a protected mount but rejected a bare URL or protected root.

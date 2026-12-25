@@ -76,9 +76,29 @@ impl UnavailableReason {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum DesiredMatch {
+    Running,
+    Persistent,
+    Neither,
+}
+
+impl DesiredMatch {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Running => "running system matches desired",
+            Self::Persistent => "persistent profile matches desired",
+            Self::Neither => "neither generation matches desired",
+        }
+    }
+}
+
+#[derive(Serialize)]
 pub(super) struct Comparison {
     pub required: bool,
     pub change: GenerationChange,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desired_matches: Option<DesiredMatch>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unavailable_reason: Option<UnavailableReason>,
     pub current: Option<SystemGeneration>,
@@ -156,6 +176,7 @@ impl<'a> Graph<'a> {
             let mut comparison = Comparison {
                 required,
                 change: GenerationChange::Unavailable,
+                desired_matches: None,
                 unavailable_reason: match &reading {
                     None => Some(UnavailableReason::MissingHost),
                     Some(Reading::Unavailable) => Some(UnavailableReason::HostUnavailable),
@@ -178,6 +199,15 @@ impl<'a> Graph<'a> {
                     .transpose()
                     .with_context(|| format!("{id}: invalid persistent generation"))?;
                 comparison.change = system.system_path.compare(&current, profile.as_ref());
+                if comparison.change == GenerationChange::ProfileDrift {
+                    comparison.desired_matches = Some(if current == system.system_path {
+                        DesiredMatch::Running
+                    } else if profile.as_ref() == Some(&system.system_path) {
+                        DesiredMatch::Persistent
+                    } else {
+                        DesiredMatch::Neither
+                    });
+                }
                 comparison.current = Some(current);
                 comparison.profile = profile;
                 system.transition = installed_blocker(
@@ -245,16 +275,19 @@ fn saved_blocker_crosses_packages_and_unplanned_roots_without_replacing_host_fac
     }
 
     // Only web was observed. Its generation still matches, but db is unavailable.
-    let web = |profile: Option<&str>, missing_dispatcher: bool| {
+    let web = |current: &str, profile: Option<&str>, missing_dispatcher: bool| {
         let reading = serde_json::from_value(json!({"transition":"observed","observed":{
-            "current":generation, "profile":profile, "polling":false,
+            "current":current, "profile":profile, "polling":false,
             "missing_dispatcher":missing_dispatcher, "attempt":null
         }}))
         .unwrap();
         ("web".into(), ("web".into(), reading))
     };
     graph
-        .compare_rows(&spec, BTreeMap::from([web(Some(generation), false)]))
+        .compare_rows(
+            &spec,
+            BTreeMap::from([web(generation, Some(generation), false)]),
+        )
         .unwrap();
     let nodes = json!(graph.targets);
     assert_eq!(
@@ -274,9 +307,22 @@ fn saved_blocker_crosses_packages_and_unplanned_roots_without_replacing_host_fac
     );
     assert_eq!(nodes[4]["nixos"]["transition"], "not_assessed");
 
+    let old = "/nix/store/a-nixos-system-web";
+    for (current, profile, expected) in [
+        (generation, old, "running"),
+        (old, generation, "persistent"),
+        (old, "/nix/store/c-nixos-system-web", "neither"),
+    ] {
+        let row = web(current, Some(profile), false);
+        graph.compare_rows(&spec, BTreeMap::from([row])).unwrap();
+        let system = json!(graph.targets[4].nixos);
+        assert_eq!(system["comparison"]["change"], "profile_drift");
+        assert_eq!(system["comparison"]["desired_matches"], expected);
+    }
+
     let db = ("db".into(), ("db".into(), Reading::Unavailable));
     graph
-        .compare_rows(&spec, BTreeMap::from([db, web(None, true)]))
+        .compare_rows(&spec, BTreeMap::from([db, web(generation, None, true)]))
         .unwrap();
     let nodes = json!(graph.targets);
     assert_eq!(
@@ -285,6 +331,7 @@ fn saved_blocker_crosses_packages_and_unplanned_roots_without_replacing_host_fac
     );
     let web = &nodes[4]["nixos"];
     assert_eq!(web["comparison"]["unavailable_reason"], "missing_profile");
+    assert!(web["comparison"].get("desired_matches").is_none());
     assert_eq!(web["comparison"]["current"], generation);
     assert_eq!(web["transition"], "missing_dispatcher");
 }

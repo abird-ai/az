@@ -619,6 +619,8 @@ fn print_graph(graph: Graph<'_>) {
                     .map_or("unavailable", SystemGeneration::as_str);
                 if let Some(reason) = comparison.unavailable_reason {
                     println!("  saved status: {change} ({})", reason.label());
+                } else if let Some(generation) = comparison.desired_matches {
+                    println!("  saved status: {change} ({})", generation.label());
                 } else {
                     println!("  saved status: {change}");
                 }
