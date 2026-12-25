@@ -1125,12 +1125,19 @@ map `service` and `port` to `serviceName` and `upstreamPortName`. The
 declaration doesn't store the resolved address. Don't combine `client` with an
 `edge-auth` target or an `upstream.role` override.
 
+For HTTP proxies and routes with `policy.auth = "edge";`, set `edgeAuthClient`
+to check a separate caller against `oauth2-proxy.http`. Use the same field on
+the callback route (`target = "edge-auth";`). The renderer passes this name to
+`composer.withEdgeAuthClient`, not to the application's `client`. Omit it to
+keep the local OAuth2 proxy.
+
 For edge-authenticated aliases on one placement, use relative labels:
 
 ```nix
 ingress.protectedServices.live.search = {
   hostNames = ["search" "find"];
   client = "proxy";
+  edgeAuthClient = "edge";
   port = "web";
 };
 ```

@@ -35,7 +35,7 @@
       };
   in
     assert require (builtins.isAttrs spec) "'${service}' needs a hostname list or an attribute set";
-    assert requireOnly ["hostNames" "client" "port"] spec service;
+    assert requireOnly ["hostNames" "client" "edgeAuthClient" "port"] spec service;
     assert require (labels != []) "'${service}' needs at least one hostname"; map bind labels;
   proxies = assert require (builtins.isAttrs services) "expected a mapping from services to protected hosts";
     mergeUniqueAttrs "hostname labels" (builtins.concatMap proxiesFor (builtins.attrNames services));

@@ -207,11 +207,12 @@ checkout, not AZ.
   deployment target, replacing each explicit `client` with its `endpoint`. The
   fold still validates identity, policy and operation-specific fields.
 - [Ingress declarations](../../lib/stack/ingress-declarations.nix) resolve a
-  named client's service listener during normalization. They retain the client
-  name, not the endpoint.
-  [Protected aliases](../../lib/stack/protected-ingress.nix) use the same check
-  with a shared listener and fixed edge policy per service and placement. The
-  consumer maps declarations to composer inputs.
+  named client's service listener during normalization. Protected proxies and
+  routes also accept an independent `edgeAuthClient` for `oauth2-proxy.http`.
+  Callback routes take only that caller, not an application `client`.
+  [Protected aliases](../../lib/stack/protected-ingress.nix) share both checks
+  and a fixed edge policy. The consumer passes names, not endpoints, to the
+  composer.
 - [nginx HTTP and stream proxies](../../lib/services/nginx/ingress-composer.nix)
   and `websites.backendForClient` use the same
   [registry lookup](../../lib/services/support/backend-for-client.nix). The

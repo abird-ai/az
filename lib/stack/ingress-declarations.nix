@@ -6,8 +6,8 @@
   inherit (validation.mk "invalid stack ingress declaration") mergeUniqueAttrs require requireOnly uniqueStrings;
   isNonEmptyString = value: builtins.isString value && value != "";
   isPath = value: isNonEmptyString value && builtins.match "/.*" value != null;
-  proxyFields = ["accessLog" "client" "domain" "errorLog" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "rootRedirect" "service" "timeout" "upstream" "upstreamRedirects"];
-  routeFields = ["client" "domain" "logout" "match" "path" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "service" "target" "timeout" "upstream" "upstreamRedirects"];
+  proxyFields = ["accessLog" "client" "domain" "edgeAuthClient" "errorLog" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "rootRedirect" "service" "timeout" "upstream" "upstreamRedirects"];
+  routeFields = ["client" "domain" "edgeAuthClient" "logout" "match" "path" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "service" "target" "timeout" "upstream" "upstreamRedirects"];
   streamProxyFields = ["client" "domain" "port" "protocol" "service"];
   staticSiteFields = ["domain" "file" "files" "hostNames" "routes"];
   staticFileFields = ["content" "path"];
@@ -39,16 +39,29 @@
       else {success = false;};
   in
     probe.success;
+  admitClient = label: args: result:
+    assert require (validService args.client) "${label} references an unknown client";
+      builtins.deepSeq (serviceRegistry.clientEndpointForService args) result;
   normalizeClient = label: declaration: port:
     if !(declaration ? client)
     then {}
     else
-      assert require (validService declaration.client) "${label} references an unknown client";
       assert require ((declaration.upstream.role or null) == null) "${label} cannot combine client and upstream.role";
-        builtins.deepSeq (serviceRegistry.clientEndpointForService {
+        admitClient label {
           inherit (declaration) client service;
           portName = port;
-        }) {inherit (declaration) client;};
+        } {inherit (declaration) client;};
+  normalizeEdgeAuthClient = label: declaration: usesEdgeAuth:
+    if !(declaration ? edgeAuthClient)
+    then {}
+    else
+      assert require usesEdgeAuth "${label} edgeAuthClient requires edge authentication";
+      assert require (validPort "oauth2-proxy" "http") "${label} needs the oauth2-proxy.http listener";
+        admitClient "${label} edgeAuthClient" {
+          client = declaration.edgeAuthClient;
+          service = "oauth2-proxy";
+          portName = "http";
+        } {inherit (declaration) edgeAuthClient;};
   normalizePolicy = kind: name: policy:
     assert require (builtins.isAttrs policy) "${kind} ${name} policy must be an attribute set";
     assert requireOnly policyFields policy "${kind} ${name} policy"; let
@@ -311,6 +324,7 @@
           inherit domain policy port rootRedirect service;
         }
         // normalizeClient "proxy ${name}" declaration port
+        // normalizeEdgeAuthClient "proxy ${name}" declaration (policy.auth == "edge")
         // builtins.intersectAttrs {
           accessLog = null;
           errorLog = null;
@@ -388,6 +402,7 @@
             else null;
         }
         // normalizeClient "route ${name}" declaration port
+        // normalizeEdgeAuthClient "route ${name}" declaration (target == "edge-auth" || policy.auth == "edge")
         // (
           if declaration ? match
           then {match = normalizeMatch name declaration.match;}

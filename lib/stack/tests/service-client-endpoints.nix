@@ -129,9 +129,26 @@
       serviceRegistry = base;
       inherit declarations;
     };
+  protectedMail =
+    mail
+    // {
+      policy.auth = "edge";
+      edgeAuthClient = "native";
+    };
+  auth = {
+    target = "edge-auth";
+    domain = "mail";
+    path = "/oauth2";
+    edgeAuthClient = "native";
+  };
   declared = declare {
-    http.proxies.mail = mail // {upstream.host = "domain";};
-    http.routes.inbox = mail // {path = "/inbox";};
+    http = {
+      proxies.mail = protectedMail // {upstream.host = "domain";};
+      routes = {
+        inherit auth;
+        inbox = protectedMail // {path = "/inbox";};
+      };
+    };
     stream.proxies.relay = mail // {port = "smtp";};
   };
   webmail = let
@@ -194,17 +211,19 @@
   coldClient = fixture {serviceSpecs = fixtureArgs.serviceSpecs // {app = fixtureArgs.serviceSpecs.app // {placement = "cold";};};};
   ipv6 = fixture {roleEndpoints.client.address = "fd42::62";};
   composer = ingressComposerFor ipv6;
-  edge = composer.withEdgeAuthClient "native";
+  inherit (declared.http) routes;
+  edge = composer.withEdgeAuthClient routes.inbox.edgeAuthClient;
   inbox = {
-    inherit (webmail) client serviceName hostGroup;
-    portName = "web";
-    path = "/inbox";
+    inherit (routes.inbox) client path;
+    serviceName = routes.inbox.service;
+    hostGroup = routes.inbox.domain;
+    portName = routes.inbox.port;
     clientMaxBodySize = "2m";
   };
   protected = edge.mkEdgeProtectedRoute inbox;
   callback = {
-    hostGroup = "mail";
-    path = "/oauth2";
+    hostGroup = routes.auth.domain;
+    inherit (routes.auth) path;
   };
   nginxDefaults.defaultHost = ipv6.ipForService "inference";
   instances.inference.exposedPorts.gpu = {
@@ -300,16 +319,12 @@ in
       client = "app";
       extra.upstreams = ["other:10026"];
     }));
-  assert declared.http.routes.inbox.client == "app" && declared.stream.proxies.relay.client == "app";
+  assert routes.inbox.client == "app" && declared.stream.proxies.relay.client == "app";
+  assert declared.http.proxies.mail.edgeAuthClient == routes.inbox.edgeAuthClient;
   assert fails (declare {http.proxies.mail = mail // {upstream.role = "proxy";};});
-  assert fails (declare {
-    http.routes.auth = {
-      target = "edge-auth";
-      domain = "mail";
-      path = "/login";
-      client = "app";
-    };
-  });
+  assert fails (declare {http.routes.auth = auth // {client = "app";};});
+  assert fails (declare {http.proxies.mail = mail // {edgeAuthClient = "native";};});
+  assert fails (declare {http.proxies.mail = protectedMail // {edgeAuthClient = "app";};});
   assert fails (declare {stream.proxies.relay = mail // {client = "native";};});
   assert proxy.upstreams == ["10.10.30.60:8443"] && proxy.port == 443;
   assert (route {}).upstreams == ["host.containers.internal:8443"] && (route {}).upstreamTlsName == webmail.hostName;
@@ -319,7 +334,7 @@ in
   assert (composer.mkEdgeAuth null).upstream == "host.containers.internal:4180";
   assert protected.upstreams == proxy.upstreams && protected.authRequest.clientMaxBodySize == "2m";
   assert protected.authRequest.upstream == "[fd42::62]:4180";
-  assert (edge.mkOauth2ProxyRoute callback).upstreams == [protected.authRequest.upstream];
+  assert ((composer.withEdgeAuthClient routes.auth.edgeAuthClient).mkOauth2ProxyRoute callback).upstreams == [protected.authRequest.upstream];
   assert fails ((composer.withEdgeAuthClient "app").mkEdgeAuth null);
   assert fails (edge.mkEdgeProtectedRoute (inbox // {timeout.authRequest = null;}));
   assert fails (edge.mkOauth2ProxyRoute (callback // {extra.upstreams = ["other:4180"];}));
