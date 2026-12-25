@@ -1600,14 +1600,19 @@ to `false` on the proxy to disable that log. To redirect only `/`, set
 `rootRedirect = { path = "/inbox/"; status = 308; };`. The destination must be a
 literal non-root path on the same host. nginx keeps the query string.
 
-The route serves `/inbox` and `/inbox/…` without stripping the prefix. Use a
-domain group with one host and a literal non-root path. **Routes don't inherit
-the proxy's sign-in requirement.** Each declaration uses its own listener and
-policy, including rate limits. Set `policy.csp` or `policy.referrer` to
-`"upstream"` to let the application supply that header. With edge auth,
-`policy.authCache = "no-cache";` requests revalidation. nginx already serves
-`/oauth2/`; don't add a callback route. Use the lower-level composer for custom
-matches, other upstream overrides or logout chains.
+Use a domain group with one host and a literal non-root path. By default,
+`/inbox` also serves `/inbox/…` without stripping the prefix. To serve only
+`/status`, set `path = "/status";` and
+`match = { kind = "exact"; pattern = "/status"; };`. The pattern must equal the
+path, including any trailing slash. Requests for `/status/` and its descendants
+still go to the host proxy unless another route handles them.
+
+**Routes don't inherit the proxy's sign-in requirement.** Each declaration uses
+its own listener and policy, including rate limits. Set `policy.csp` or
+`policy.referrer` to `"upstream"` to let the application supply that header.
+With edge auth, `policy.authCache = "no-cache";` requests revalidation. nginx
+already serves `/oauth2/`; don't add a callback route. Use the lower-level
+composer for regex matches, other upstream overrides or logout chains.
 
 Routes use HTTP to the service by default. For verified HTTPS, set
 `upstream = { protocol = "https"; host = "domain"; tlsName = "domain"; };` on

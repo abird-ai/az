@@ -369,13 +369,25 @@ rec {
       ...
     }: let
       prefix = lib.removeSuffix "/" path;
-      args = declaredServiceArgs (without route ["logout" "path" "target" "upstream"]) // {path = prefix;};
+      exact = route ? match;
+      service = declaredServiceArgs (without route ["logout" "match" "path" "target" "upstream"]);
+      args =
+        if exact
+        then withExtra (service // {inherit path;}) {location = "= ${path}";}
+        else service // {path = prefix;};
       hostName = registry.domainFor domain;
     in
       assert target == "service" && logout == null || throw "Expected a service route without a logout chain";
       assert builtins.length registry.domains.${domain} == 1 || throw "A declared service route needs one hostname";
       assert literalPrefix prefix || throw "Expected a literal non-root service route path";
-      assert policy.auth != "edge" || (prefix != "/oauth2" && !lib.hasPrefix "/oauth2/" prefix) || throw "The renderer owns the OAuth2 callback path";
+      assert !exact
+      || route.match
+      == {
+        kind = "exact";
+        pattern = path;
+      }
+      || throw "Expected an exact match on the declared service route path";
+      assert (!exact && policy.auth != "edge") || (prefix != "/oauth2" && !lib.hasPrefix "/oauth2/" prefix) || throw "The renderer owns the OAuth2 callback path";
         if !(route ? upstream)
         then mkServiceRoute args
         else

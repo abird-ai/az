@@ -301,12 +301,13 @@ checkout, not AZ.
   package-bound adapters and `mkIngressModel` before splitting or rendering. It
   keeps streams separate from HTTP and rejects colliding upstream keys. Explicit
   callback routes require separate composition. `mkDeclaredServiceProxy` covers
-  the domain group; `mkDeclaredServiceRoute` covers one literal prefix on one
-  host. For HTTPS, the route uses that hostname for Host, SNI and certificate
-  verification with the system CA bundle. The private endpoint still comes from
-  the selected listener. Both adapters use the same mapping for auth, rates,
-  headers and independent request/response buffering. Header buffer size is
-  independent of body streaming. Resolve named body limits and read/send
+  the domain group; `mkDeclaredServiceRoute` serves a literal prefix or exact
+  path on one host. Exact matches preserve the trailing slash and cannot shadow
+  OAuth2 callbacks. For HTTPS, the route uses that hostname for Host, SNI and
+  certificate verification with the system CA bundle. The private endpoint still
+  comes from the selected listener. Both adapters use the same mapping for auth,
+  rates, headers and independent request/response buffering. Header buffer size
+  is independent of body streaming. Resolve named body limits and read/send
   timeouts to literals before rendering. OAuth2 inherits the request limit
   unless explicitly configured; all users of a callback must agree on its limit.
   The proxy adds logging switches and an optional same-host redirect for `/`

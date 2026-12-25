@@ -336,7 +336,18 @@
   inherit (declared.http) routes;
   declaredMail = path:
     nginx.ingressFromDeclarations ipv6 (declare {
-      http.routes.inbox = inboxRoute;
+      http.routes = {
+        inbox = inboxRoute;
+        status =
+          mail
+          // {
+            path = "/status/";
+            match = {
+              kind = "exact";
+              pattern = "/status/";
+            };
+          };
+      };
       http.proxies.mail =
         protectedMail
         // {
@@ -358,11 +369,7 @@
   declaredInbox = inboxIngress.http.routes.inbox;
   inboxProxy = inboxIngress.http.proxies.mail;
   inboxConfig = nginx.renderer.http {ingress = inboxIngress;};
-  publicInbox =
-    composer.mkDeclaredServiceRoute
-    (declare {
-      http.routes.inbox = mail // {path = "/inbox";};
-    }).http.routes.inbox;
+  publicStatus = inboxIngress.http.routes.status;
   edge = composer.withEdgeAuthClient routes.inbox.edgeAuthClient;
   inbox = {
     inherit (routes.inbox) client path;
@@ -594,7 +601,15 @@ in
     http.proxies.mail = protectedMail;
     http.routes.mail = inboxRoute;
   }));
-  assert publicInbox.upstreams == declaredInbox.upstreams && !(publicInbox ? authRequest);
+  assert publicStatus.upstreams == declaredInbox.upstreams && !(publicStatus ? authRequest);
+  assert pkgs.lib.hasInfix "location = /status/ {" inboxConfig && !pkgs.lib.hasInfix "location ^~ /status/" inboxConfig;
+  assert fails (composer.mkDeclaredServiceRoute (routes.inbox
+    // {
+      match = {
+        kind = "exact";
+        pattern = "/status/";
+      };
+    }));
   assert fails (composer.mkDeclaredServiceRoute (routes.inbox // {logout = {};}));
   assert fails ((composer.withEdgeAuthClient "app").mkDeclaredServiceRoute routes.inbox);
   assert ((composer.withEdgeAuthClient routes.auth.edgeAuthClient).mkOauth2ProxyRoute callback).upstreams == [protected.authRequest.upstream];
