@@ -245,9 +245,12 @@ implementation. Continue with the next unblocked change.
 67. [x] Expose client-aware upstreams and private URLs from the service
         registry. Use the admitted listener and caller placement, including
         co-located containers and IPv6, without changing clientless lookups.
-68. [ ] Support HTTPS on individual AI API listeners. Carry the selected scheme
+68. [x] Support HTTPS on individual AI API listeners. Carry the selected scheme
         through private and OpenAI-compatible URLs while preserving the HTTP
         default and per-listener admission.
+69. [ ] Group each backend's native and OpenAI-compatible consumer URLs by exact
+        model ID. Keep deployment order and expose only endpoints that declare
+        the ID. Do not change inference selection or deployment policy.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -305,11 +308,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       admitted upstreams. Logout kept its public redirect. Registry and AI
       clients used the Podman host or bracketed IPv6. A denied caller could not
       obtain a private URL. Access to the default listener did not authorize the
-      GPU port. Consumer views kept the service URL and model IDs. Mixed host
-      and Podman sources split by family; IPv4-only lookup rejected the mix.
-      Ingress declarations retained the admitted client and rejected denied
-      listeners, role overrides and edge-auth targets with a client. No build or
-      live traffic.
+      GPU port. Consumer views kept the listener's HTTP or HTTPS scheme,
+      including HTTPS over IPv6, and model IDs. Mixed host and Podman sources
+      split by family; IPv4-only lookup rejected the mix. Ingress declarations
+      retained the admitted client and rejected denied listeners, role overrides
+      and edge-auth targets with a client. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

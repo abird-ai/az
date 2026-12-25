@@ -606,7 +606,7 @@ in rec {
       };
   };
 
-  # Each alias selects one HTTP listener. A service name selects its http port.
+  # A bare service name selects its http port over HTTP.
   mkServiceApis = {
     registry,
     services,
@@ -619,13 +619,16 @@ in rec {
     resolve = {
       service,
       portName,
+      scheme ? "http",
     }:
-      if client == null
-      then api (registry.portFor service portName) (registry.urlPrivateFor "http" service portName)
+      if !(builtins.elem scheme ["http" "https"])
+      then throw "AI API ${service}.${portName}: expected http or https"
+      else if client == null
+      then api (registry.portFor service portName) (registry.urlPrivateFor scheme service portName)
       else let
         endpoint = registry.clientEndpointForService {inherit client service portName;};
       in
-        builtins.seq endpoint (api endpoint.port "http://${hostPort endpoint}");
+        builtins.seq endpoint (api endpoint.port "${scheme}://${hostPort endpoint}");
   in
     builtins.mapAttrs (_: listener:
       if builtins.isString listener

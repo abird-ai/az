@@ -1117,22 +1117,23 @@ Both aliases use the same HTTP listener and edge authentication. Omit `port` for
 `"http"`. The list form `["search" "find"]` uses that default without a named
 client. Neither form accepts policy or upstream overrides.
 
-To use an inference service from a particular client, resolve its private `http`
-listener through the same registry:
+To use an inference service from a particular client, resolve its private
+listeners through the same registry:
 
 ```nix
 ab.services.ai.projection.mkServiceApis {
   registry = serviceRegistry;
   client = "search";
   services.ollama = "inference";
-  services.gpu = { service = "inference"; portName = "gpu"; };
+  services.gpu = { service = "inference"; portName = "gpu"; scheme = "https"; };
 }
 ```
 
-`ollama` selects the `http` listener. The `gpu` alias selects a second HTTP
-listener on the same service. Each alias resolves its own `port`, `baseUrl` and
-`openAiBaseUrl` (with `/v1`) when used. Access to `http` doesn't grant access to
-`gpu`.
+`ollama` uses the `http` listener over HTTP. The `gpu` alias uses a separate
+listener over HTTPS. Each alias resolves its own `port`, `baseUrl` and
+`openAiBaseUrl` (with `/v1`). The optional `scheme` is `http` (default) or
+`https`. It sets the URL, not the listener's TLS configuration or client trust.
+Access to `http` doesn't grant access to `gpu`.
 
 With `mkProjection`, use
 `projection.mkApiForClient { registry = serviceRegistry; client = "search"; }`
