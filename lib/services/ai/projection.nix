@@ -606,7 +606,7 @@ in rec {
       };
   };
 
-  # Project a stack service registry into per-service HTTP API records.
+  # Each alias selects one HTTP listener. A service name selects its http port.
   mkServiceApis = {
     registry,
     services,
@@ -616,17 +616,25 @@ in rec {
       inherit port baseUrl;
       openAiBaseUrl = "${baseUrl}/v1";
     };
-  in
-    builtins.mapAttrs (_: service:
+    resolve = {
+      service,
+      portName,
+    }:
       if client == null
-      then api (registry.portFor service "http") (registry.urlPrivateFor "http" service "http")
+      then api (registry.portFor service portName) (registry.urlPrivateFor "http" service portName)
       else let
-        endpoint = registry.clientEndpointForService {
-          inherit client service;
-          portName = "http";
-        };
+        endpoint = registry.clientEndpointForService {inherit client service portName;};
       in
-        builtins.seq endpoint (api endpoint.port "http://${hostPort endpoint}"))
+        builtins.seq endpoint (api endpoint.port "http://${hostPort endpoint}");
+  in
+    builtins.mapAttrs (_: listener:
+      if builtins.isString listener
+      then
+        resolve {
+          service = listener;
+          portName = "http";
+        }
+      else resolve listener)
     services;
 
   # Resolve one host AI policy into the generic, repo-agnostic projection.

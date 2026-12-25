@@ -1081,11 +1081,16 @@ ab.services.ai.projection.mkServiceApis {
   registry = serviceRegistry;
   client = "search";
   services.ollama = "inference";
+  services.gpu = { service = "inference"; portName = "gpu"; };
 }
 ```
 
-`ollama.port`, `ollama.baseUrl` and `ollama.openAiBaseUrl` (with `/v1`) use the
-endpoint admitted for `search`. With `mkProjection`, use
+`ollama` selects the `http` listener. The `gpu` alias selects a second HTTP
+listener on the same service. Each alias resolves its own `port`, `baseUrl` and
+`openAiBaseUrl` (with `/v1`) when used. Access to `http` doesn't grant access to
+`gpu`.
+
+With `mkProjection`, use
 `projection.mkApiForClient { registry = serviceRegistry; client = "search"; }`
 for its configured `apiServices`. A denied client fails instead of falling back
 to the service address. Omit `client` or keep `projection.mkApi serviceRegistry`

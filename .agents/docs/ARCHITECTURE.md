@@ -182,8 +182,9 @@ checkout, not AZ.
   [private listener](../../README.md#bind-a-private-service-listener) requires a
   separate `connect` grant between NixOS targets. Only the dependency enters v1,
   never the endpoint or a public claim.
-- [AI service APIs](../../lib/services/ai/projection.nix) derive the native and
-  OpenAI-compatible URLs from one admitted HTTP endpoint for a named client.
+- [AI service APIs](../../lib/services/ai/projection.nix) resolve each alias
+  independently. A named client must be admitted to that listener, even for
+  aliases on the same service. The port and both URLs use that endpoint.
   `mkConsumers` normalizes a service record to its native URL before deriving
   primary and per-device views. Only host/port inputs need the
   [IPv6 formatter](../../lib/services/support/host-port.nix) shared with nginx
