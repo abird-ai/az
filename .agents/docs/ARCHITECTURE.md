@@ -7,7 +7,9 @@
   [same graph](../../pkgs/az-cli/src/fleet/graph.rs). Resolve services and
   resources by kind and scoped name. The graph deduplicates whole owners;
   rollback still requires one selector. Ordering never selects a target. A
-  cross-stack import is a check, not an implicit write grant.
+  cross-stack import is a check, not an implicit write grant. On ordering
+  failure, follow unresolved predecessors to the first repeat. Report that cycle
+  separately from the full blocked set.
 - [Graph commands](../../pkgs/az-cli/src/fleet/graph/commands.rs) expose the
   selection. `graph --details` shares scoped service and resource names with
   `bindings`. It shows declared output types and the Terraform readiness output

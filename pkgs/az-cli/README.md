@@ -557,6 +557,8 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   already selected targets. Each appears once, in dependency waves with ID
   tie-breaking. Imports and their dependencies are `check_only` unless also
   selected through their own scope. No view grants write access.
+- If ordering fails, AZ lists all blocked targets and shows one closed cycle.
+  Each arrow points to a prerequisite, including a selected `after` target.
 - Use `graph --details` before choosing grants. Each selected target's JSON
   `details` shows its NixOS configuration, package and output (default `out`),
   or Terraform engine, workspace and optional provider label. AZ doesn't resolve

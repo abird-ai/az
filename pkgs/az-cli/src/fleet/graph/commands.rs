@@ -760,6 +760,32 @@ mod tests {
     }
 
     #[test]
+    fn cycle_excludes_a_blocked_consumer() {
+        let mut spec = scoped_spec();
+        // Worker orders after www only when both are selected.
+        for (id, dep) in [
+            ("production/docs", "production/www"),
+            ("production/www", "production/worker"),
+        ] {
+            spec.targets
+                .get_mut(id)
+                .unwrap()
+                .requires
+                .insert(dep.into());
+        }
+        assert!(spec.graph(&["production/worker".into()], None, &[]).is_ok());
+        let error = spec
+            .graph(&["production/docs".into()], None, &[])
+            .err()
+            .unwrap()
+            .to_string();
+        let (blocked, cycle) = error.split_once("; cycle: ").unwrap();
+        assert!(blocked.contains("production/docs"));
+        assert!(!cycle.contains("production/docs"));
+        assert!(cycle.contains("production/www -> production/worker -> production/www"));
+    }
+
+    #[test]
     fn why_follows_only_selected_hard_dependencies() {
         let spec = scoped_spec();
         let roots = ["production/worker", "production/www"].map(str::to_owned);

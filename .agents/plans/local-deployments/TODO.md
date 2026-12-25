@@ -224,9 +224,11 @@ implementation. Continue with the next unblocked change.
 59. [x] Explain why a target is in the selected deployment graph. Trace hard
         dependency paths back to the selecting roots, not unrelated consumers or
         ordering edges. Keep the view inspection-only.
-60. [ ] Identify a concrete dependency cycle when graph ordering fails.
+60. [x] Identify a concrete dependency cycle when graph ordering fails.
         Distinguish the loop from downstream targets it blocks and account for
         ordering-only edges between selected targets.
+61. [ ] Show dependency waves in `graph --details` text and JSON using the
+        existing selection order. Keep execution and default output unchanged.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -265,10 +267,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       and a mismatched output path. Graph details showed scoped services and
       resources on selected owners, including imports. Selection explanations
       traced shared prerequisites across typed host inputs and hard
-      dependencies, not ordering edges. Output impact distinguished the host
-      address binding from the Terraform readiness gate. The Nix-only preview
-      kept imported Terraform nodes unplanned and the typed host reference
-      intact. No package build, CLI or provider invocation.
+      dependencies, not ordering edges. A mixed `requires`/`after` cycle
+      excluded a blocked consumer. Output impact distinguished the host address
+      binding from the Terraform readiness gate. The Nix-only preview kept
+      imported Terraform nodes unplanned and the typed host reference intact. No
+      package build, CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. Gateways
       saw all published mounts, none for a URL. Mount requirements matched exact
       keys, modes and inherited policies. Unrequested mounts could not weaken

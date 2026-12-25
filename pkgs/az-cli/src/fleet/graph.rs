@@ -442,15 +442,15 @@ impl DeploymentSpec {
     fn order<'a>(&'a self, selected: &BTreeSet<&'a str>) -> Result<Vec<&'a str>> {
         // Only now may ordering edges participate. Count each predecessor once,
         // even if it supplies several outputs and is also explicitly required.
+        let predecessors = |id: &str| {
+            let target = &self.targets[id];
+            target.hard_edges().chain(&target.after).map(String::as_str)
+        };
         let mut dependents: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
         let mut remaining = BTreeMap::new();
         let mut ready = BTreeSet::new();
         for &id in selected {
-            let target = &self.targets[id];
-            let predecessors: BTreeSet<_> = target
-                .hard_edges()
-                .chain(&target.after)
-                .map(String::as_str)
+            let predecessors: BTreeSet<_> = predecessors(id)
                 .filter(|dep| selected.contains(dep))
                 .collect();
             if predecessors.is_empty() {
@@ -477,12 +477,27 @@ impl DeploymentSpec {
             }
         }
         if ordered.len() != selected.len() {
-            let blocked: Vec<_> = remaining
-                .into_iter()
-                .filter(|(_, count)| *count > 0)
-                .map(|(id, _)| id)
-                .collect();
-            bail!("dependency cycle blocks: {}", blocked.join(", "));
+            // Every blocked target still has a blocked predecessor. The first
+            // repeat closes a cycle; any earlier steps merely depend on it.
+            remaining.retain(|_, count| *count > 0);
+            let blocked: Vec<_> = remaining.keys().copied().collect();
+            let mut id = blocked[0];
+            let mut path = Vec::new();
+            let mut seen = BTreeMap::new();
+            loop {
+                let first = seen.insert(id, path.len());
+                path.push(id);
+                if let Some(start) = first {
+                    bail!(
+                        "dependency cycle blocks: {}; cycle: {}",
+                        blocked.join(", "),
+                        path[start..].join(" -> ")
+                    );
+                }
+                id = predecessors(id)
+                    .find(|dep| remaining.contains_key(dep))
+                    .expect("blocked target has a blocked predecessor");
+            }
         }
         Ok(ordered)
     }
