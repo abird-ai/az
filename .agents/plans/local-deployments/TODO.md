@@ -563,9 +563,12 @@ implementation. Continue with the next unblocked change.
 174. [x] Identify downstream project and stack roots in `graph --impact`. Report
          affected entry points even when one producer depends on another.
          Respect output filters and keep selection unchanged.
-175. [ ] Choose a router explicitly for a directed fabric crossing when several
+175. [x] Choose a router explicitly for a directed fabric crossing when several
          routers attach both sides. Keep every candidate visible and require
          both attachment and a grant before generating rules.
+176. [ ] Project managed policy inputs per router from named calls. Keep
+         attachment settings and quarantine defaults, replacing broad grants
+         with only the assigned calls. Block partial projections.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -769,10 +772,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       narrowed a subnet grant to the SSH address pair in both families and
       rejected incomplete crossings. Ingress kept mail and OAuth2 callers
       separate. Named calls excluded other clients, collapsed duplicate rules
-      and rejected denied access. Only the router attaching both fabrics got
-      rules. Competing routers or a missing grant blocked the whole projection
-      but not the preview. Offline fabric, service, binding, component and
-      extraction evaluations and Nix lint passed.
+      and rejected denied access. Both candidates stayed visible for `app-cold`
+      to `east`; only the selected mirror got rules. Ambiguity, an unattached
+      choice or a missing grant blocked rule generation. Offline fabric,
+      service, binding, component and extraction evaluations and Nix lint
+      passed.
 - [x] Offline component and extraction evaluations passed. The Incus comparison
       distinguished a missing guest, a state change and extra declarations on
       another controller.

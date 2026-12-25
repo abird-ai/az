@@ -370,14 +370,20 @@
     core = builtins.removeAttrs router ["contract"];
     cold = builtins.removeAttrs withCold ["contract"];
   };
-  route = selected: calls:
-    policy.routeCalls {
-      inherit (split) contract;
-      inherit serviceRegistry calls;
-      routers = selected;
-    };
-  across = route routers webCalls;
-  ambiguousRoute = route (routers // {mirror = routers.cold;}) standbyTcp.clientCalls;
+  route = args:
+    policy.routeCalls ({
+        inherit (split) contract;
+        inherit serviceRegistry routers;
+        calls = standbyTcp.clientCalls;
+      }
+      // args);
+  across = route {calls = webCalls;};
+  redundant = routers // {mirror = routers.cold;};
+  ambiguousRoute = route {routers = redundant;};
+  chosenRoute = route {
+    routers = redundant;
+    via.app-cold.east = "mirror";
+  };
   sshOnly = policy.mkManagedFabricPolicy ((policy.projectManagedFabrics withCold)
     // {
       forwardRules = policy.forwardRulesForListener {
@@ -544,14 +550,22 @@ in
     ["missing-grant" ["cold"]]
   ];
   assert !(builtins.tryEval across.forwardRules.core).success;
-  assert (route routers [standbyCall (webCall "web") standbyCall]).forwardRules
+  assert (route {calls = [standbyCall (webCall "web") standbyCall];}).forwardRules
   == {
     core = [];
     cold = callRules [standbyCall];
   };
-  assert (builtins.head (route {inherit (routers) core;} standbyTcp.clientCalls).plan).status == "missing-attachment";
+  assert (builtins.head (route {routers = {inherit (routers) core;};}).plan).status == "missing-attachment";
   assert (builtins.head ambiguousRoute.plan).status == "ambiguous-router";
   assert !(builtins.tryEval ambiguousRoute.forwardRules).success;
+  assert (builtins.head chosenRoute.plan).routers == ["cold" "mirror"] && (builtins.head chosenRoute.plan).router == "mirror";
+  assert chosenRoute.forwardRules
+  == {
+    core = [];
+    cold = [];
+    mirror = callRules [standbyCall];
+  };
+  assert !(builtins.tryEval (route {via.app-cold.east = "core";}).forwardRules).success;
   assert !(builtins.tryEval (callRules [
     {
       client = "standby";

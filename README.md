@@ -1215,9 +1215,15 @@ routes = incus.routeCalls {
 ```
 
 Each row in `routes.plan` lists the `routers` attaching both fabrics, even if
-the call lacks a grant. A crossing needs exactly one match: none gives
-`missing-attachment`, several give `ambiguous-router`. A missing grant takes
-precedence. Same-fabric calls need no router. AZ doesn't infer multi-hop paths.
+the call lacks a grant. A projected row names the selected `router`. By default,
+no match gives `missing-attachment` and several give `ambiguous-router`.
+
+If a second router also attaches `app` and `east`, set `via.app.east = "east";`
+in `routeCalls` to choose the east router for calls from `app` to `east`. Use
+concrete fabric IDs. The reverse direction is independent. If only other routers
+attach both sides, the status is `unavailable-router`; AZ never substitutes
+another router. A missing grant takes precedence. Same-fabric calls need no
+router. AZ doesn't infer multi-hop paths.
 
 Use `routes.forwardRules.east` **instead of** that router's full forwarding
 list. Idle routers get `[]`. An unresolved crossing prevents rule generation for

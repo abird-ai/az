@@ -240,18 +240,35 @@
     routers,
     serviceRegistry,
     calls,
+    via ? {},
   }: let
     fabrics = builtins.mapAttrs (name: router:
       assert lib.assertMsg (!(router ? contract)) "Router ${name} must use the shared contract";
         managedFabrics (router // {inherit contract;}))
     routers;
     names = builtins.attrNames fabrics;
+    validSource = source: let
+      choices = via.${source};
+      valid = destination:
+        destination
+        != source
+        && builtins.hasAttr destination contract.fabrics
+        && builtins.isString choices.${destination};
+    in
+      builtins.hasAttr source contract.fabrics && builtins.isAttrs choices && builtins.all valid (builtins.attrNames choices);
     route = call: trace: let
+      sourceFabric = trace.source.fabric;
+      destinationFabric = trace.destination.fabric;
+      choice = via.${sourceFabric}.${destinationFabric} or null;
       attached = name: (fabrics.${name}.planCall trace).missingFabrics == [];
       candidates =
         if trace.sameFabric
         then []
         else builtins.filter attached names;
+      eligible =
+        if choice == null
+        then candidates
+        else builtins.filter (name: name == choice) candidates;
       status =
         if trace.sameFabric
         then "same-fabric"
@@ -259,7 +276,9 @@
         then "missing-grant"
         else if candidates == []
         then "missing-attachment"
-        else if builtins.length candidates > 1
+        else if eligible == []
+        then "unavailable-router"
+        else if builtins.length eligible > 1
         then "ambiguous-router"
         else "projected";
     in {
@@ -267,20 +286,20 @@
       plan =
         call
         // {
-          inherit status;
+          inherit status sourceFabric destinationFabric;
           inherit (trace) port grants;
-          sourceFabric = trace.source.fabric;
-          destinationFabric = trace.destination.fabric;
           routers = candidates;
-        };
+        }
+        // lib.optionalAttrs (status == "projected") {router = builtins.head eligible;};
     };
     entries = mapCalls contract serviceRegistry route calls;
     routerFor = entry:
-      assert requirePath entry.call entry.plan.status; builtins.head entry.plan.routers;
+      assert requirePath entry.call entry.plan.status; entry.plan.router;
     assigned = builtins.groupBy routerFor (builtins.filter (entry: !entry.trace.sameFabric) entries);
     rules = name: router:
       lib.unique (lib.concatMap (entry: router.rulesForCall entry.call entry.trace) (assigned.${name} or []));
   in
+    assert lib.assertMsg (builtins.isAttrs via && builtins.all validSource (builtins.attrNames via)) "Expected via.<source fabric>.<destination fabric> to name a router for a crossing";
     assert builtins.all (router: builtins.seq router true) (builtins.attrValues fabrics); {
       plan = map (entry: entry.plan) entries;
       # Fail on any unresolved crossing even if only one router's rules are read.
