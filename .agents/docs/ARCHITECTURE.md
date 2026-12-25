@@ -9,11 +9,12 @@
   rollback still requires one selector. Ordering never selects a target. A
   cross-stack import is a check, not an implicit write grant.
 - [Graph commands](../../pkgs/az-cli/src/fleet/graph/commands.rs) expose the
-  selection. `graph --details` borrows declared output types and the Terraform
-  readiness output name, not values. Keep these separate from the selected Nix
-  package output. Text and JSON share these fields. Inspection and execution
-  share engine and workspace defaults. `graph --impact` reverses only hard edges
-  from the resolved roots and reports consumers without granting authority.
+  selection. `graph --details` shares scoped service and resource names with
+  `bindings`. It shows declared output types and the Terraform readiness output
+  name, not values. Keep these separate from the selected Nix package output.
+  Text and JSON share these fields. Inspection and execution share engine and
+  workspace defaults. `graph --impact` reverses only hard edges from the
+  resolved roots and reports consumers without granting authority.
   `--from-output` filters only the producer's outgoing edges. Its readiness
   output gates all hard dependents; other exports require a matching binding.
 - Flake plans and the artifact driver share package output selection and store

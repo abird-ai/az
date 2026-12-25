@@ -203,9 +203,12 @@ implementation. Continue with the next unblocked change.
 52. [x] Accept bare IPv6 addresses in inspection-only service endpoint grants.
         Preserve separate host and port fields and reject URLs, prefixes and
         malformed addresses without relaxing other deployment labels.
-53. [ ] Show the service and resource selectors owned by each selected target in
+53. [x] Show the service and resource selectors owned by each selected target in
         `graph --details`. Use the same scoped names as `bindings` in text and
         JSON without changing selection or authority.
+54. [ ] Let a placement's `protectedServices` shorthand name the ingress client
+        and HTTP listener. Reuse service admission and preserve hostname lists,
+        tunnel selection and edge authentication.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -239,7 +242,8 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       grant or extra client field. No build or live database access.
 - [x] Offline graph tests, CLI Clippy and workspace rustfmt passed. Synthetic
       Nix evaluation selected `out` and `doc`, rejecting a foreign derivation
-      and a mismatched output path. Graph tests covered scoped selections, build
+      and a mismatched output path. Graph details showed scoped services and
+      resources on selected owners, including imports. Graph tests covered build
       selectors and dependency blockers. Output impact distinguished the host
       address binding from the Terraform readiness gate. The Nix-only preview
       kept imported Terraform nodes unplanned and the typed host reference

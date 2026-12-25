@@ -560,6 +560,9 @@ inputs.zone = { from = "platform/dns", output = "zone" }
   `details` shows its NixOS configuration, package and output (default `out`),
   or Terraform engine, workspace and optional provider label. AZ doesn't resolve
   derivations or read provider state. Use separately from `--impact`.
+- `details.services` and `details.resources` list all selectors owned by each
+  selected target, including imported prerequisites. Reuse these names with
+  `--service` or `--resource`. Empty lists are omitted.
 - For producers, `details.declared_outputs` maps exported names to types. Here
   the bundle selects `site` / `out` but exports `{"path": "path"}`. If a
   Terraform root requires a boolean output to be true,

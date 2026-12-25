@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -49,6 +49,14 @@ struct Binding<'a> {
     operation: &'static str,
 }
 
+fn selector_ids(target: &str, labels: &BTreeSet<String>) -> impl Iterator<Item = String> {
+    let scope = super::scope(target);
+    labels.iter().map(move |label| match scope {
+        Some(scope) => format!("{scope}/{label}"),
+        None => label.clone(),
+    })
+}
+
 impl DeploymentSpec {
     fn bindings(&self) -> impl Iterator<Item = Binding<'_>> {
         self.targets.iter().flat_map(|(id, target)| {
@@ -58,12 +66,9 @@ impl DeploymentSpec {
             ]
             .into_iter()
             .flat_map(move |(kind, labels)| {
-                labels.iter().map(move |label| Binding {
+                selector_ids(id, labels).map(move |selector| Binding {
                     kind,
-                    id: match super::scope(id) {
-                        Some(scope) => format!("{scope}/{label}"),
-                        None => label.clone(),
-                    },
+                    id: selector,
                     target: id,
                     provider: target.provider.as_deref(),
                     operation: target.operation(),
@@ -140,7 +145,7 @@ enum Inspection {
         /// Trace one declared export of a single producer instead of the whole target.
         #[arg(long, requires = "impact", value_name = "NAME")]
         from_output: Option<String>,
-        /// Show Nix and Terraform selectors, declared outputs and readiness requirements.
+        /// Show owned services and resources, Nix and Terraform selectors, outputs and readiness.
         #[arg(long, conflicts_with = "impact")]
         details: bool,
         #[command(flatten)]
@@ -244,6 +249,8 @@ impl<'a> Graph<'a> {
             };
             let mut details = Details {
                 names: BTreeMap::new(),
+                services: selector_ids(node.id, &target.services).collect(),
+                resources: selector_ids(node.id, &target.resources).collect(),
                 declared_outputs: &target.outputs,
                 readiness_output: None,
             };
@@ -493,6 +500,12 @@ fn print_graph(graph: Graph<'_>) {
             for (key, value) in details.names {
                 println!("  {key}: {value}");
             }
+            for service in details.services {
+                println!("  service: {service}");
+            }
+            for resource in details.resources {
+                println!("  resource: {resource}");
+            }
             for (name, kind) in details.declared_outputs {
                 println!("  declares: {name} ({kind})");
             }
@@ -596,14 +609,14 @@ mod tests {
             "stacks": {
                 "platform": {"targets": {
                     "dns": {"type": "terraform", "directory": "dns"},
-                    "edge": {"type": "terraform", "directory": "edge", "requires": ["dns"],
+                    "edge": {"type": "terraform", "directory": "edge", "requires": ["dns"], "resources": ["gateway"],
                              "engine": "terraform", "workspace": "prod", "provider": "edge",
                              "readiness": "ready", "outputs": {"address": "string", "ready": "bool"}}
                 }},
                 "production": {"targets": {
                     "docs": {"type": "artifact", "builder": "nix", "package": "site", "output": "doc",
                              "outputs": {"manual": "path"}, "resources": ["manual"], "services": ["reference"]},
-                    "www": {"type": "nixos", "configuration": "api", "services": ["website"],
+                    "www": {"type": "nixos", "configuration": "api", "services": ["website", "status"],
                             "connection": {"host": {"from": "platform/edge", "output": "address"}}},
                     "worker": {"type": "terraform", "directory": "worker",
                                "requires": ["platform/dns"], "after": ["www"]}
@@ -660,18 +673,25 @@ mod tests {
         );
         assert_eq!(
             nodes[1]["details"],
-            json!({"package": "site", "output": "doc", "declared_outputs": {"manual": "path"}})
+            json!({
+                "package": "site", "output": "doc", "declared_outputs": {"manual": "path"},
+                "resources": ["production/manual"], "services": ["production/reference"]
+            })
         );
         assert_eq!(nodes[2]["authority"], "imported");
         assert_eq!(
             nodes[2]["details"],
             json!({
                 "engine": "terraform", "workspace": "prod", "provider": "edge",
+                "resources": ["platform/gateway"],
                 "declared_outputs": {"address": "string", "ready": "bool"},
                 "readiness_output": "ready"
             })
         );
-        assert_eq!(nodes[3]["details"], json!({"configuration": "api"}));
+        assert_eq!(
+            nodes[3]["details"],
+            json!({"configuration": "api", "services": ["production/status", "production/website"]})
+        );
         assert!(
             Inspection::try_parse_from(["fleet", "graph", "--impact", "--details"])
                 .is_err_and(|e| e.kind() == clap::error::ErrorKind::ArgumentConflict)

@@ -118,6 +118,10 @@ struct Node<'a> {
 struct Details<'a> {
     #[serde(flatten)]
     names: BTreeMap<&'static str, &'a str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    services: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    resources: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     declared_outputs: &'a BTreeMap<String, OutputType>,
     #[serde(skip_serializing_if = "Option::is_none")]
