@@ -297,14 +297,17 @@
         };
       };
   };
+  groupedUrls = mkOption {type = types.attrsOf (types.listOf types.str);};
   consumerBackendOptionsFor = endpoint: {
     endpoints = mkOption {type = types.listOf endpoint;};
     urls = mkOption {type = types.listOf types.str;};
     openaiUrls = mkOption {type = types.listOf types.str;};
     default = mkOption {type = types.str;};
     openaiDefault = mkOption {type = types.str;};
-    byDevice = mkOption {type = types.attrsOf (types.listOf types.str);};
-    openaiByDevice = mkOption {type = types.attrsOf (types.listOf types.str);};
+    byDevice = groupedUrls;
+    openaiByDevice = groupedUrls;
+    byModel = groupedUrls;
+    openaiByModel = groupedUrls;
   };
   consumerBackendOptions = consumerBackendOptionsFor consumerEndpointType;
   consumerBackendType = types.submodule {options = consumerBackendOptions;};
@@ -585,9 +588,10 @@ in {
         Pure function of a consumer hostname (the default host for endpoints
         without their own `host`) returning the consumer view: per backend
         (`ollama`, `llama`) ordered `endpoints`, `urls`, a `default` primary
-        URL, and `byDevice`; llama.cpp also carries `apiKeys`. The order
-        follows each backend's deployment device order, so the CPU fallback is
-        last.
+        URL, and URL lists by device (`byDevice`, `openaiByDevice`) and exact
+        client model ID (`byModel`, `openaiByModel`). Only endpoints declaring
+        an ID appear under it, in deployment order with CPU fallback last.
+        llama.cpp also carries `apiKeys`.
       '';
     };
 

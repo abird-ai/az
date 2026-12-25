@@ -1148,6 +1148,13 @@ Pass the result directly to `ab.services.ai.projection.mkConsumers`, for example
 precedence over the service's `baseUrl`. Only host/port entries without a URL
 use `defaultHost` when the host is omitted.
 
+Add `modelIds` to each endpoint to look up its URLs by exact client model ID.
+For example, with `ollamaEndpoints = [(apis.gpu // { modelIds = ["chat"]; })];`,
+`consumers.ollama.byModel.chat` lists native URLs and
+`consumers.ollama.openaiByModel.chat` lists their `/v1` equivalents. Both keep
+deployment order. An endpoint without model IDs stays in the full list but
+doesn't match any model.
+
 ### Route a host-backed website
 
 In the owning stack, use the

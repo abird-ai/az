@@ -214,8 +214,9 @@ checkout, not AZ.
   independently. A named client must be admitted to that listener, even for
   aliases on the same service. The registry supplies the endpoint; the alias
   selects HTTP (default) or HTTPS for both URLs. `mkConsumers` normalizes a
-  service record to its native URL before deriving primary and per-device views.
-  Only host/port inputs need the
+  service record to its native URL before deriving primary, per-device and
+  per-model views. Model groups preserve endpoint order and use only declared
+  model IDs, independent of inference selection. Only host/port inputs need the
   [IPv6 formatter](../../lib/services/support/host-port.nix) shared with nginx
   and website upstreams.
 - [Object storage](../../README.md#bind-a-garage-bucket-to-a-backup-client)

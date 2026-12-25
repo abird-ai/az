@@ -248,9 +248,12 @@ implementation. Continue with the next unblocked change.
 68. [x] Support HTTPS on individual AI API listeners. Carry the selected scheme
         through private and OpenAI-compatible URLs while preserving the HTTP
         default and per-listener admission.
-69. [ ] Group each backend's native and OpenAI-compatible consumer URLs by exact
+69. [x] Group each backend's native and OpenAI-compatible consumer URLs by exact
         model ID. Keep deployment order and expose only endpoints that declare
         the ID. Do not change inference selection or deployment policy.
+70. [ ] Carry optional client model IDs from AI service aliases into consumer
+        URL groups. Preserve listener admission and unchanged records for
+        aliases without model metadata.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -303,13 +306,13 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       gateway requiring a listener rejected a route grant without one. Private
       grants kept bare IPv6 outside v1 and preserved SSH. Invalid addresses,
       missing grants and protected alias overrides failed.
-- [x] Offline service-client, AI projection, extraction and component-boundary
-      evaluation and Nix lint passed. Website, HTTP and stream clients used
-      admitted upstreams. Logout kept its public redirect. Registry and AI
-      clients used the Podman host or bracketed IPv6. A denied caller could not
-      obtain a private URL. Access to the default listener did not authorize the
-      GPU port. Consumer views kept the listener's HTTP or HTTPS scheme,
-      including HTTPS over IPv6, and model IDs. Mixed host and Podman sources
+- [x] Offline service-client, AI projection and module, extraction and
+      component-boundary evaluation and Nix lint passed. Website, HTTP and
+      stream clients used admitted upstreams. Logout kept its public redirect.
+      Registry and AI clients used the Podman host or bracketed IPv6. A denied
+      caller could not obtain a private URL. Access to the default listener did
+      not authorize the GPU port. Consumer URLs kept HTTPS over IPv6 and grouped
+      only declared model IDs in endpoint order. Mixed host and Podman sources
       split by family; IPv4-only lookup rejected the mix. Ingress declarations
       retained the admitted client and rejected denied listeners, role overrides
       and edge-auth targets with a client. No build or live traffic.

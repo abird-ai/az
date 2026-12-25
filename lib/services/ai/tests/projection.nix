@@ -417,10 +417,12 @@ in
       {
         host = null;
         port = 1;
+        modelIds = ["chat"];
       }
       {
         port = 2;
         host = "remote";
+        modelIds = ["chat" "embed:v2"];
       }
     ];
     llamaEndpoints = [{port = 3;}];
@@ -431,13 +433,13 @@ in
         {
           port = 1;
           host = "default";
-          modelIds = [];
+          modelIds = ["chat"];
           url = "http://default:1";
         }
         {
           port = 2;
           host = "remote";
-          modelIds = [];
+          modelIds = ["chat" "embed:v2"];
           url = "http://remote:2";
         }
       ];
@@ -447,6 +449,14 @@ in
       openaiDefault = "http://default:1/v1";
       byDevice = {};
       openaiByDevice = {};
+      byModel = {
+        chat = ["http://default:1" "http://remote:2"];
+        "embed:v2" = ["http://remote:2"];
+      };
+      openaiByModel = {
+        chat = ["http://default:1/v1" "http://remote:2/v1"];
+        "embed:v2" = ["http://remote:2/v1"];
+      };
     };
     llama = {
       endpoints = [
@@ -464,6 +474,8 @@ in
       openaiDefault = "http://default:3/v1";
       byDevice = {};
       openaiByDevice = {};
+      byModel = {};
+      openaiByModel = {};
     };
   };
   # Device lookup is the single source for single-endpoint consumers.

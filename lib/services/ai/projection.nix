@@ -540,12 +540,8 @@ in rec {
   # Consumer-facing endpoint view: the single source of truth for consumers.
   # Ordered endpoints accept an explicit URL, a service API record or a
   # host/port pair. Only the last form uses defaultHost when host is omitted.
-  # `modelIds` is the exact ordered set of client
-  # model IDs admitted to that endpoint. Each backend (`ollama`, `llama`)
-  # yields ordered `endpoints`, native `urls` and OpenAI `openaiUrls`, a
-  # `default` / `openaiDefault` primary, and `byDevice` / `openaiByDevice`
-  # lookups keyed by device class (`rocm`/`nvidia`/`cpu`). llama.cpp also
-  # carries `apiKeys`.
+  # Native and OpenAI views preserve endpoint order, including within
+  # each device class and each explicitly admitted client model ID.
   mkConsumers = {
     defaultHost ? "127.0.0.1",
     ollamaEndpoints ? [],
@@ -577,23 +573,31 @@ in rec {
       if urls == []
       then throw "AI consumers: no ${backend} endpoint is deployed on this host"
       else builtins.head urls;
+    asOpenai = builtins.map (url: "${url}/v1");
+    openaiGroups = builtins.mapAttrs (_: asOpenai);
     build = backend: endpoints: let
       resolved = builtins.map resolve endpoints;
       urls = builtins.map (endpoint: endpoint.url) resolved;
-      openaiUrls = builtins.map (url: "${url}/v1") urls;
-      # Device lookup is a list per class, so several endpoints of one class are
-      # preserved instead of silently collapsed.
-      byDeviceOf = valueOf:
-        builtins.mapAttrs
-        (_: entries: builtins.map valueOf entries)
-        (builtins.groupBy
-          (endpoint: endpoint.device)
-          (builtins.filter (endpoint: (endpoint.device or null) != null) resolved));
+      openaiUrls = asOpenai urls;
+      # Each endpoint contributes at most one URL per key, in deployment order.
+      urlsBy = keys: let
+        index = endpoint:
+          builtins.listToAttrs (builtins.map (name: {
+            inherit name;
+            value = endpoint.url;
+          }) (keys endpoint));
+      in
+        builtins.zipAttrsWith (_: entries: entries) (builtins.map index resolved);
+      byDevice = urlsBy (endpoint:
+        if (endpoint.device or null) == null
+        then []
+        else [endpoint.device]);
+      byModel = urlsBy (endpoint: endpoint.modelIds);
     in {
       endpoints = resolved;
-      inherit urls openaiUrls;
-      byDevice = byDeviceOf (endpoint: endpoint.url);
-      openaiByDevice = byDeviceOf (endpoint: "${endpoint.url}/v1");
+      inherit urls openaiUrls byDevice byModel;
+      openaiByDevice = openaiGroups byDevice;
+      openaiByModel = openaiGroups byModel;
       default = primary backend urls;
       openaiDefault = primary "${backend} (OpenAI)" openaiUrls;
     };
