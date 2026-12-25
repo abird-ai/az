@@ -24,6 +24,9 @@ library, package names and consumer checkout contract stable.
 - Start with opt-in projections from existing assignments and native provider
   declarations. Decide on consumer adoption only after comparing actual host
   capacity, routes and backend plans. No automatic placement or state migration.
+- Reserve the hard guest memory limit even for stopped or manually managed
+  guests. Charge a nested controller's envelope to the parent, not its children
+  twice. Do not grant CPU overcommit or infer live headroom from this check.
 - Keep historical subnet grants and default DNS/TLS trust on the original
   networks. Roles follow assignment; grant new subnets explicitly. Start new
   router policies in quarantine. Review required host and uplink access with the

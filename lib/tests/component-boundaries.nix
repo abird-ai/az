@@ -121,17 +121,29 @@
       local = {
         manager = "parent";
         controller = "controller-a";
+        physicalHost = "metal";
       };
       lab = {
         manager = "parent";
         controller = "controller-a";
+        physicalHost = "metal";
         project = "lab";
+      };
+      nested = {
+        manager = "remote";
+        controller = "inner";
+        physicalHost = "metal";
       };
     };
     instances = {
+      child = {
+        target = "nested";
+        machine.limits.memory.max = "1536MiB";
+      };
       web = {
         target = "local";
         machine = {
+          limits.memory.max = "2GiB";
           autoStart = false;
           network.ipv4.address = "10.0.0.10";
           state = "stopped";
@@ -144,6 +156,7 @@
         host.groups = [];
         machine = {
           name = "guest";
+          limits.memory.max = "1GiB";
           autoStart = false;
           kind = "vm";
           network.ipv4.address = "10.0.0.11";
@@ -153,6 +166,19 @@
       };
     };
   };
+  memoryPlan = reserve:
+    stackComponent.deployment.incusMemoryPlan {
+      inherit (incusFleet) assignments;
+      physicalHosts.metal = {
+        capacity = "4GiB";
+        reserve = "1GiB";
+      };
+      nestedControllers.inner = {
+        guest = "web";
+        inherit reserve;
+      };
+    };
+  memory = memoryPlan "256MiB";
   incusSystem = runtimeEvalConfig {
     system = plainPkgs.stdenv.hostPlatform.system;
     pkgs = plainPkgs;
@@ -740,6 +766,11 @@ in
   assert builtins.attrNames runtimeAb.runtime.incus.scripts == ["certs" "manager"];
   assert builtins.attrNames runtimeAb.runtime.network == ["tunnels" "wireguard"];
   assert builtins.attrNames runtimeAb.runtime.network.tunnels == ["cloudflare" "managed" "rathole"];
+  # Reserve stopped guests. The remote controller's child fits inside web,
+  # not on top of the physical host's already full reservation.
+  assert memory.physicalHosts.metal.remainingBytes == 0;
+  assert memory.nestedControllers.inner.remainingBytes == 256 * 1024 * 1024;
+  assert !(builtins.tryEval (memoryPlan "1GiB")).success;
   assert incusFleet.hosts
   == {
     lab-guest = {

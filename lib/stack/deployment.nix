@@ -7,6 +7,8 @@
       toLower domain.name;
   httpsClaim = domain: "https:${hostname domain}/";
 in {
+  incusMemoryPlan = import ./incus-memory.nix {inherit validation;};
+
   # Mirror the native for_each keys, not the values (assets, policy, credentials).
   # Workers and buckets may live in different roots or share a logical name.
   cloudflareState = {

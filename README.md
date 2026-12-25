@@ -875,6 +875,27 @@ the machine's existing network. The target inherits the fabric project unless
 you set `project` explicitly. You can set `family`, `parent` and `proxyJump`
 (defaults: IPv4, manager and parent).
 
+To check declared memory offline, set `physicalHost` on each target and a hard
+`machine.limits.memory.max` on each instance. For example, if the `inner`
+controller runs inside the guest assigned to `web` on `metal`:
+
+```nix
+let
+  plan = ab.stack.deployment.incusMemoryPlan {
+    inherit (fleet) assignments;
+    physicalHosts.metal = { capacity = "64GiB"; reserve = "8GiB"; };
+    nestedControllers.inner = { guest = "web"; reserve = "512MiB"; };
+  };
+in plan.physicalHosts.metal.remainingBytes
+```
+
+Pass the complete assignment set. Evaluating the plan checks every budget,
+including stopped and manual guests. The outer host pays for `web` once. The
+inner guests must fit inside its limit after the inner reserve. Neither the
+manager nor the SSH jump determines the physical host. Use absolute sizes such
+as `1536MiB` and an explicit reserve (`0B` if none). This checks declarations,
+not live usage, and does not schedule guests.
+
 In a stack network, `segments.east = { subnetId = 3; roles = ["frontend"]; };`
 moves the role to that concrete fabric in the declarations. Role selectors
 follow the member, keeping its address ID. Omit `roles` to reserve a subnet

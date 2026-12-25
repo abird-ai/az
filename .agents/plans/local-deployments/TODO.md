@@ -66,6 +66,9 @@ implementation. Continue with the next unblocked change.
        restore workflow out of the graph.
 8. [x] Keep post-dispatch failures distinct from preflight refusal. A lost
        command reply or nonzero child exit does not prove no target changed.
+9. [x] Account for hard memory ceilings and explicit reserve per physical host
+       and nested Incus controller. Keep runtime headroom and actual placement
+       approval separate.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -91,6 +94,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       in Z. No consumer pin or service transfer in this batch.
 
 ## Tests and verification
+
+- [x] Memory budgets: component boundaries, stack assembly, deployment bindings
+      and external stack and repo passed. A full physical host admitted a child
+      within its parent's limit and rejected an excessive inner reserve. Offline
+      evaluation also rejected a soft limit, cycle and byte overflow.
 
 ### Moves and recovery after `a68c8b7`
 
