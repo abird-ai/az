@@ -282,7 +282,7 @@ in {
     nginxDefaultHost = lib.mkOption {
       type = lib.types.str;
       default = "host.containers.internal";
-      description = "Default upstream host for nginx proxy vhosts derived from this stack's instances.";
+      description = "Default host for instance proxies and routes without explicit upstreams. IPv6 addresses may be bare or bracketed.";
     };
   };
 }

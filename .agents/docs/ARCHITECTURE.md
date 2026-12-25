@@ -214,6 +214,9 @@ checkout, not AZ.
   [private listener](../../README.md#bind-a-private-service-listener) requires a
   separate `connect` grant between NixOS targets. Only the dependency enters v1,
   never the endpoint or a public claim.
+- [Instance proxies and routes](../../lib/services/nginx/podman-projection.nix)
+  use `nginxDefaultHost` and the exposed port unless the port supplies
+  `upstreams`. Both bracket IPv6 once and leave explicit upstreams unchanged.
 - [AI service APIs](../../lib/services/ai/projection.nix) resolve each alias
   independently. A named client must be admitted to that listener, even for
   aliases on the same service. The registry supplies the endpoint; the alias

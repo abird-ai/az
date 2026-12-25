@@ -2,6 +2,7 @@
   ingressComposerLib = import ./ingress-composer.nix;
   telemetry = import ./request-telemetry.nix {inherit lib;};
   httpsOrigin = import ../support/origin.nix {inherit lib;};
+  hostPort = import ../support/host-port.nix;
   ingressPolicy = import ./ingress-policy.nix {inherit lib;};
   rateLimitProfiles = {
     default = ingressPolicy.defaultRateLimitProfile;
@@ -687,13 +688,19 @@
       + lib.optionalString (!flags.useUpstreamCsp) (include "http-security-csp.conf")
     );
 
+  instanceUpstreams = host: portCfg:
+    if (portCfg.upstreams or null) != null
+    then portCfg.upstreams
+    else [
+      (hostPort {
+        inherit host;
+        inherit (portCfg) port;
+      })
+    ];
+
   mkProxyVhost = {defaultHost ? "localhost"}: serviceName: portName: portCfg: let
     nginxHostNames = portCfg.nginxHostNames or [];
     upstreamProtocol = portCfg.upstreamProtocol or "http";
-    upstreams =
-      if (portCfg.upstreams or null) != null
-      then portCfg.upstreams
-      else ["${defaultHost}:${toString portCfg.port}"];
   in
     lib.optionalAttrs (nginxHostNames != [] && ! isStreamProtocol upstreamProtocol) {
       "${serviceName}-${portName}" =
@@ -701,7 +708,7 @@
           service = serviceName;
           inherit (portCfg) port;
           serverNames = nginxHostNames;
-          upstreams = upstreams;
+          upstreams = instanceUpstreams defaultHost portCfg;
           inherit (portCfg) upstreamProtocol upstreamHost upstreamTlsName upstreamCaCertificate;
           rootRedirect = portCfg.rootRedirect or null;
           rateLimit = resolveRateLimit (portCfg.rateLimit or null);
@@ -811,10 +818,6 @@
       (route: let
         normalizedPath = normalizeRoutePath route.path;
         routeName = "${serviceName}-${portName}-${sanitizeName route.serverName}-${sanitizeName normalizedPath}";
-        upstreams =
-          if (portCfg.upstreams or null) != null
-          then portCfg.upstreams
-          else ["${defaultHost}:${toString portCfg.port}"];
         routeRateLimit =
           if route.rateLimit != null
           then route.rateLimit
@@ -831,7 +834,7 @@
               path = normalizedPath;
               location = route.location or null;
               inherit (portCfg) port;
-              upstreams = upstreams;
+              upstreams = instanceUpstreams defaultHost portCfg;
               inherit (portCfg) upstreamProtocol upstreamHost upstreamTlsName upstreamCaCertificate;
               prependPath = null;
               stripPath = route.stripPath;

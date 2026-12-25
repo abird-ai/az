@@ -263,8 +263,11 @@ implementation. Continue with the next unblocked change.
 73. [x] Infer the service family for IPv6-only stacks, including config-family
         assembly. Keep IPv4 for dual-stack defaults and reject unavailable
         explicit preferences.
-74. [ ] Render IPv6 default hosts correctly in nginx instance proxies and
+74. [x] Render IPv6 default hosts correctly in nginx instance proxies and
         dynamic routes. Keep explicit upstream lists unchanged.
+75. [ ] Let nginx resolve the OAuth2 proxy for a named edge client, separately
+        from the protected application's client. Keep the local host default and
+        reject overrides of an admitted authentication endpoint.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -320,9 +323,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 - [x] Offline service-client, AI projection and module, extraction and
       component-boundary evaluation and Nix lint passed. Website, HTTP and
       stream clients used admitted upstreams. Logout kept its public redirect.
-      Registry and AI clients used the Podman host or bracketed IPv6. A denied
-      caller could not obtain a private URL. Access to the default listener did
-      not authorize the GPU port or its model IDs. Consumer URLs kept HTTPS over
+      Registry and AI clients used the Podman host or bracketed IPv6. Instance
+      proxies and routes both bracketed the IPv6 default host. A denied caller
+      could not obtain a private URL. Access to the default listener did not
+      authorize the GPU port or its model IDs. Consumer URLs kept HTTPS over
       IPv6 and grouped the alias's declared model IDs in endpoint order. Mixed
       host and Podman sources split by family; IPv4-only lookup rejected the
       mix. Ingress declarations retained the admitted client and rejected denied

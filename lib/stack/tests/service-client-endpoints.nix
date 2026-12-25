@@ -169,6 +169,19 @@
   };
   coldClient = fixture {serviceSpecs = fixtureArgs.serviceSpecs // {app = fixtureArgs.serviceSpecs.app // {placement = "cold";};};};
   ipv6 = fixture {roleEndpoints.client.address = "fd42::62";};
+  nginxDefaults.defaultHost = ipv6.ipForService "inference";
+  instances.inference.exposedPorts.gpu = {
+    port = ipv6.portFor "inference" "gpu";
+    nginxHostNames = ["inference.example.test"];
+    nginxRoutes = [
+      {
+        serverName = "app.example.test";
+        path = "/inference";
+      }
+    ];
+  };
+  gpuProxy = (nginx.proxyVhostsFromInstances nginxDefaults instances).inference-gpu;
+  gpuRoute = builtins.head (builtins.attrValues (nginx.routesFromInstances nginxDefaults instances));
   mixedSources = fixture {
     serviceSpecs =
       fixtureArgs.serviceSpecs
@@ -228,6 +241,7 @@ in
   }).ollama.openaiByModel.chat
   == ["https://[fd42::62]:11436/v1"];
   assert ipv6.upstreamsFor "client" 11436 == ["[fd42::62]:11436"];
+  assert gpuProxy.upstreams == ["[fd42::62]:11436"] && gpuRoute.upstreams == gpuProxy.upstreams;
   assert ipv6.urlPrivateForClient "http" {
     client = "native";
     service = "inference";
