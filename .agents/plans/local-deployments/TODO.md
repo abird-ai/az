@@ -144,10 +144,13 @@ implementation. Continue with the next unblocked change.
 33. [x] Explain which selected targets depend on a blocked host in a saved
         status comparison. Preserve each system's own generation facts and
         transition, and distinguish ordering from hard prerequisites.
-34. [ ] Let a local Nix artifact select a named package output, such as
+34. [x] Let a local Nix artifact select a named package output, such as
         documentation, instead of always using `out`. Keep the planned path,
         exact build selection and exported paths consistent without changing
         managed builds or implicit defaults.
+35. [ ] Show the selected NixOS configuration, package output or Terraform
+        engine and workspace on request in graph inspection. Keep connection
+        details, backend settings and live values out of the report.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -179,12 +182,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       admission and an admitted client without listener access were both
       refused. The host dependency preserved SSH settings and rejected a missing
       grant or extra client field. No build or live database access.
-- [x] Offline graph tests, CLI Clippy and workspace rustfmt passed. Package
-      metadata reported the derivation and desired path and rejected a non-store
-      output. Impact, partial reports and saved comparisons traced hard
-      dependencies without blocking unrelated work. A missing host observation
-      propagated through a package without changing the dependent host's
-      generation facts. No end-to-end flake plan, CLI or provider invocation.
+- [x] Offline graph tests, CLI Clippy and workspace rustfmt passed. Synthetic
+      Nix evaluation selected `out` and `doc`, rejecting a foreign derivation
+      and a mismatched output path. Graph tests checked exact build selectors
+      and traced hard dependencies without masking host observations or blocking
+      unrelated work. No package build, CLI or provider invocation.
 - [x] Offline `extraction` and `deployment-bindings` evaluation and Nix lint
       passed. A gateway accepted the site's policy alongside its private
       listener, not a protected mount alone or the route grant's policy. The

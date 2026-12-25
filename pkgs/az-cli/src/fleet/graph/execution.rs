@@ -11,7 +11,7 @@ use anyhow::{Context, Result, ensure};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::flake::Flake;
+use super::flake::{Flake, NixPackage};
 use super::manifest::{DeploymentSpec, Implementation, OutputType};
 use super::{Authority, Graph, Node};
 
@@ -156,7 +156,9 @@ pub(super) fn execute<'a>(
                 );
                 Box::new(terraform::Project::new(root, path, &target.outputs)?)
             }
-            Implementation::Artifact { package, .. } => {
+            Implementation::Artifact {
+                package, output, ..
+            } => {
                 ensure!(
                     target.bindings().next().is_none(),
                     "{id}: Nix package inputs must be pinned before evaluation"
@@ -164,8 +166,7 @@ pub(super) fn execute<'a>(
                 Box::new(artifact::Package::new(
                     &spec.base,
                     nix,
-                    package,
-                    &target.outputs,
+                    NixPackage::new(package, output.as_deref(), &target.outputs)?,
                 )?)
             }
             Implementation::Nixos {

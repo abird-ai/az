@@ -204,6 +204,7 @@ fn saved_blocker_crosses_packages_without_replacing_host_facts() {
         } else {
             node.artifact = Some(ArtifactPlan {
                 package: "site",
+                output: None,
                 drv_path,
                 output_path: NixStorePath::closure_output("/nix/store/b-site").unwrap(),
             });

@@ -1,11 +1,9 @@
-use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{Result, ensure};
 
 use super::{Driver, Values};
 use crate::fleet::graph::flake::{ArtifactPlan, NixPackage};
-use crate::fleet::graph::manifest::OutputType;
 use crate::programs::nix::Nix;
 
 pub(super) struct Package<'a> {
@@ -16,15 +14,10 @@ pub(super) struct Package<'a> {
 }
 
 impl<'a> Package<'a> {
-    pub fn new(
-        project: &'a Path,
-        nix: &Path,
-        package: &'a str,
-        exports: &'a BTreeMap<String, OutputType>,
-    ) -> Result<Self> {
+    pub fn new(project: &'a Path, nix: &Path, package: NixPackage<'a>) -> Result<Self> {
         Ok(Self {
             project,
-            package: NixPackage::new(package, exports)?,
+            package,
             nix: Nix::new(nix)?,
             output: None,
         })
@@ -45,7 +38,7 @@ impl Driver for Package<'_> {
 
     fn commit(&mut self) -> Result<()> {
         let output = self.output.as_ref().expect("prepared package");
-        let installable = output.drv_path.output_installable();
+        let installable = output.installable();
         let built = self
             .nix
             .build_output(self.project, &installable)

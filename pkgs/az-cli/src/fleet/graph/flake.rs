@@ -89,19 +89,52 @@ pub(super) struct SystemPlan<'a> {
 #[derive(Eq, PartialEq, Serialize)]
 pub(super) struct ArtifactPlan<'a> {
     pub package: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<&'a str>,
     pub drv_path: NixStorePath,
     pub output_path: NixStorePath,
 }
 
+impl ArtifactPlan<'_> {
+    pub fn installable(&self) -> String {
+        match self.output {
+            Some(name) => format!("{}^{name}", self.drv_path.as_str()),
+            None => self.drv_path.output_installable(),
+        }
+    }
+}
+
+// An attribute named like an output could be a different derivation or path.
+const READ_PACKAGE: &str = r#"
+output: p:
+let
+  selected = if output == null then p else builtins.getAttr output p;
+  context = builtins.getContext selected.outPath;
+in
+assert p.type == "derivation";
+assert if output == null then p.outputName == "out" else
+  builtins.elem output p.outputs
+  && selected.type == "derivation" && selected.outputName == output
+  && selected.drvPath == p.drvPath
+  && builtins.attrNames context == [ p.drvPath ]
+  && builtins.attrValues context == [ { outputs = [ output ]; } ];
+{ drv = p.drvPath; path = selected.outPath; }
+"#;
+
 // Shared by the metadata-only planner and the local artifact driver.
 pub(super) struct NixPackage<'a> {
     name: &'a str,
+    output: Option<&'a str>,
     installable: String,
     pub exports: &'a BTreeMap<String, OutputType>,
 }
 
 impl<'a> NixPackage<'a> {
-    pub fn new(package: &'a str, exports: &'a BTreeMap<String, OutputType>) -> Result<Self> {
+    pub fn new(
+        package: &'a str,
+        output: Option<&'a str>,
+        exports: &'a BTreeMap<String, OutputType>,
+    ) -> Result<Self> {
         ensure!(
             exports.values().all(|kind| *kind == OutputType::Path),
             "local Nix packages export paths only"
@@ -114,16 +147,18 @@ impl<'a> NixPackage<'a> {
         );
         Ok(Self {
             name: package,
+            output,
             installable: format!(".#{package}"),
             exports,
         })
     }
 
     pub fn resolve(&self, nix: &Nix, root: &Path) -> Result<ArtifactPlan<'a>> {
+        let output = self.output.map_or_else(|| "null".to_owned(), nix_string);
         self.plan(nix.eval_metadata_at(
             root,
             &self.installable,
-            r#"p: assert p.type == "derivation" && p.outputName == "out"; { drv = p.drvPath; path = p.outPath; }"#,
+            &format!("({READ_PACKAGE}) {output}"),
         )?)
     }
 
@@ -136,6 +171,7 @@ impl<'a> NixPackage<'a> {
         let output: Output = serde_json::from_value(metadata)?;
         Ok(ArtifactPlan {
             package: self.name,
+            output: self.output,
             drv_path: NixStorePath::derivation(&output.drv)?,
             output_path: NixStorePath::closure_output(&output.path)?,
         })
@@ -148,7 +184,7 @@ fn package_plan_reports_validated_metadata_without_a_build() {
     use serde_json::json;
 
     let exports = BTreeMap::from([("bundle".into(), OutputType::Path)]);
-    let package = NixPackage::new("site", &exports).unwrap();
+    let package = NixPackage::new("site", None, &exports).unwrap();
     let drv = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-site.drv";
     let path = "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-site";
     let plan = package.plan(json!({"drv": drv, "path": path})).unwrap();
@@ -156,6 +192,33 @@ fn package_plan_reports_validated_metadata_without_a_build() {
         json!(plan),
         json!({"package": "site", "drv_path": drv, "output_path": path})
     );
+    assert_eq!(plan.installable(), format!("{drv}^out"));
+    let manifest = |output: &str| {
+        DeploymentSpec::from_projection(
+            Path::new("/absent"),
+            json!({
+                "version": 1, "targets": {"docs": {
+                    "type": "artifact", "builder": "nix", "package": "site", "output": output
+                }}
+            }),
+        )
+    };
+    assert!(manifest("out,doc").is_err());
+    let spec = manifest("doc").unwrap();
+    let Implementation::Artifact {
+        package: name,
+        output,
+        ..
+    } = &spec.targets["docs"].implementation
+    else {
+        unreachable!()
+    };
+    let doc = NixPackage::new(name, output.as_deref(), &exports).unwrap();
+    let doc = doc
+        .plan(json!({"drv": drv, "path": format!("{path}-doc")}))
+        .unwrap();
+    assert_eq!(json!(doc)["output"], "doc");
+    assert_eq!(doc.installable(), format!("{drv}^doc"));
     assert!(
         package
             .plan(json!({"drv": drv, "path": "/tmp/site"}))
@@ -217,8 +280,10 @@ impl<'a> Flake<'a> {
                 Implementation::Nixos { configuration, .. } => {
                     configurations.push((node, configuration.as_str()));
                 }
-                Implementation::Artifact { package, .. } => {
-                    let package = NixPackage::new(package, &target.outputs)
+                Implementation::Artifact {
+                    package, output, ..
+                } => {
+                    let package = NixPackage::new(package, output.as_deref(), &target.outputs)
                         .with_context(|| format!("{}: invalid Nix artifact", node.id))?;
                     packages.push((node, package));
                 }

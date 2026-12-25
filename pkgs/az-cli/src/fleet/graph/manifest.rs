@@ -93,6 +93,7 @@ pub(super) enum Implementation {
     Artifact {
         builder: Builder,
         package: String,
+        output: Option<String>,
     },
 }
 
@@ -306,8 +307,12 @@ impl Target {
             Implementation::Artifact {
                 builder: Builder::Nix,
                 package,
+                output,
             } => {
                 ensure!(!package.trim().is_empty(), "empty artifact package");
+                if let Some(output) = output {
+                    name(output).context("expected one Nix output name")?;
+                }
             }
         }
         for label in self

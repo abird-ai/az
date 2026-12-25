@@ -561,7 +561,8 @@ inputs.zone = { from = "platform/dns", output = "zone" }
 - Terraform directories resolve from the manifest or flake directory (`engine`:
   `tofu` by default or `terraform`). A `nixos` target requires `configuration`
   and `connection.host` (literal or string output). An `artifact` declares
-  `builder = "nix"` and `package`. Optional `categories` are labels only.
+  `builder = "nix"` and `package`. Set `output = "doc"` to select one named
+  package output instead of `out`. Optional `categories` are labels only.
 - Declare outputs as `string`, `number`, `bool` or `path`. An input may specify
   a matching `type`. The graph reports references awaiting verification, never
   live values, readiness or a saved plan.
@@ -638,8 +639,8 @@ source, `plan` still uses the managed host workflow and can contact hosts.
   default `nixos.transition` is `not_assessed` and there is no generation
   comparison.
 - For a local package, `artifact.package`, `artifact.drv_path` and
-  `artifact.output_path` describe its desired `out` output. Only `path` exports
-  are supported.
+  `artifact.output_path` describe the selected output. `artifact.output` is
+  present only when the target names an output explicitly.
 
 To compare with an existing v1 `az --json fleet status` report, supply the saved
 file explicitly. Keep the report outside the flake source. The local planner
@@ -728,13 +729,15 @@ az fleet deploy --manifest az.toml --target production/site --allow build:produc
   declared, type-checked, non-sensitive outputs may cross roots. Set
   `readiness = "ready"` with `outputs.ready = "bool"` to require a true value.
   Never use ordinary outputs for secrets.
-- Nix artifacts resolve a local package's `out` derivation and export its
-  absolute store path, not a published digest. A waiting target lists its
-  unavailable direct prerequisites in `waiting_for`. Follow those IDs to the
-  missing input, readiness check or grant. Ordering-only edges never block on
-  readiness. AZ rechecks hard prerequisites, including indirect producers,
-  before using inputs and again before committing a change. Plans are not
-  reusable approvals.
+- `output` selects what to build; `outputs` names the paths consumers can use.
+  For example, `output = "doc"` with `outputs.path = "path"` builds `^doc` and
+  exports its absolute store path as `path`. All exports must be `path` and
+  refer to that same output. Use separate targets for different outputs.
+- A waiting target lists its unavailable direct prerequisites in `waiting_for`.
+  Follow those IDs to the missing input, readiness check or grant. Ordering-only
+  edges never block on readiness. AZ rechecks hard prerequisites, including
+  indirect producers, before using inputs and again before committing a change.
+  Plans are not reusable approvals.
 
 #### Plain NixOS deployment and reversal
 

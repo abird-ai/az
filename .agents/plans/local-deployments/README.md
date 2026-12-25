@@ -89,7 +89,8 @@ library, package names and consumer checkout contract stable.
   downstream impact from the requested roots only, not their prerequisites:
   sharing a producer does not make two consumers depend on each other.
 - Resolve desired systems and package outputs from flake metadata, not execution
-  drivers. Saved host observations apply only to NixOS systems. Trace hard
+  drivers. Select one package output per target, independently of the names
+  exported to consumers. Saved host observations apply only to NixOS. Trace hard
   blockers through package targets without replacing host observations.
 - Preserve progress when a driver stops. A failure before a mutation and a
   change without verification call for different recovery decisions. Report what

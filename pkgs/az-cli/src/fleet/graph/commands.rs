@@ -422,6 +422,9 @@ fn print_graph(graph: Graph<'_>) {
         }
         if let Some(artifact) = node.artifact {
             println!("  package: {}", artifact.package);
+            if let Some(output) = artifact.output {
+                println!("  output: {output}");
+            }
             println!("  derivation: {}", artifact.drv_path.as_str());
             println!("  desired: {}", artifact.output_path.as_str());
         }
