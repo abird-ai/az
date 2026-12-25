@@ -546,8 +546,12 @@ inputs.zone = { from = "platform/dns", output = "zone" }
 
 - Without stacks use `[targets.NAME]` and plain IDs. Stack-local references stay
   local. Use `stack/name` for imports, project roots and CLI selection. `graph`
-  uses project roots unless given one `--stack` or repeatable `--target`.
-  Missing roots never select everything.
+  uses project roots unless given one `--stack`, repeatable `--target` IDs or
+  binding selectors. Missing roots never select everything.
+- Repeat or combine `--service` and `--resource` with exact scoped names. Every
+  name must match its kind. Don't mix these with `--target`, `--stack` or
+  `--host`. Here `--service production/website --resource production/worker`
+  selects `production/site` once. Grants still name the target, not its labels.
 - `requires` and input references select predecessors. `after` orders only
   already selected targets. Each appears once, in dependency waves with ID
   tie-breaking. Imports and their dependencies are `check_only` unless also
@@ -634,10 +638,10 @@ With the inventory above, both commands list `db` before `web`. Only
 `plan --flake DIR` uses this metadata-only planner. Without either explicit
 source, `plan` still uses the managed host workflow and can contact hosts.
 
-- Use graph defaults, one exact `--host` from a host inventory, repeatable
-  `--target` IDs or one `--stack`. The same `--inventory` choices apply. Select
-  NixOS systems, Nix package artifacts or both. Use `graph` for selections with
-  Terraform or unresolved input bindings.
+- Use the same selections as `graph` or one exact `--host` from a host
+  inventory. The same `--inventory` choices apply. Select NixOS systems, Nix
+  package artifacts or both. Use `graph` for selections with Terraform or
+  unresolved input bindings.
 - AZ resolves only selected derivations and rechecks the inventory before
   reporting. It does not build, check output presence or contact hosts.
 - For NixOS, JSON reports `nixos.configuration`, `nixos.drv_path` and
@@ -682,7 +686,7 @@ Without `--manifest PATH` or `--flake DIR`, the existing managed commands keep
 their meanings. Never use local execution to bypass a managed deployment owner.
 
 ```console
-az fleet graph --service production/website
+az fleet graph --service production/website --resource production/worker
 az fleet plan --manifest az.toml --service production/website
 az fleet status --manifest az.toml --resource production/worker
 az fleet deploy --manifest az.toml --target production/site --allow build:production/bundle --allow apply:production/site

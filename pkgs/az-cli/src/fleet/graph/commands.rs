@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -74,12 +75,12 @@ impl DeploymentSpec {
 
 #[derive(Args)]
 struct Roots {
-    /// Select the owner of one exact scoped resource (the entire target).
-    #[arg(long, value_name = "ID", conflicts_with_all = ["stack", "target", "service"])]
-    resource: Option<String>,
-    /// Select the owner of one exact scoped service (the entire target).
+    /// Select a whole target by exact scoped resource. Repeat or combine with --service.
     #[arg(long, value_name = "ID", conflicts_with_all = ["stack", "target"])]
-    service: Option<String>,
+    resource: Vec<String>,
+    /// Select a whole target by exact scoped service. Repeat or combine with --resource.
+    #[arg(long, value_name = "ID", conflicts_with_all = ["stack", "target"])]
+    service: Vec<String>,
     /// Select an exact target ID instead of project roots. Repeat for multiple roots.
     #[arg(long, value_name = "ID", conflicts_with = "stack")]
     target: Vec<String>,
@@ -93,14 +94,30 @@ struct Roots {
 
 impl Roots {
     fn resolve(&mut self, spec: &DeploymentSpec) -> Result<()> {
-        for (kind, id) in [("resource", &self.resource), ("service", &self.service)] {
-            if let Some(id) = id {
-                let owner = spec
-                    .bindings()
-                    .find(|b| b.kind == kind && &b.id == id)
-                    .with_context(|| format!("unknown {kind} binding {id}"))?;
-                self.target.push(owner.target.to_owned());
+        if self.resource.is_empty() && self.service.is_empty() {
+            return Ok(());
+        }
+        // The graph deduplicates owners, but rollback requires exactly one selector.
+        let mut pending = BTreeMap::new();
+        for (kind, ids) in [
+            ("resource", &mut self.resource),
+            ("service", &mut self.service),
+        ] {
+            for id in ids.drain(..) {
+                *pending.entry((kind, id)).or_insert(0) += 1;
             }
+        }
+        for binding in spec.bindings() {
+            if let Some(count) = pending.remove(&(binding.kind, binding.id)) {
+                self.target
+                    .extend(std::iter::repeat_n(binding.target.to_owned(), count));
+                if pending.is_empty() {
+                    break;
+                }
+            }
+        }
+        if let Some((kind, id)) = pending.into_keys().next() {
+            bail!("unknown {kind} binding {id}");
         }
         Ok(())
     }
@@ -547,14 +564,48 @@ mod tests {
                              "outputs": {"address": "string"}}
                 }},
                 "production": {"targets": {
-                    "docs": {"type": "artifact", "builder": "nix", "package": "site", "output": "doc"},
-                    "www": {"type": "nixos", "configuration": "api",
+                    "docs": {"type": "artifact", "builder": "nix", "package": "site", "output": "doc",
+                             "resources": ["manual"], "services": ["reference"]},
+                    "www": {"type": "nixos", "configuration": "api", "services": ["website"],
                             "connection": {"host": {"from": "platform/edge", "output": "address"}}},
                     "worker": {"type": "terraform", "directory": "worker",
                                "requires": ["platform/dns"], "after": ["www"]}
                 }}
             }
         })).unwrap()
+    }
+
+    #[test]
+    fn binding_selectors_combine_whole_owners_by_kind_and_scope() {
+        let spec = scoped_spec();
+        let select = |resource: &str| -> Result<_> {
+            let Inspection::Graph { mut roots, .. } = Inspection::try_parse_from([
+                "fleet",
+                "graph",
+                "--service",
+                "production/website",
+                "--resource",
+                "production/manual",
+                "--service",
+                "production/reference",
+                "--resource",
+                resource,
+            ])
+            .unwrap() else {
+                unreachable!()
+            };
+            roots.resolve(&spec)?;
+            Ok(roots.target)
+        };
+        let owners = select("production/manual").unwrap();
+        let graph = spec.graph(&owners, None, &[]).unwrap();
+        assert_eq!(
+            json!(graph.roots),
+            json!(["production/docs", "production/www"])
+        );
+        assert_eq!(graph.targets.len(), 4);
+        assert!(select("production/website").is_err());
+        assert!(select("manual").is_err());
     }
 
     #[test]

@@ -151,9 +151,12 @@ implementation. Continue with the next unblocked change.
 35. [x] Show the selected NixOS configuration, package output or Terraform
         engine and workspace on request in graph inspection. Keep connection
         details, backend settings and live values out of the report.
-36. [ ] Select several services and resources together by exact scoped names.
+36. [x] Select several services and resources together by exact scoped names.
         Resolve whole owners once per graph, reject unknown names and keep write
         grants tied to target IDs.
+37. [ ] Let a gateway require a named policy on a specific website mount. Match
+        the published path and route mode without treating that mount as
+        protection for the whole site or changing ingress behavior.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -187,9 +190,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       grant or extra client field. No build or live database access.
 - [x] Offline graph tests, CLI Clippy and workspace rustfmt passed. Synthetic
       Nix evaluation selected `out` and `doc`, rejecting a foreign derivation
-      and a mismatched output path. Graph tests covered build selectors, opt-in
-      details for check-only imports, and hard dependencies without masking host
-      observations or blocking unrelated work. No package build, CLI or provider
+      and a mismatched output path. Graph tests covered build selectors, scoped
+      service and resource unions, check-only imports and dependency blockers
+      without masking host observations. No package build, CLI or provider
       invocation.
 - [x] Offline `extraction` and `deployment-bindings` evaluation and Nix lint
       passed. A gateway accepted the site's policy alongside its private

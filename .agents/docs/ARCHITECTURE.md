@@ -4,9 +4,10 @@
 
 - [File manifests](../../pkgs/az-cli/src/fleet/graph/manifest.rs) and
   [flake inventory](../../pkgs/az-cli/src/fleet/graph/flake.rs) feed the
-  [same graph](../../pkgs/az-cli/src/fleet/graph.rs). Choose one input. A
-  service or resource selects a whole owner. An ordering edge does not add a
-  target. A cross-stack import is a check, not an implicit write grant.
+  [same graph](../../pkgs/az-cli/src/fleet/graph.rs). Resolve services and
+  resources by kind and scoped name. The graph deduplicates whole owners;
+  rollback still requires one selector. Ordering never selects a target. A
+  cross-stack import is a check, not an implicit write grant.
 - [Graph commands](../../pkgs/az-cli/src/fleet/graph/commands.rs) expose the
   selection. `graph --details` adds only declared names to selected nodes. Text
   and JSON use the same fields. Inspection and the Terraform driver share engine

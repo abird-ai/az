@@ -149,8 +149,9 @@ az fleet deploy --flake . --target web --target worker \
 
 A **target** is something you can deploy independently: a whole Terraform root,
 a Nix package or a NixOS system. A **stack** gives related targets a namespace
-and a set of entry points. A service or resource name selects its owning target,
-never just part of a Terraform state file.
+and a set of entry points. Repeat or combine `--service` and `--resource` to
+select several names. AZ includes each whole owner once, never just part of a
+Terraform state file.
 
 | Declaration | Effect when you select a target                                   |
 | ----------- | ----------------------------------------------------------------- |
