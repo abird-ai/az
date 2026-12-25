@@ -498,9 +498,12 @@ implementation. Continue with the next unblocked change.
 152. [x] Split static mounts by their route hostnames independently of the
          site's root hosts. Keep the same content and access policy in both
          ingress partitions without publishing a root on a route-only host.
-153. [ ] Protect a declared static site and its mounts with a named OAuth2
+153. [x] Protect a declared static site and its mounts with a named OAuth2
          caller. Use the admitted listener for nginx and include the call in
          ingress network planning without inventing an application backend.
+154. [ ] Inspect all stacks' declared roots together in `graph` and its traces.
+         Keep project defaults, unselected targets and execution grants out of
+         this explicit selection.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -608,7 +611,9 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       separate OAuth2 caller. A 308 redirect kept the query on the public mail
       URL and rejected a variable path. Both splitters kept the help root off
       the mail host and its `/help/` alias off the help host, sharing one
-      read-only mount. No build or live traffic.
+      read-only mount. Both required sign-in through the admitted IPv6 listener
+      with their own callback host. The site alone projected only the OAuth2
+      call and rejected a denied caller. No build or live traffic.
 - [x] Brokered rollback: 61 focused offline tests, CLI Clippy and workspace
       rustfmt passed. The mixed service move sent no route before the receipt;
       resume ran the retained retry and the route-only sibling in reverse wave

@@ -1281,8 +1281,11 @@
   # Rendering accepts both raw helper values and option-evaluated values. Reduce
   # each provider to its transport contract so defaults and route-local identity
   # forwarding cannot duplicate callbacks on a shared virtual host.
-  canonicalAuth = auth: let
+  canonicalAuth = serverName: auth: let
     provider = auth.provider or "oauth2-proxy";
+    # Compare OAuth2 callbacks on the serving host, not the site's other names.
+    origin = httpsOrigin (auth.publicOrigin or null);
+    serving = "https://${serverName}";
   in
     {
       inherit provider;
@@ -1294,7 +1297,10 @@
         prefix = authPrefix auth;
         resolver = auth.resolver or null;
         externalScheme = auth.externalScheme or null;
-        publicOrigin = auth.publicOrigin or null;
+        publicOrigin =
+          if origin == null || httpsOrigin serving == null
+          then auth.publicOrigin or null
+          else serving + lib.optionalString (origin.port != null) ":${origin.port}";
         clientMaxBodySize = auth.clientMaxBodySize or null;
         allowedGroups = authGroups auth;
       }
@@ -1334,23 +1340,20 @@
     if (auth.externalScheme or null) == null
     then "$scheme"
     else auth.externalScheme;
-  oauthHeaders = serverName: auth: {check ? false}: let
+  oauthHeaders = auth: {check ? false}: let
     origin = httpsOrigin (auth.publicOrigin or null);
     scheme =
       if origin != null
       then "https"
       else oauthScheme auth;
-    host =
+    authority =
       if origin == null
       then "$host"
-      else if httpsOrigin ("https://" + serverName) != null
-      then serverName
-      else origin.host;
+      else origin.authority;
     port =
       if origin == null
       then null
       else origin.port;
-    authority = host + lib.optionalString (port != null) ":${port}";
     forwardedPort =
       if port == null
       then "443"
@@ -1376,7 +1379,7 @@
     if (auth.clientMaxBodySize or null) == null
     then "0"
     else auth.clientMaxBodySize;
-  mkGroupAuthLocation = serverName: auth: let
+  mkGroupAuthLocation = auth: let
     groups = authGroups auth;
     prefix = authPrefix auth;
     upstream = validatePlainUpstreamValue "authRequest.upstream" auth.upstream;
@@ -1398,7 +1401,7 @@
             proxy_pass http://${target}${prefix}/auth?allowed_groups=${groupQuery};
             proxy_pass_request_body off;
             proxy_set_header Content-Length "";
-            ${oauthHeaders serverName auth {check = true;}}
+            ${oauthHeaders auth {check = true;}}
         }
       '';
 
@@ -1406,7 +1409,7 @@
     inherit lib validatePlainUpstreamValue mkLocationSecurityHeaderIncludes httpsOrigin hideUpstreamCacheHeaders;
   };
 
-  mkOauth2ProxyAuthLocations = serverName: auth: let
+  mkOauth2ProxyAuthLocations = auth: let
     prefix = authPrefix auth;
     website = (auth.publicOrigin or null) != null;
     loginLocationName = authLoginLocationName auth;
@@ -1425,7 +1428,7 @@
       else upstream;
     proxy = options: ''
       ${resolverDirective}proxy_pass http://${proxyPassTarget};
-      ${oauthHeaders serverName auth options}
+      ${oauthHeaders auth options}
     '';
     publicResponse =
       authSecurityHeaderDirectives
@@ -2000,7 +2003,7 @@
                 if (site.authRequest or null) == null
                 then route.authRequest or null
                 else
-                  assert (route.authRequest or null) == null || canonicalAuth route.authRequest == canonicalAuth site.authRequest;
+                  assert (route.authRequest or null) == null || canonicalAuth route.serverName route.authRequest == canonicalAuth route.serverName site.authRequest;
                     site.authRequest;
               cacheControl = site.cacheControl or null;
               rateLimit = null;
@@ -2162,11 +2165,12 @@
       if rootStaticSite == null
       then null
       else rootStaticSite.authRequest or null;
+    serverAuth = canonicalAuth serverName;
     protectedRoutes = lib.mapAttrs (_: route:
       if rootAuth == null
       then route
       else
-        assert (route.authRequest or null) == null || canonicalAuth route.authRequest == canonicalAuth rootAuth;
+        assert (route.authRequest or null) == null || serverAuth route.authRequest == serverAuth rootAuth;
           route
           // {
             authRequest = rootAuth;
@@ -2179,7 +2183,7 @@
         ([rootAuth]
           ++ (lib.optional (rootProxy != null) (rootProxy.authRequest or null))
           ++ map (route: route.authRequest or null) (builtins.attrValues protectedRoutes)));
-    authChecks = uniqueAuthBy authCheckPath (map canonicalAuth authRequests);
+    authChecks = uniqueAuthBy authCheckPath (map serverAuth authRequests);
     authProviders =
       uniqueAuthBy
       (auth:
@@ -2204,7 +2208,7 @@
       (map
         (auth:
           if (auth.provider or "oauth2-proxy") == "oauth2-proxy"
-          then mkOauth2ProxyAuthLocations serverName auth
+          then mkOauth2ProxyAuthLocations auth
           else if auth.provider == "uauth"
           then uauth.locations auth
           else throw "Unsupported auth_request provider: ${auth.provider}")
@@ -2212,7 +2216,7 @@
       + lib.concatMapStringsSep "\n" (auth:
         if (auth.provider or "oauth2-proxy") == "uauth"
         then uauth.checkLocation auth (authCheckPath auth)
-        else mkGroupAuthLocation serverName auth)
+        else mkGroupAuthLocation auth)
       authChecks;
     uauthBoundary = builtins.any (auth: auth.provider == "uauth") authProviders;
     routeBlocks =

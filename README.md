@@ -1189,9 +1189,9 @@ incomplete.
 
 HTTP proxies and routes use TCP. Stream proxies keep their declared protocol. An
 `edgeAuthClient` adds its own TCP call to `oauth2-proxy.http`, including on
-callback routes. No caller is inferred. Each call needs registry admission; only
-the named crossings need grants and attachments. Repeated aliases don't add
-duplicate rules.
+callback routes and static sites. No caller is inferred. Each call needs
+registry admission; only the named crossings need grants and attachments.
+Repeated aliases don't add duplicate rules.
 
 To include PostgreSQL traffic, bind the allocation to a listener in the same
 service registry and use this list for both planning and forwarding:
@@ -1458,9 +1458,9 @@ path replaces the request path; nginx keeps the incoming query. Don't include
 variables, a query or a fragment in `to.path`. Redirects don't open a private
 connection or add a caller to `ingress.clientCalls`.
 
-For a small public site, declare one `file` or a list of `files`. File paths are
-relative to the site root. **Contents enter the Nix store. Never include
-secrets.**
+For a small static site, declare one `file` or a list of `files`. File paths are
+relative to the site root. **Contents enter the Nix store even when sign-in is
+required. Never include secrets.**
 
 ```nix
 ingress.declarations.http.staticSites.help = {
@@ -1472,8 +1472,15 @@ ingress.declarations.http.staticSites.help = {
 
 Use `domain` to serve the site on a registry domain group, `hostNames` for
 literal names, or both. The route also serves these files under `/help/` on
-every hostname in the `mail` group. Pass the same sites to the renderer and the
-read-only volume override:
+every hostname in the `mail` group.
+
+The site adds no access policy by default. To require sign-in on the root and
+every mount, set `edgeAuthClient = "edge";` on `help`. The registry must admit
+`edge` to `oauth2-proxy.http`. Each host keeps its own HTTPS callback. The site
+adds only the authentication call to `ingress.clientCalls`, not a backend
+service.
+
+Pass the same sites to the renderer and the read-only volume override:
 
 ```nix
 let

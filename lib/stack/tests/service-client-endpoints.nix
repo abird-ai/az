@@ -151,6 +151,7 @@
     http = {
       proxies.mail = protectedMail // {upstream.host = "domain";};
       staticSites.help = {
+        edgeAuthClient = "native";
         hostNames = ["help.example.test"];
         file = {
           path = "index.html";
@@ -194,10 +195,12 @@
     };
   };
   redirectVhosts = nginx.redirectVhostsFromDeclarations base declared.http.redirects;
-  staticSites = nginx.staticSitesFromDeclarations base declared.http.staticSites;
+  staticSites = nginx.staticSitesFromDeclarations ipv6 declared.http.staticSites;
+  staticCalls = ab.stack.ingress.clientCalls (ab.stack.ingress.normalize {http.staticSites = declared.http.staticSites;});
   split = ab.stack.ingress.splitByServerNames base.domains.mail {
     http = {
       inherit staticSites;
+      proxies.mail = mailProxy;
       redirects = redirectVhosts;
     };
   };
@@ -405,6 +408,20 @@ in
   assert !(pkgs.lib.hasInfix "alias /srv/help/;" httpConfig);
   assert helpSplit.rest.staticSites == split.matched.http.staticSites && helpSplit.matched.staticSites == split.rest.http.staticSites;
   assert pkgs.lib.hasInfix ":/srv/help:ro" (nginx.staticSiteComposeOverride staticSites);
+  assert staticCalls
+  == [
+    {
+      client = "native";
+      service = "oauth2-proxy";
+      portName = "http";
+      protocol = "tcp";
+    }
+  ];
+  assert fails (declare {http.staticSites.help = declared.http.staticSites.help // {edgeAuthClient = "denied";};});
+  assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" httpConfig && pkgs.lib.hasInfix "proxy_set_header Host help.example.test;" httpConfig;
+  assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" (nginx.renderServers {staticSites = helpSplit.rest.staticSites;});
+  assert pkgs.lib.hasInfix "proxy_set_header X-Forwarded-Host mail.example.test;" mailConfig;
+  assert builtins.all (pkgs.lib.hasInfix "proxy_pass http://[fd42::62]:4180;") [httpConfig mailConfig];
   assert fails (nginx.redirectVhostsFromDeclarations base (pkgs.lib.recursiveUpdate declared.http.redirects {legacy.to.path = "/$host";}));
   assert declared.http.proxies.mail.edgeAuthClient == routes.inbox.edgeAuthClient;
   assert mailProxy.upstreamProtocol == "http" && mailProxy.useUpstreamCsp && mailProxy.upstreams == proxy.upstreams;

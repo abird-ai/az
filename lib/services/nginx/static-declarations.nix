@@ -2,9 +2,11 @@
   pkgs,
   paths,
   isDnsName,
+  ingressComposerFor,
   mkStaticSite,
 }: serviceRegistry: declarations: let
   inherit (pkgs) lib;
+  composer = ingressComposerFor serviceRegistry;
   hosts = names:
     assert lib.assertMsg (names != [] && lib.all isDnsName names) "nginx static site requires DNS hostnames";
       lib.unique (map lib.toLower names);
@@ -29,14 +31,21 @@
   in ''install -Dm444 -T ${source} "$out"/${lib.escapeShellArg path}'';
   site = name: declaration: let
     files = declaration.files or [declaration.file];
-    names =
+    serverNames = hosts (
       lib.optionals (declaration ? domain) serviceRegistry.domains.${declaration.domain}
-      ++ (declaration.hostNames or []);
+      ++ (declaration.hostNames or [])
+    );
   in
     assert lib.assertMsg (paths.isName name) "invalid nginx static site name: ${name}";
     assert lib.assertMsg (lib.all (file: paths.isRepositoryPath file.path) files) "nginx static site ${name} requires relative file paths";
       mkStaticSite {
-        serverNames = hosts names;
+        inherit serverNames;
+        authRequest =
+          if declaration ? edgeAuthClient
+          then
+            (composer.withEdgeAuthClient declaration.edgeAuthClient).mkEdgeAuth null
+            // {publicOrigin = "https://${builtins.head serverNames}";}
+          else null;
         rootPath = pkgs.runCommand "nginx-static-${name}" {} (lib.concatMapStringsSep "\n" install files);
         routes = lib.concatMap route (declaration.routes or []);
       };

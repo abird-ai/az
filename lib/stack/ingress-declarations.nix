@@ -10,7 +10,7 @@
   proxyFields = ["accessLog" "client" "domain" "edgeAuthClient" "errorLog" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "rootRedirect" "service" "timeout" "upstream" "upstreamRedirects"];
   routeFields = ["client" "domain" "edgeAuthClient" "logout" "match" "path" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "service" "target" "timeout" "upstream" "upstreamRedirects"];
   streamProxyFields = ["client" "domain" "listenPort" "port" "portOnly" "protocol" "service"];
-  staticSiteFields = ["domain" "file" "files" "hostNames" "routes"];
+  staticSiteFields = ["domain" "edgeAuthClient" "file" "files" "hostNames" "routes"];
   staticFileFields = ["content" "path"];
   staticRouteFields = ["domain" "path"];
   httpRedirectFields = ["domain" "status" "to"];
@@ -303,7 +303,8 @@
           if declaration ? routes
           then {routes = map (normalizeStaticRoute name) routes;}
           else {}
-        );
+        )
+        // normalizeEdgeAuthClient "static site ${name}" declaration true;
   normalizeProxy = name: declaration:
     assert require (builtins.isAttrs declaration) "proxy ${name} must be an attribute set";
     assert requireOnly proxyFields declaration "proxy ${name}"; let
