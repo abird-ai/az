@@ -325,13 +325,16 @@ checkout, not AZ.
   OAuth2 fallback. Normalize a package `root` to its selected `outPath` with Nix
   context intact. Only inline files need a new store directory. Mount the
   directory read-only at `/srv/<name>`; links to other store paths would break.
-  Stack profiles and nginx [split sites](../../lib/core/split-static-sites.nix)
-  by root group and individual route hostname. A route-only partition has no
-  root hosts but retains the mount and access policy. nginx derives mount and
-  rate-limit keys from the site, serving host and normalized path without
-  folding punctuation. A site's `edgeAuthClient` adds only an OAuth2 call. nginx
-  compares callbacks on the serving hostname so a mounted site can share the
-  proxy's callback without relaxing upstream, port or policy checks.
+  Pass the literal index filename to nginx. Declared SPAs use nginx's reserved
+  paths so even public mounts reject missing assets and keep navigation under
+  the mount prefix. Stack profiles and nginx
+  [split sites](../../lib/core/split-static-sites.nix) by root group and
+  individual route hostname. A route-only partition has no root hosts but
+  retains the mount and access policy. nginx derives mount and rate-limit keys
+  from the site, serving host and normalized path without folding punctuation. A
+  site's `edgeAuthClient` adds only an OAuth2 call. nginx compares callbacks on
+  the serving hostname so a mounted site can share the proxy's callback without
+  relaxing upstream, port or policy checks.
 - `nginx.redirectVhostsFromDeclarations` uses the source domain group and
   `urlPublicFor` for the target. Only a literal path enters the nginx return
   directive; the renderer appends the query. No private service call.

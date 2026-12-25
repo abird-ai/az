@@ -153,8 +153,10 @@
       staticSites.help = {
         edgeAuthClient = "native";
         hostNames = ["help.example.test"];
+        index = "start.html";
+        singlePageApp = true;
         file = {
-          path = "index.html";
+          path = "start.html";
           content = "Mail help";
         };
         routes = map (path: {
@@ -196,7 +198,7 @@
   staticSites = nginx.staticSitesFromDeclarations ipv6 declared.http.staticSites;
   mounted = declare {
     http.staticSites.help = {
-      inherit (declared.http.staticSites.help) edgeAuthClient routes;
+      inherit (declared.http.staticSites.help) edgeAuthClient index routes singlePageApp;
       root = staticSites.help.rootPath;
     };
   };
@@ -428,6 +430,10 @@ in
   assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" httpConfig && pkgs.lib.hasInfix "proxy_set_header Host help.example.test;" httpConfig;
   assert mountedConfig == nginx.renderServers {staticSites = helpSplit.rest.staticSites;};
   assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" mountedConfig;
+  assert pkgs.lib.hasInfix "try_files $uri $uri/ /start.html;" httpConfig;
+  assert pkgs.lib.hasInfix "try_files $uri $uri/ /help/start.html;" mountedConfig;
+  assert pkgs.lib.hasInfix "try_files $uri =404;" mountedConfig;
+  assert fails (declare {http.staticSites.help = declared.http.staticSites.help // {index = "$uri";};});
   assert nginx.staticSiteComposeOverride mountedSites == nginx.staticSiteComposeOverride staticSites;
   assert builtins.hasContext (nginx.staticSiteComposeOverride mountedSites);
   assert fails (declare {

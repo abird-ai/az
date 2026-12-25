@@ -68,8 +68,8 @@ assert core.name == "ab-core"; let
           helper = import ./nginx/helper.nix {inherit pkgs;};
           staticSitesFromDeclarations = import ./nginx/static-declarations.nix {
             inherit pkgs paths;
-            inherit (core.validation) isDnsName;
-            inherit (nginx) ingressComposerFor mkStaticSite;
+            inherit (core.validation) isDnsName isLiteralFilename;
+            inherit (nginx) ingressComposerFor mkStaticSite staticReservedPaths;
           };
           module = ./nginx/module.nix;
           logsModule = import ./nginx/logs.nix;

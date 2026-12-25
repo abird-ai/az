@@ -10,7 +10,7 @@
   proxyFields = ["accessLog" "client" "domain" "edgeAuthClient" "errorLog" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "rootRedirect" "service" "timeout" "upstream" "upstreamRedirects"];
   routeFields = ["client" "domain" "edgeAuthClient" "logout" "match" "path" "policy" "port" "requestBody" "response" "responseHeaderBufferSize" "service" "target" "timeout" "upstream" "upstreamRedirects"];
   streamProxyFields = ["client" "domain" "listenPort" "port" "portOnly" "protocol" "service"];
-  staticSiteFields = ["domain" "edgeAuthClient" "file" "files" "hostNames" "root" "routes"];
+  staticSiteFields = ["domain" "edgeAuthClient" "file" "files" "hostNames" "index" "root" "routes" "singlePageApp"];
   staticFileFields = ["content" "path"];
   staticRouteFields = ["domain" "path"];
   httpRedirectFields = ["domain" "status" "to"];
@@ -290,9 +290,16 @@
       routes = declaration.routes or [];
     in
       assert require (domain == null || validDomain domain) "static site ${name} references an unknown domain group";
+      assert require (!(declaration ? index) || validation.isLiteralFilename declaration.index) "static site ${name} index must be a literal filename";
+      assert require (builtins.isBool (declaration.singlePageApp or false)) "static site ${name} singlePageApp must be boolean";
       assert require (builtins.isList routes) "static site ${name} routes must be a list";
       assert require (domain != null || hostNames != [] || routes != []) "static site ${name} must declare a domain, hostNames or routes";
         normalizeStaticSource name declaration
+        // builtins.intersectAttrs {
+          index = null;
+          singlePageApp = null;
+        }
+        declaration
         // (
           if declaration ? hostNames
           then {inherit hostNames;}

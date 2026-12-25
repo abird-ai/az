@@ -1481,6 +1481,13 @@ every hostname in the `mail` group. To serve **only** those paths, omit `domain`
 and `hostNames` on the site and keep `routes`. The files won't take over `/` on
 the mail host.
 
+By default nginx serves `index.html` and returns 404 for missing documents. For
+a single-page app, set `singlePageApp = true;` on the site. If the bundle uses a
+different entry file, set `index = "start.html";` and include that file at its
+root. A visit to `/help/inbox` then falls back to `/help/start.html`. Missing
+assets still return 404. Root fallback skips reserved paths such as `/api` and
+`/oauth2`.
+
 The site adds no access policy by default. To require sign-in on the root and
 every mount, set `edgeAuthClient = "edge";` on `help`. The registry must admit
 `edge` to `oauth2-proxy.http`. Each host keeps its own HTTPS callback. The site

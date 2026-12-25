@@ -2,8 +2,10 @@
   pkgs,
   paths,
   isDnsName,
+  isLiteralFilename,
   ingressComposerFor,
   mkStaticSite,
+  staticReservedPaths,
 }: serviceRegistry: declarations: let
   inherit (pkgs) lib;
   composer = ingressComposerFor serviceRegistry;
@@ -34,6 +36,7 @@
     source = pkgs.writeText "nginx-static-file" content;
   in ''install -Dm444 -T ${source} "$out"/${lib.escapeShellArg path}'';
   site = name: declaration: let
+    singlePageApp = declaration.singlePageApp or false;
     files = declaration.files or (lib.optional (declaration ? file) declaration.file);
     serverNames = hosts (declaration.domain or null) (declaration.hostNames or []);
     routes = lib.concatMap route (declaration.routes or []);
@@ -43,12 +46,15 @@
       else builtins.head serverNames;
   in
     assert lib.assertMsg (paths.isName name) "invalid nginx static site name: ${name}";
+    assert lib.assertMsg (!(declaration ? index) || isLiteralFilename declaration.index) "nginx static site ${name} requires a literal index filename";
     assert lib.assertMsg (!(declaration ? root) || (builtins.isString declaration.root && builtins.hasContext declaration.root && lib.isStorePath declaration.root))
     "nginx static site ${name} requires a package output path";
     assert lib.assertMsg (lib.all (file: paths.isRepositoryPath file.path) files) "nginx static site ${name} requires relative file paths";
     assert lib.assertMsg (serverNames != [] || routes != []) "nginx static site ${name} needs a root or route";
       mkStaticSite {
-        inherit serverNames routes;
+        inherit serverNames routes singlePageApp;
+        index = declaration.index or "index.html";
+        reservedPaths = lib.optionals singlePageApp staticReservedPaths;
         authRequest =
           if declaration ? edgeAuthClient
           then

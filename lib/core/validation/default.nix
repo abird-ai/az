@@ -52,6 +52,9 @@ in {
     && builtins.match "${dnsLabel}([.]${dnsLabel})*" value != null
     && builtins.match "(.+[.])?[0-9]+" value == null;
 
+  isLiteralFilename = value:
+    builtins.isString value && builtins.match "[A-Za-z0-9_-][A-Za-z0-9._-]*" value != null;
+
   isName = value:
     builtins.isString value
     && builtins.stringLength value <= 64
