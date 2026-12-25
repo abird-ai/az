@@ -137,10 +137,15 @@ instances stopped; starting the target is a separate operation. For incompatible
 records, use their original release under exclusive ownership, never rewrite
 them.
 
-A boot service resumes pending or interrupted jobs. Running transfers persist
-engine, stage, entry, and byte progress in the job record. Source transfer
-processes emit framed JSON progress on stderr; the controller parses it
-concurrently with bounded diagnostics and keeps final structured JSON on stdout.
+A boot service resumes pending work and restartable operations. After dispatch,
+a worker interruption, lost reply or failed deployment command leaves the system
+or Nixbot job failed with `outcome_unconfirmed`. A failed command alone cannot
+prove that no host switched. Inspect the target's status and receipts, then
+recover or supersede the job through its owning transaction. A pre-dispatch
+admission refusal does not set this flag. Running transfers persist engine,
+stage, entry, and byte progress in the job record. Source transfer processes
+emit framed JSON progress on stderr; the controller parses it concurrently with
+bounded diagnostics and keeps final structured JSON on stdout.
 
 Local backups store job-scoped snapshots below the manifest's backup root. A
 quiesced local backup, restore or wipe requires the transaction to hold the

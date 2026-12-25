@@ -359,19 +359,7 @@ fn required_nonempty<'a>(value: Option<&'a str>, name: &str) -> Result<&'a str> 
 }
 
 pub fn validate_host_name(name: &str) -> Result<()> {
-    let valid = !name.is_empty()
-        && name
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        && name
-            .as_bytes()
-            .first()
-            .is_some_and(u8::is_ascii_alphanumeric)
-        && name
-            .as_bytes()
-            .last()
-            .is_some_and(u8::is_ascii_alphanumeric);
-    if !valid {
+    if !az_agent::deployment::is_nixbot_host_name(name) {
         bail!(
             "host name must start and end with a letter or number and contain only letters, numbers, and hyphens: {name}"
         );

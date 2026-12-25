@@ -1187,6 +1187,9 @@ fn supervisor_fences_the_snapshot_and_only_reverses_its_own_completed_switch() {
     std::os::unix::fs::symlink(dir.join("new"), dir.join("profile")).unwrap();
     for invalid in [
         format!("{record}Admitted=0\n"),
+        format!("{record}Admitted=0"),
+        record.replace("Result=success", "Result=suc\0cess"),
+        record.replace("Result=success", "Result=success="),
         record.replace("SchemaVersion=2", "SchemaVersion=3"),
         record.replace("Result=success", "Result=exit-code"),
     ] {
@@ -1248,6 +1251,9 @@ fn supervisor_fences_the_snapshot_and_only_reverses_its_own_completed_switch() {
         "if [ \"$3\" = ActiveState ]; then echo inactive; else echo queued; fi",
     ] {
         executable(&dir.join("systemctl"), &format!("#!/bin/sh\n{body}\n"));
+        let observation = run(&deploy::observation_command().args[1]);
+        assert!(observation.status.success());
+        assert!(String::from_utf8_lossy(&observation.stdout).contains("ActiveState=unknown"));
         assert!(!run(review).status.success());
     }
     executable(
@@ -1335,7 +1341,6 @@ fn profile_recovery_requires_current_locked_evidence_and_never_replays_switch() 
         &path.join("new/sw/bin/nix-env"),
         "#!/bin/sh\necho promoted >>events\nln -sfn \"$4\" \"$2\"\n",
     );
-    executable(&path.join("systemctl"), "#!/bin/sh\necho inactive\n");
     executable(
         &path.join("new/sw/bin/az-agent-generation-preflight"),
         "#!/bin/sh\nexit 0\n",
@@ -1349,6 +1354,9 @@ fn profile_recovery_requires_current_locked_evidence_and_never_replays_switch() 
         local("new"),
         local("old")
     );
+    let systemctl = path.join("systemctl");
+    let idle = "#!/bin/sh\nif [ \"$3\" = ActiveState ]; then echo inactive; fi\n";
+    executable(&systemctl, idle);
     for invalid in [
         receipt.replace("Phase=promotion", "Phase=switching"),
         receipt.replace("Result=running", "Result=success"),
@@ -1359,8 +1367,19 @@ fn profile_recovery_requires_current_locked_evidence_and_never_replays_switch() 
         assert!(!run_admission(&script).status.success());
         assert!(!path.join("events").exists());
     }
-    fs::write(&record, receipt).unwrap();
+    fs::write(&record, &receipt).unwrap();
     assert!(path.join("host-lock").is_dir());
+    for body in [
+        "echo inactive; exit 1",
+        "if [ \"$3\" = ActiveState ]; then echo inactive; else exit 1; fi",
+        "if [ \"$3\" = ActiveState ]; then echo inactive; else echo queued; fi",
+    ] {
+        executable(&systemctl, &format!("#!/bin/sh\n{body}\n"));
+        assert!(!run_admission(&script).status.success(), "{body}");
+        assert!(!path.join("events").exists());
+        assert_eq!(fs::read_to_string(&record).unwrap(), receipt);
+    }
+    executable(&systemctl, idle);
     let result = run_admission(&script);
     assert!(
         result.status.success(),

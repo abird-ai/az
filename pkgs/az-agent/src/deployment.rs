@@ -9,6 +9,38 @@ pub const UNCOMMITTED_CONTROLLER_REVISION: &str = "UNCOMMITTED-CONTROLLER-GENERA
 /// In precedence order; neither input is allowed on controller deployments.
 pub const OVERLAY_ENVIRONMENT: [&str; 2] = ["AZ_CONFIG_OVERRIDE", "NIXBOT_CONFIG_OVERRIDE_PATH"];
 
+pub fn parse_nixbot_boolean(name: &str, value: &str) -> Result<bool> {
+    match value {
+        "1" | "true" | "TRUE" | "yes" | "YES" | "on" | "ON" => Ok(true),
+        "" | "0" | "false" | "FALSE" | "no" | "NO" | "off" | "OFF" => Ok(false),
+        _ => bail!("{name} has unsupported boolean value: {value}"),
+    }
+}
+
+/// A move journals exit zero as a completed deployment. Never silently
+/// override an operator's dry run to turn it into a real switch.
+pub fn validate_move_environment(read: impl Fn(&str) -> Option<std::ffi::OsString>) -> Result<()> {
+    if read("NIXBOT_NIX_CONFIG").is_some_and(|name| !name.is_empty()) {
+        bail!("move deployment takes the Nix config from inventory; unset NIXBOT_NIX_CONFIG");
+    }
+    if read("NIXBOT_GOAL").is_some_and(|goal| !goal.is_empty() && goal != "switch") {
+        bail!("move deployment requires NIXBOT_GOAL=switch");
+    }
+    for name in ["NIXBOT_DRY", "NIXBOT_NO_VERIFY"] {
+        if let Some(value) = read(name)
+            && parse_nixbot_boolean(name, value.to_str().context("invalid Nixbot boolean")?)?
+        {
+            bail!("move deployment requires a verified switch; unset {name}");
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_controller_deploy_environment() -> Result<()> {
+    validate_move_environment(|name| std::env::var_os(name))?;
+    reject_nixbot_deploy_overlay()
+}
+
 pub fn reject_nixbot_deploy_overlay() -> Result<()> {
     for name in OVERLAY_ENVIRONMENT {
         if std::env::var_os(name).is_some_and(|value| !value.is_empty()) {
@@ -74,6 +106,39 @@ pub struct NixbotDeployRequest {
 }
 
 impl NixbotDeployRequest {
+    /// The caller supplies the revision and route/overlay policy. All move
+    /// entry points use the same bounded selection and serial execution.
+    pub fn deploy_arguments(&self) -> Result<Vec<String>> {
+        validate_nixbot_deploy_request(self)?;
+        let hosts = self.host_selectors();
+        let mut arguments = match hosts.as_slice() {
+            [host] => vec!["--host".to_owned(), host.clone()],
+            _ => vec!["--hosts".to_owned(), hosts.join(",")],
+        };
+        if let Some(nix_config) = &self.nix_config {
+            arguments.extend(["--nix-config".to_owned(), nix_config.clone()]);
+        }
+        if !self.required_hosts.is_empty() {
+            arguments.extend(["--require-hosts".to_owned(), self.required_hosts.join(",")]);
+        }
+        arguments.extend(
+            [
+                "--build-plan-jobs",
+                "1",
+                "--build-jobs",
+                "1",
+                "--deploy-jobs",
+                "1",
+                "--verify-jobs",
+                "1",
+                "--no-rollback",
+            ]
+            .into_iter()
+            .map(str::to_owned),
+        );
+        Ok(arguments)
+    }
+
     pub fn host_selectors(&self) -> Vec<String> {
         let mut selected = vec![self.host.clone()];
         selected.extend(
@@ -127,7 +192,46 @@ pub fn validate_nixbot_deploy_policy(policy: &NixbotDeployPolicy) -> Result<()> 
     Ok(())
 }
 
+/// An uncommitted generation can expose a manifest, but cannot run moves.
+pub fn validate_nixbot_controller(policy: &NixbotDeployPolicy) -> Result<()> {
+    validate_nixbot_deploy_policy(policy)?;
+    if policy.revision == UNCOMMITTED_CONTROLLER_REVISION {
+        bail!(
+            "controller generation is uncommitted; deploy a committed controller generation first"
+        );
+    }
+    Ok(())
+}
+
 pub fn validate_nixbot_deploy_request(request: &NixbotDeployRequest) -> Result<()> {
+    validate_nixbot_deploy_record(request)?;
+    // Even a single host becomes --hosts when there are exclusions.
+    if request.host == "all"
+        || request
+            .required_hosts
+            .iter()
+            .chain(&request.exclude_hosts)
+            .any(|host| host == "all")
+    {
+        bail!("Nixbot deployment requires concrete hosts, not the fleet selector 'all'");
+    }
+    if let Some(config) = &request.nix_config {
+        if !is_nixbot_host_name(config) {
+            bail!("Nixbot deployment Nix config is invalid");
+        }
+        if request
+            .required_hosts
+            .iter()
+            .any(|host| host != &request.host)
+        {
+            bail!("--nix-config requires one positive, exact host selector");
+        }
+    }
+    Ok(())
+}
+
+/// The v1 wire grammar remains readable even when a selection is no longer runnable.
+pub(crate) fn validate_nixbot_deploy_record(request: &NixbotDeployRequest) -> Result<()> {
     if !is_nixbot_host_name(&request.host) {
         bail!("Nixbot deployment host is invalid");
     }
@@ -219,7 +323,7 @@ fn is_safe_name(value: &str) -> bool {
 /// Nixbot inventory keys are logical host identifiers, not DNS names or SSH
 /// targets. Keep this grammar aligned with Nixbot's exact-host selector so a
 /// request accepted by the agent cannot fail later at deployment selection.
-fn is_nixbot_host_name(value: &str) -> bool {
+pub fn is_nixbot_host_name(value: &str) -> bool {
     !value.is_empty()
         && value
             .bytes()
@@ -275,6 +379,12 @@ mod tests {
         };
         validate_nixbot_deploy_policy(&policy).unwrap();
         validate_nixbot_deploy_request(&request).unwrap();
+        let mut invalid = request.clone();
+        invalid.nix_config = Some("not.a-configuration".into());
+        assert!(validate_nixbot_deploy_request(&invalid).is_err());
+        let mut invalid = request.clone();
+        invalid.required_hosts.push("another-target".into());
+        assert!(validate_nixbot_deploy_request(&invalid).is_err());
         let mut invalid = request;
         invalid.revision = Some("not-a-commit".to_owned());
         assert!(validate_nixbot_deploy_request(&invalid).is_err());

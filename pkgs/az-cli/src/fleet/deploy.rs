@@ -226,7 +226,8 @@ if [[ -e $latest || -L $latest ]]; then
     for key in "${!receipt[@]}"; do
         printf 'AZ-RESULT %s=%s\n' "$key" "${receipt[$key]}"
     done
-    printf 'AZ-RESULT ActiveState=%s\n' "$(systemctl show --property=ActiveState --value "$unit" 2>/dev/null || true)"
+    active=$(writer_state 2>/dev/null) || active=unknown
+    printf 'AZ-RESULT ActiveState=%s\n' "$active"
     [[ $(readlink "$latest") == "$unit.result" ]]
 fi
 [[ $(readlink -e /run/current-system) == "$current" ]]
@@ -252,22 +253,33 @@ rejected_switch() {
        ${receipt[PreviousSystemPath]} == "${receipt[PreviousProfilePath]}" &&
        ${receipt[PreviousSystemPath]} != "${receipt[RequestedSystemPath]}" ]]
 }
-rejection_writer_idle() {
+writer_state() {
     local unit=${receipt[DeploymentUnit]} active job
-    active=$(systemctl show -p ActiveState --value "$unit") || return 1
-    [[ $active == inactive || $active == failed ]] || return 1
-    job=$(systemctl show -p Job --value "$unit") && [[ -z $job ]]
+    active=$(/run/current-system/sw/bin/systemctl show -p ActiveState --value "$unit") || return 1
+    if [[ $active == inactive || $active == failed ]]; then
+        job=$(/run/current-system/sw/bin/systemctl show -p Job --value "$unit") || return 1
+        [[ -z $job ]] || return 1
+    fi
+    printf '%s\n' "$active"
+}
+writer_idle() {
+    local active
+    active=$(writer_state) && [[ $active == inactive || $active == failed ]]
 }
 read_receipt() {
-    local name file key value review
+    local name file record line key review
     name=$(readlink "$latest") || return 1
     [[ $name =~ ^nixbot-(switch|rollback)-to-configuration-[a-fA-F0-9]{32}-[a-f0-9]{16}\.result$ ]] || return 1
     file=${latest%/*}/$name
     [[ -f $file && ! -L $file && -s $file ]] || return 1
-    while IFS='=' read -r key value; do
-        [[ $key =~ ^[a-zA-Z]+$ && ! -v receipt[$key] ]] || return 1
-        receipt[$key]=$value
-    done <"$file"
+    # Reject embedded NULs and an unterminated last field, even after a valid prefix.
+    if IFS= read -r -d '' record <"$file"; then return 1; fi
+    [[ $record == *$'\n' ]] || return 1
+    while IFS= read -r line; do
+        key=${line%%=*}
+        [[ $line == *=* && $key =~ ^[a-zA-Z]+$ && ! -v receipt[$key] ]] || return 1
+        receipt[$key]=${line#*=}
+    done <<<"${record%$'\n'}"
     [[ ${receipt[SchemaVersion]-} == 2 && ${receipt[OutcomeSource]-} == marker &&
        ${receipt[DeploymentUnit]-}.result == "$name" && ${receipt[RequestedSystemPath]-} &&
        ${receipt[PreviousSystemPath]-} && -v receipt[PreviousProfilePath] &&
@@ -286,7 +298,7 @@ read_receipt() {
         rejected_switch && [[ -f $review && ! -L $review && ! $review -ef $file &&
             $(stat -c '%u:%a' -- "$review") == "$EUID:600" ]] &&
             cmp -s -- "$review" "$file" || return 1
-        if rejection_writer_idle; then receipt[RejectionReview]=confirmed; fi
+        if writer_idle; then receipt[RejectionReview]=confirmed; fi
     fi
 }
 "#;
@@ -1516,7 +1528,7 @@ read_receipt
 [[ ${{receipt[DeploymentUnit]}} == {unit} && ${{receipt[RequestedSystemPath]}} == {system} &&
    ${{receipt[PreviousSystemPath]}} == {original} ]]
 rejected_switch
-rejection_writer_idle
+writer_idle
 [[ $({SYSTEM_READLINK} -e {CURRENT_SYSTEM}) == {original} && $({SYSTEM_READLINK} -e {SYSTEM_PROFILE}) == {original} ]]
 file={unit}.result
 log={unit}.log
@@ -1578,7 +1590,7 @@ read_receipt
    ${{receipt[Phase]}} == promotion && ${{receipt[Promotion]}} == profile-only &&
    ${{receipt[RequestedSystemPath]}} == {system} && ${{receipt[PreviousSystemPath]}} == {original} &&
    ${{receipt[PreviousProfilePath]}} == {previous} ]]
-case "$({SYSTEM_SYSTEMCTL} show -p ActiveState --value {unit})" in inactive|failed) ;; *) exit 1 ;; esac
+writer_idle
 [[ $({SYSTEM_READLINK} -e {CURRENT_SYSTEM}) == {system} ]]
 {admission}
 profile=$({SYSTEM_READLINK} -e {SYSTEM_PROFILE})

@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use az_agent::deployment::{
-    NixbotDeployRequest, UNCOMMITTED_CONTROLLER_REVISION, validate_nixbot_deploy_request,
+    NixbotDeployRequest, UNCOMMITTED_CONTROLLER_REVISION, validate_move_environment,
+    validate_nixbot_deploy_request,
 };
 use az_agent::instance::{
     InstanceControlAction, InstanceControlRequest, InstanceMigrationPhase, InstanceMigrationRequest,
@@ -230,6 +231,13 @@ pub struct HostSummary<'a> {
     pub local: bool,
     pub groups: &'a BTreeSet<String>,
     pub agent_program: &'a Path,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum JobSupersession {
+    ConfirmedOnly,
+    /// A one-shot operator decision, never a standing controller setting.
+    OperatorReviewed,
 }
 
 pub struct NativeAdapter {
@@ -1758,6 +1766,7 @@ pub fn run_local_nixbot_deploy(
     repository_root: &Path,
     request: &NixbotDeployRequest,
 ) -> Result<()> {
+    validate_move_environment(|name| std::env::var_os(name))?;
     let mut command = local_nixbot_command(nix_program);
     command
         .current_dir(repository_root)
@@ -1795,6 +1804,7 @@ pub fn local_nixbot_deploy_invocation(
     request: &NixbotDeployRequest,
     environment: &crate::fleet::environment::Environment,
 ) -> Result<crate::fleet::cli::Invocation> {
+    validate_move_environment(|name| environment.value(name).map(Into::into))?;
     crate::fleet::cli::Invocation::parse_legacy_with_environment(
         local_nixbot_deploy_arguments(request)?,
         environment,
@@ -1802,7 +1812,6 @@ pub fn local_nixbot_deploy_invocation(
 }
 
 fn local_nixbot_deploy_arguments(request: &NixbotDeployRequest) -> Result<Vec<String>> {
-    validate_nixbot_deploy_request(request)?;
     let revision = request
         .revision
         .as_deref()
@@ -1814,37 +1823,7 @@ fn local_nixbot_deploy_arguments(request: &NixbotDeployRequest) -> Result<Vec<St
         "--route".to_owned(),
         "auto".to_owned(),
     ];
-    let host_selectors = request.host_selectors();
-    if host_selectors.len() == 1 {
-        arguments.extend(["--host".to_owned(), request.host.clone()]);
-    } else {
-        let hosts = host_selectors.join(",");
-        arguments.extend(["--hosts".to_owned(), hosts]);
-    }
-    if let Some(nix_config) = &request.nix_config {
-        arguments.extend(["--nix-config".to_owned(), nix_config.clone()]);
-    }
-    if !request.required_hosts.is_empty() {
-        arguments.extend([
-            "--require-hosts".to_owned(),
-            request.required_hosts.join(","),
-        ]);
-    }
-    arguments.extend(
-        [
-            "--build-plan-jobs",
-            "1",
-            "--build-jobs",
-            "1",
-            "--deploy-jobs",
-            "1",
-            "--verify-jobs",
-            "1",
-            "--no-rollback",
-        ]
-        .into_iter()
-        .map(str::to_owned),
-    );
+    arguments.extend(request.deploy_arguments()?);
     Ok(arguments)
 }
 
@@ -2391,6 +2370,7 @@ impl NativeAdapter {
             None
         };
         if let (Some(local), Some(request)) = (&self.local_nixbot, &nixbot_request) {
+            validate_move_environment(|name| std::env::var_os(name))?;
             validate_nixbot_deploy_request(request)?;
             if request.revision.as_deref() != Some(local.revision.as_str()) {
                 bail!("local Nixbot route did not resolve the invoking repository revision");
@@ -2631,10 +2611,12 @@ impl NativeAdapter {
             ],
             &serde_json::to_vec(spec).context("serialize materialized agent job spec")?,
         )?;
-        submitted
+        let job = submitted
             .pointer_mut("/result/job")
             .map(Value::take)
-            .context("agent job submission has no job record")
+            .context("agent job submission has no job record")?;
+        require_confirmed_outcome(host, &job)?;
+        Ok(job)
     }
 
     pub fn run_profile_job_result(
@@ -2749,6 +2731,7 @@ impl NativeAdapter {
                 last_progress = Some(progress.clone());
                 last_report = Instant::now();
             }
+            require_confirmed_outcome(host, &value["result"])?;
             let status = value
                 .pointer("/result/status")
                 .and_then(Value::as_str)
@@ -3770,8 +3753,12 @@ impl<'a> WorkflowItemAdapter<'a> {
         Ok(())
     }
 
-    pub fn assert_active_job_failed(&self, transaction: &Transaction) -> Result<()> {
-        let (host, job_id, state) = self.active_job_status(transaction)?;
+    pub fn assert_active_job_failed(
+        &self,
+        transaction: &Transaction,
+        policy: JobSupersession,
+    ) -> Result<()> {
+        let (host, job_id, state) = self.read_active_job_status(transaction, policy)?;
         if state != "failed" {
             bail!(
                 "host-agent job {job_id:?} on {host:?} is {state:?}; only a terminal failed job can be superseded"
@@ -3781,6 +3768,14 @@ impl<'a> WorkflowItemAdapter<'a> {
     }
 
     pub fn active_job_status(&self, transaction: &Transaction) -> Result<(String, String, String)> {
+        self.read_active_job_status(transaction, JobSupersession::ConfirmedOnly)
+    }
+
+    fn read_active_job_status(
+        &self,
+        transaction: &Transaction,
+        policy: JobSupersession,
+    ) -> Result<(String, String, String)> {
         let operation = transaction
             .active_step
             .as_deref()
@@ -3800,6 +3795,9 @@ impl<'a> WorkflowItemAdapter<'a> {
                 job_id.to_owned(),
             ],
         )?;
+        if policy == JobSupersession::ConfirmedOnly {
+            require_confirmed_outcome(&host, &status["result"])?;
+        }
         let state = status
             .pointer("/result/status")
             .and_then(Value::as_str)
@@ -4729,6 +4727,19 @@ fn default_agent_poll_interval_ms() -> u64 {
     1_000
 }
 
+fn require_confirmed_outcome(host: &str, job: &Value) -> Result<()> {
+    if job["outcome_unconfirmed"] == true {
+        let id = job
+            .pointer("/spec/job_id")
+            .and_then(Value::as_str)
+            .unwrap_or("unknown");
+        bail!(
+            "deployment job {id:?} on {host:?} has an unconfirmed outcome; inspect target status before explicitly superseding it"
+        );
+    }
+    Ok(())
+}
+
 fn default_job_timeout_seconds() -> u64 {
     86_400
 }
@@ -5639,6 +5650,21 @@ mod tests {
             ("NIXBOT_HOSTS".to_owned(), "wrong-system".to_owned()),
             ("NIXBOT_ROUTE".to_owned(), "cf".to_owned()),
         ]));
+        for (name, value) in [
+            ("NIXBOT_DRY", "1"),
+            ("NIXBOT_NO_VERIFY", "yes"),
+            ("NIXBOT_GOAL", "boot"),
+            ("NIXBOT_GOAL", "test"),
+            ("NIXBOT_GOAL", "dry-activate"),
+            ("NIXBOT_NIX_CONFIG", "wrong-generation"),
+        ] {
+            let overrides = crate::fleet::environment::Environment::from_map(BTreeMap::from([(
+                name.to_owned(),
+                value.to_owned(),
+            )]));
+            let error = local_nixbot_deploy_invocation(&request, &overrides).unwrap_err();
+            assert!(error.to_string().contains(name), "{error}");
+        }
         let invocation = local_nixbot_deploy_invocation(&request, &environment).unwrap();
         assert_eq!(invocation.action, crate::fleet::cli::Action::Deploy);
         assert_eq!(
@@ -5754,9 +5780,17 @@ mod tests {
         let actual = fs::read_to_string(&arguments).unwrap();
         assert!(actual.contains("--hosts\ntarget-system,other-system,-old-system\n"));
         assert!(actual.contains("--require-hosts\ntarget-system,other-system\n"));
+        fs::remove_file(&arguments).unwrap();
+        let mut required = request.clone();
+        required.required_hosts.push("all".into());
+        let mut excluded = request.clone();
+        excluded.exclude_hosts.push("all".into());
+        for wildcard in [required, excluded] {
+            assert!(run_local_nixbot_deploy(&nix, temp.path(), &wildcard).is_err());
+            assert!(!arguments.exists(), "wildcard reached the local runner");
+        }
         let mut invalid = request;
         invalid.revision = Some(UNCOMMITTED_CONTROLLER_REVISION.to_owned());
-        fs::remove_file(&arguments).unwrap();
         assert!(run_local_nixbot_deploy(&nix, temp.path(), &invalid).is_err());
         assert!(
             !arguments.exists(),

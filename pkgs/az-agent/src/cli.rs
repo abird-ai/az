@@ -24,7 +24,7 @@ use crate::instance::{
 };
 use crate::instance_backup::{InstanceBackupAction, run_instance_backup, validate_instance_backup};
 use crate::job::{
-    JobExecution, JobOperation, JobProjectionBinding, JobSpec, JobStatus, JobStore,
+    JobExecution, JobOperation, JobProjectionBinding, JobRecord, JobSpec, JobStatus, JobStore,
     projected_hold_job_id, projected_release_job_id,
 };
 use crate::journal::{JournalOutput, JournalStreamResult, Journalctl};
@@ -1396,7 +1396,7 @@ fn execute_desired_resource_states_with_mode(
                             .map(|job_id| jobs.status_optional(job_id))
                             .transpose()?
                             .flatten()
-                            .is_some_and(|job| job.status == JobStatus::Failed);
+                            .is_some_and(|job| job.confirmed_failure());
                         if convergence_mode == DesiredResourceConvergenceMode::DeferHeld
                             && !desired.id.starts_with("host:")
                             && desired.hold_declaration_id().is_some()
@@ -1620,7 +1620,7 @@ fn preflight_desired_active_resource(
             if desired.id.starts_with("host:") {
                 bail!("host-scoped {detail}");
             }
-            if existing.status != JobStatus::Failed {
+            if !existing.confirmed_failure() {
                 bail!(
                     "{detail} and has unsafe status {:?}; only terminal failed jobs may defer",
                     existing.status
@@ -2477,6 +2477,14 @@ fn operation_name(operation: ServiceOperation) -> &'static str {
     }
 }
 
+fn job_summary(job: &JobRecord) -> String {
+    let mut summary = format!("job {:?} is {:?}", job.spec.job_id, job.status);
+    if job.outcome_unconfirmed {
+        summary.push_str("; deployment outcome unconfirmed, inspect target status before recovery");
+    }
+    summary
+}
+
 fn execute_job(
     command: JobCommand,
     jobs: &JobStore,
@@ -2488,9 +2496,6 @@ fn execute_job(
         JobCommand::Submit(args) => {
             let defer = args.defer;
             let spec = read_job_spec(&args.spec)?;
-            if matches!(spec.operation, JobOperation::NixbotDeploy { .. }) {
-                crate::deployment::reject_nixbot_deploy_overlay()?;
-            }
             let submitted = jobs.submit(spec)?;
             let job = if defer {
                 submitted.job
@@ -2511,7 +2516,7 @@ fn execute_job(
                 })?
             };
             Ok(CommandOutput {
-                human: format!("job {:?} is {:?}", job.spec.job_id, job.status),
+                human: job_summary(&job),
                 value: json!({
                     "ok": true,
                     "operation": "job_submit",
@@ -2534,7 +2539,7 @@ fn execute_job(
         JobCommand::Show(args) => {
             let job = jobs.status(&args.job_id)?;
             Ok(CommandOutput {
-                human: format!("job {:?} is {:?}", job.spec.job_id, job.status),
+                human: job_summary(&job),
                 value: json!({ "ok": true, "operation": "job_status", "result": job }),
             })
         }
@@ -2542,10 +2547,7 @@ fn execute_job(
             let expected = args.spec.as_deref().map(read_job_spec).transpose()?;
             let retried = jobs.retry(&args.job_id, expected.as_ref())?;
             Ok(CommandOutput {
-                human: format!(
-                    "job {:?} is {:?}",
-                    retried.job.spec.job_id, retried.job.status
-                ),
+                human: job_summary(&retried.job),
                 value: json!({
                     "ok": true,
                     "operation": "job_retry",
@@ -2678,10 +2680,10 @@ fn materialize_job_spec(args: JobIntentArgs, resource_manifest_path: &Path) -> R
     } else if let Some(name) = args.job_operation.deploy {
         JobOperation::Deploy { name }
     } else if let Some(request) = args.job_operation.nixbot_deploy {
-        crate::deployment::reject_nixbot_deploy_overlay()?;
-        JobOperation::NixbotDeploy {
-            request: serde_json::from_str(&request).context("parse --nixbot-deploy request")?,
-        }
+        crate::deployment::validate_controller_deploy_environment()?;
+        let request = serde_json::from_str(&request).context("parse --nixbot-deploy request")?;
+        crate::deployment::validate_nixbot_deploy_request(&request)?;
+        JobOperation::NixbotDeploy { request }
     } else {
         bail!("job intent requires exactly one operation selector")
     };

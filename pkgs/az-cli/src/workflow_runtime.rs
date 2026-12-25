@@ -10,7 +10,7 @@ use az_agent::resource::DataRootPlan;
 use az_agent::sha256::digest_bytes;
 use serde::{Deserialize, Serialize};
 
-use crate::agent_adapter::{NativeAdapter, WorkflowItemAdapter};
+use crate::agent_adapter::{JobSupersession, NativeAdapter, WorkflowItemAdapter};
 use crate::backup_runtime::{BackupPhase, BackupRecord};
 use crate::progress::{
     StepProgress, command_step_completed, command_step_failed, command_step_started,
@@ -1432,8 +1432,9 @@ pub fn supersede_failed_workflow_jobs(
     store: &WorkflowStore,
     record: &mut TransactionRecord,
     adapter: &mut NativeAdapter,
+    policy: JobSupersession,
 ) -> Result<Vec<(String, String)>> {
-    let candidates = validate_failed_workflow_jobs(store, record, adapter)?;
+    let candidates = validate_failed_workflow_jobs(store, record, adapter, policy)?;
     let action = record
         .pending_action
         .context("validated transaction lost its pending action")?;
@@ -1558,10 +1559,19 @@ pub fn supersede_terminal_failed_workflow_jobs(
     Ok(superseded)
 }
 
+pub fn has_confirmed_job_failure(
+    store: &WorkflowStore,
+    record: &mut TransactionRecord,
+    adapter: &mut NativeAdapter,
+) -> bool {
+    validate_failed_workflow_jobs(store, record, adapter, JobSupersession::ConfirmedOnly).is_ok()
+}
+
 pub fn validate_failed_workflow_jobs(
     store: &WorkflowStore,
     record: &mut TransactionRecord,
     adapter: &mut NativeAdapter,
+    policy: JobSupersession,
 ) -> Result<Vec<String>> {
     refresh_child_journals(store, record)?;
     let action = record
@@ -1585,7 +1595,7 @@ pub fn validate_failed_workflow_jobs(
             continue;
         }
         let item_adapter = WorkflowItemAdapter::new(adapter, &item);
-        item_adapter.assert_active_job_failed(child)?;
+        item_adapter.assert_active_job_failed(child, policy)?;
         candidates.push(item_id);
     }
 
@@ -2608,6 +2618,41 @@ mod tests {
         assert_eq!(
             record.items["chat"].active_job_id.as_deref(),
             Some("move-refresh--chat-rollback-deploy-rollback")
+        );
+
+        record.pending_action = Some(Action::Rollback);
+        let agent = state.path().join("agent");
+        crate::test_support::write_executable(
+            &agent,
+            r#"#!/bin/sh
+printf '%s\n' '{"ok":true,"result":{"status":"failed","outcome_unconfirmed":true,"spec":{"job_id":"move-refresh--chat-rollback-deploy-rollback"}}}'
+"#,
+        )
+        .unwrap();
+        let mut adapter = NativeAdapter::from_config(serde_json::from_value(serde_json::json!({
+            "schema_version": 1,
+            "ssh": {"program": "/bin/false"},
+            "hosts": {"manager": {"local": true, "address": "localhost", "agent_program": agent, "agent_prefix": []}}
+        })).unwrap());
+        let error = supersede_failed_workflow_jobs(
+            &store,
+            &mut record,
+            &mut adapter,
+            JobSupersession::ConfirmedOnly,
+        )
+        .unwrap_err();
+        assert!(error.to_string().contains("inspect target status"));
+        let replacements = supersede_failed_workflow_jobs(
+            &store,
+            &mut record,
+            &mut adapter,
+            JobSupersession::OperatorReviewed,
+        )
+        .unwrap();
+        assert_eq!(replacements.len(), 1);
+        assert_eq!(
+            replacements[0].1,
+            format!("{}-attempt-1", replacements[0].0)
         );
     }
 

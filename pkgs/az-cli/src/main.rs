@@ -17,8 +17,9 @@ use az_agent::job::{projected_hold_job_id, projected_release_job_id};
 use az_agent::sha256::digest_bytes;
 use az_agent::transfer::{TransferDefinition, transfer_with_excludes_progress};
 use az_cli::agent_adapter::{
-    AgentInventory, NativeAdapter, RenderedInventoryCommandFailure, WorkflowItemAdapter,
-    declared_data_roots, format_job_progress, instance_resource, run_local_nixbot_deploy,
+    AgentInventory, JobSupersession, NativeAdapter, RenderedInventoryCommandFailure,
+    WorkflowItemAdapter, declared_data_roots, format_job_progress, instance_resource,
+    run_local_nixbot_deploy,
 };
 use az_cli::backup_runtime::{
     ArtifactDeletionStatus, BackupArtifact, BackupPhase, BackupRecord, BackupStore,
@@ -66,8 +67,9 @@ use az_cli::workflow_runtime::{
     CommandStatus, DataAuthority, InitialMoveContinuation, LifecycleCommand, LifecycleState,
     StepStatus, TransactionRecord, WorkflowPhase, WorkflowRegistration, WorkflowStore,
     begin_workflow_action, execute_workflow_action, execute_workflow_action_until,
-    has_pending_close_workflow_action, plan_terminal_failed_run_for_prepare, plan_workflow_action,
-    preflight_new_workflow, preflight_workflow_action, supersede_failed_workflow_jobs,
+    has_confirmed_job_failure, has_pending_close_workflow_action,
+    plan_terminal_failed_run_for_prepare, plan_workflow_action, preflight_new_workflow,
+    preflight_workflow_action, supersede_failed_workflow_jobs,
     supersede_terminal_failed_run_for_prepare, supersede_terminal_failed_workflow_jobs,
     validate_failed_workflow_jobs,
 };
@@ -737,7 +739,7 @@ struct TransactionCloseReconcileArgs {
 #[derive(Debug, Args)]
 struct TransactionResumeArgs {
     id: String,
-    /// Preserve a terminal failed job and continue the same logical step with a new durable attempt ID.
+    /// Retry a failed step with a new ID. Inspect the target first if deployment was interrupted.
     #[arg(long)]
     supersede_failed_job: bool,
     #[command(flatten)]
@@ -747,7 +749,7 @@ struct TransactionResumeArgs {
 struct ProjectedReconcileRequest {
     id: String,
     expected_projection_sha256: Option<String>,
-    supersede_failed_job: bool,
+    supersession: Option<JobSupersession>,
     guard: ExecutionGuard,
 }
 
@@ -3179,10 +3181,7 @@ fn execute_new_move(
     let runtime_result = execute_workflow_action(&store, &mut record, Action::Setup, &mut adapter)
         .and_then(|()| execute_workflow_action(&store, &mut record, Action::Seed, &mut adapter));
     if let Err(error) = runtime_result {
-        let terminal_failure = matches!(
-            validate_failed_workflow_jobs(&store, &mut record, &mut adapter),
-            Ok(failed) if !failed.is_empty()
-        );
+        let terminal_failure = has_confirmed_job_failure(&store, &mut record, &mut adapter);
         if terminal_failure {
             record.fail_running_command(format!("{error:#}"))?;
             store.save(&record)?;
@@ -3684,7 +3683,9 @@ fn transaction_command(
             let request = ProjectedReconcileRequest {
                 id: args.id,
                 expected_projection_sha256: Some(args.expected_projection_sha256),
-                supersede_failed_job: args.supersede_failed_job,
+                supersession: args
+                    .supersede_failed_job
+                    .then_some(JobSupersession::ConfirmedOnly),
                 guard: args.guard,
             };
             let store = workflow_store(state_dir.clone(), request.guard.dry_run)?;
@@ -4149,7 +4150,7 @@ fn resume_transaction(
         TransactionResumeStrategy::ActiveCommand {
             command: LifecycleCommand::Prepare,
             ..
-        } => projected_transaction_phase(
+        } if !args.supersede_failed_job => projected_transaction_phase(
             &store,
             ProjectedTransactionPhaseArgs {
                 id: args.id,
@@ -4164,7 +4165,7 @@ fn resume_transaction(
         TransactionResumeStrategy::ActiveCommand {
             command: LifecycleCommand::Run,
             ..
-        } => projected_transaction_phase(
+        } if !args.supersede_failed_job => projected_transaction_phase(
             &store,
             ProjectedTransactionPhaseArgs {
                 id: args.id,
@@ -4197,40 +4198,32 @@ fn resume_transaction(
         TransactionResumeStrategy::ActiveCommand {
             command: LifecycleCommand::Move,
             ..
-        } => {
-            if record.projection.is_none() {
-                let action = record
-                    .pending_action
-                    .context("running move has neither a projection nor a pending action")?;
-                transaction_phase(
-                    &store,
-                    TransactionPhaseArgs {
-                        id: args.id,
-                        guard: args.guard,
-                    },
-                    action,
-                    &projection,
-                )
-            } else {
-                reconcile_projected_transaction(
-                    &store,
-                    ProjectedReconcileRequest {
-                        id: args.id,
-                        expected_projection_sha256: None,
-                        supersede_failed_job: args.supersede_failed_job,
-                        guard: args.guard,
-                    },
-                    state_dir,
-                    projection,
-                    None,
-                )
-            }
+        } if record.projection.is_none() => {
+            let action = record
+                .pending_action
+                .context("running move has neither a projection nor a pending action")?;
+            transaction_phase(
+                &store,
+                TransactionPhaseArgs {
+                    id: args.id,
+                    guard: args.guard,
+                },
+                action,
+                &projection,
+            )
         }
-        TransactionResumeStrategy::ProjectedReconciliation => {
+        // Supersede against published intent, not a re-rendered prepare/run.
+        TransactionResumeStrategy::ActiveCommand {
+            command: LifecycleCommand::Move | LifecycleCommand::Prepare | LifecycleCommand::Run,
+            ..
+        }
+        | TransactionResumeStrategy::ProjectedReconciliation => {
             let request = ProjectedReconcileRequest {
                 id: args.id,
                 expected_projection_sha256: None,
-                supersede_failed_job: args.supersede_failed_job,
+                supersession: args
+                    .supersede_failed_job
+                    .then_some(JobSupersession::OperatorReviewed),
                 guard: args.guard,
             };
             reconcile_projected_transaction(&store, request, state_dir, projection, None)
@@ -4332,10 +4325,8 @@ fn close_transaction(
                     &current,
                     &adapter,
                 ) {
-                    let terminal_failure = matches!(
-                        validate_failed_workflow_jobs(&store, &mut record, &mut adapter),
-                        Ok(failed) if !failed.is_empty()
-                    );
+                    let terminal_failure =
+                        has_confirmed_job_failure(&store, &mut record, &mut adapter);
                     if !terminal_failure {
                         return Err(error)
                             .context("cannot safely classify the interrupted target activation");
@@ -4726,10 +4717,7 @@ fn close_transaction(
                 actions,
                 &mut adapter,
             ) {
-                let terminal_failure = matches!(
-                    validate_failed_workflow_jobs(&store, &mut record, &mut adapter),
-                    Ok(failed) if !failed.is_empty()
-                );
+                let terminal_failure = has_confirmed_job_failure(&store, &mut record, &mut adapter);
                 if terminal_failure {
                     record.fail_command_step(
                         command_execution,
@@ -5939,56 +5927,24 @@ fn select_closeout_deploy_mode(
 fn render_manual_nixbot_deploy_command(
     request: &az_agent::deployment::NixbotDeployRequest,
 ) -> Result<String> {
-    validate_closeout_deploy_request(request)?;
     let revision = request
         .revision
         .as_deref()
         .context("closeout deploy request has no published revision")?;
-    let mut arguments = vec![
-        "nix run .#nixbot -- deploy".to_owned(),
-        format!("--sha {}", shell_word(revision)),
-    ];
-    let host_selectors = request.host_selectors();
-    if host_selectors.len() == 1 {
-        arguments.push(format!("--host {}", shell_word(&request.host)));
-    } else {
-        let hosts = host_selectors.join(",");
-        arguments.push(format!("--hosts {}", shell_word(&hosts)));
+    let mut command = format!(
+        "nix run .#nixbot -- deploy \\\n    --sha {}",
+        shell_word(revision)
+    );
+    for word in request.deploy_arguments()? {
+        // Validated host and configuration names never start with a dash.
+        command.push_str(if word.starts_with("--") {
+            " \\\n    "
+        } else {
+            " "
+        });
+        command.push_str(&shell_word(&word));
     }
-    if let Some(nix_config) = &request.nix_config {
-        arguments.push(format!("--nix-config {}", shell_word(nix_config)));
-    }
-    if !request.required_hosts.is_empty() {
-        arguments.push(format!(
-            "--require-hosts {}",
-            shell_word(&request.required_hosts.join(","))
-        ));
-    }
-    arguments.extend([
-        "--build-plan-jobs 1".to_owned(),
-        "--build-jobs 1".to_owned(),
-        "--deploy-jobs 1".to_owned(),
-        "--verify-jobs 1".to_owned(),
-        "--no-rollback".to_owned(),
-    ]);
-    Ok(arguments.join(" \\\n    "))
-}
-
-fn validate_closeout_deploy_request(
-    request: &az_agent::deployment::NixbotDeployRequest,
-) -> Result<()> {
-    az_agent::deployment::validate_nixbot_deploy_request(request)?;
-    if request.nix_config.is_some()
-        && request
-            .required_hosts
-            .iter()
-            .any(|host| host != &request.host)
-    {
-        bail!(
-            "closeout deployment cannot combine one --nix-config identity with additional required hosts; configure a host-mapped deployment plan"
-        );
-    }
-    Ok(())
+    Ok(command)
 }
 
 fn preflight_closeout_deployment(
@@ -6093,7 +6049,7 @@ fn prepare_closeout_deploy_request(
     request.revision = revision.map(str::to_owned);
     request.exclude_hosts = exclude_hosts.into_iter().collect();
     request.required_hosts = required_hosts.into_iter().collect();
-    validate_closeout_deploy_request(&request)?;
+    az_agent::deployment::validate_nixbot_deploy_request(&request)?;
     Ok(request)
 }
 
@@ -6136,10 +6092,7 @@ fn reconcile_current_run_before_close(
     }
     let mut adapter = NativeAdapter::load(&record.config)?;
     adapter.bind_projection(projection)?;
-    let terminal_failure = matches!(
-        validate_failed_workflow_jobs(store, record, &mut adapter),
-        Ok(failed) if !failed.is_empty()
-    );
+    let terminal_failure = has_confirmed_job_failure(store, record, &mut adapter);
     if terminal_failure {
         record.current_run_succeeded = false;
         let _ = record.fail_running_command("current run has a terminal failed host-agent job");
@@ -6159,10 +6112,7 @@ fn reconcile_current_run_before_close(
     if let Err(error) =
         reconcile_projected_runtime(store, record, MovePhase::Cutover, actions, &mut adapter)
     {
-        let terminal_failure = matches!(
-            validate_failed_workflow_jobs(store, record, &mut adapter),
-            Ok(failed) if !failed.is_empty()
-        );
+        let terminal_failure = has_confirmed_job_failure(store, record, &mut adapter);
         if !terminal_failure {
             return Err(error).context("current run outcome remains incomplete or ambiguous");
         }
@@ -7023,10 +6973,7 @@ fn projected_transaction_phase(
         runtime_actions,
         &mut adapter,
     ) {
-        let terminal_failure = matches!(
-            validate_failed_workflow_jobs(store, &mut record, &mut adapter),
-            Ok(failed) if !failed.is_empty()
-        );
+        let terminal_failure = has_confirmed_job_failure(store, &mut record, &mut adapter);
         if terminal_failure {
             record.fail_command_step(command_execution, runtime_step, format!("{error:#}"))?;
             store.save(&record)?;
@@ -7468,7 +7415,7 @@ fn reconcile_projected_transaction(
             .transpose()?
             .context("transaction has no repository-backed desired projection")?;
         let actions = reconciliation_actions(&record, desired_phase)?;
-        let supersede_candidates = if args.supersede_failed_job {
+        let supersede_candidates = if let Some(policy) = args.supersession {
             let action = record
                 .pending_action
                 .context("transaction has no pending action to supersede")?;
@@ -7480,7 +7427,7 @@ fn reconcile_projected_transaction(
                     .context("transaction has no phase projection")?,
             )?;
             preflight_workflow_action(&mut record, action, &mut adapter)?;
-            validate_failed_workflow_jobs(store, &mut record, &mut adapter)?
+            validate_failed_workflow_jobs(store, &mut record, &mut adapter, policy)?
         } else {
             Vec::new()
         };
@@ -7489,7 +7436,7 @@ fn reconcile_projected_transaction(
             "desired_phase": desired_phase,
             "actions": actions,
             "projection": record.projection,
-            "supersede_failed_job": args.supersede_failed_job,
+            "supersede_failed_job": args.supersession.is_some(),
             "supersede_candidates": supersede_candidates,
             "runtime": "planned",
             "transaction": record,
@@ -7597,7 +7544,7 @@ fn reconcile_projected_transaction(
     if projected_reconciliation_is_converged(
         &record,
         &actions,
-        args.supersede_failed_job,
+        args.supersession.is_some(),
         projected_command,
     ) {
         return emit_result(&json!({
@@ -7615,12 +7562,12 @@ fn reconcile_projected_transaction(
             .clone()
             .context("transaction has no phase projection")?,
     )?;
-    if args.supersede_failed_job {
+    if let Some(policy) = args.supersession {
         let action = record
             .pending_action
             .context("transaction has no pending action to supersede")?;
         preflight_workflow_action(&mut record, action, &mut adapter)?;
-        let superseded = supersede_failed_workflow_jobs(store, &mut record, &mut adapter)?;
+        let superseded = supersede_failed_workflow_jobs(store, &mut record, &mut adapter, policy)?;
         for (old_job_id, new_job_id) in superseded {
             human_status(format!(
                 "Transaction {} · retrying failed job {} as {}",
@@ -11380,7 +11327,7 @@ mod tests {
             render_manual_nixbot_deploy_command(&request)
                 .unwrap_err()
                 .to_string()
-                .contains("cannot combine one --nix-config identity")
+                .contains("--nix-config requires one positive")
         );
     }
 

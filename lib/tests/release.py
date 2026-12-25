@@ -375,15 +375,16 @@ def check_consumer(client, repo, request, cold, cache, outputs, expected, previo
             raise SystemExit(
                 f"Unexpected CI destination or framing: {destination} {prefix}"
             )
-        expected = [
+        expected_argv = [
             "check-bootstrap",
             "--sha",
             REVISION,
             "--no-override",
             "--host",
             "demo",
+            "",  # Final NUL, no extra targets or caller-only options.
         ]
-        if argv[: len(expected)] != expected or argv[-1] != "":
+        if argv != expected_argv:
             raise SystemExit(f"Unexpected CI request: {argv}")
     mode = "Warm upgrade without public cache" if previous else "Cold"
     print(

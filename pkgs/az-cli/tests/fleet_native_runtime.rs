@@ -2470,7 +2470,14 @@ case "$*" in
   *'.#nixbot.plans.app.drvPath') printf '%s\n' '/nix/store/aaaaaaaa-system.drv' ;;
   *'.#nixosConfigurations.app.config.boot.isContainer') printf 'true\n' ;;
   'copy --to ssh-ng://root@builder.invalid /nix/store/aaaaaaaa-system.drv') ;;
-  'build --print-out-paths '*) printf '%s\n' "$CLOSURE" ;;
+  'run .#nixbot -- build '*)
+    test "$NIXBOT_EXECUTOR_KIND" = managed
+    test "$NIXBOT_REPO_WORKTREE_ROOT" = "$PWD"
+    shift 3
+    exec timeout 10 "$FLEET_TEST_NIXBOT" "$@" ;;
+  'build --print-out-paths '*)
+    if [ -n "${FLEET_TEST_NIXBOT:-}" ]; then git rev-parse HEAD >> "$FIXTURE/built"; fi
+    printf '%s\n' "$CLOSURE" ;;
   'copy '*) exec "$FIXTURE/relay-copy" "$@" ;;
   *) echo "unexpected nix argv: $*" >&2; exit 91 ;;
 esac
@@ -2755,7 +2762,8 @@ case "$argv" in
           CLOSURE=/nix/store/def-nixos-system-other; current=$CLOSURE; profile=$CLOSURE
         fi ;;
       changed-preimage) if [ -e "$FIXTURE/healthy" ]; then previous=/nix/store/def-nixos-system-other; fi ;;
-      rejection) current=$old; profile=$old; phase=switching; outcome=exit-code; rc=1 ;;
+      rejection|review-loss)
+        current=$old; profile=$old; phase=switching; outcome=exit-code; rc=1 ;;
       switching|status) phase=switching; outcome=running; rc=255 ;;
       active) if [ ! -e "$FIXTURE/waiting" ]; then touch "$FIXTURE/waiting"; active=active; phase=switching; outcome=running; rc=255; fi ;;
       superseded) if [ -e "$FIXTURE/healthy" ]; then UNIT="$ROLLBACK"; fi ;;
@@ -2764,9 +2772,13 @@ case "$argv" in
     printf 'AZ-RESULT %s\n' OutcomeSource=marker SchemaVersion=2 "DeploymentUnit=$UNIT" Goal=switch \
       "RequestedSystemPath=$CLOSURE" "PreviousSystemPath=$previous" \
       "PreviousProfilePath=$old" "Phase=$phase" "Admitted=$admitted" \
-      "Result=$outcome" "ExecMainStatus=$rc" "ActiveState=$active" Promotion=profile-only ;;
+      "Result=$outcome" "ExecMainStatus=$rc" "ActiveState=$active" Promotion=profile-only
+    if [ -e "$FIXTURE/reviewed" ]; then printf 'AZ-RESULT RejectionReview=confirmed\n'; fi ;;
   *'.reviewed-rejection'*'ln -T -- '*)
-    test "$CASE" = rejection; touch "$FIXTURE/reviewed" ;;
+    test ! -e "$FIXTURE/reviewed" || { touch "$FIXTURE/unexpected"; exit 1; }
+    touch "$FIXTURE/reviewed"
+    if [ "$CASE" = review-loss ]; then exit 255; fi
+    test "$CASE" = rejection ;;
   *'receipt[Phase]} == promotion'*)
     test ! -e "$FIXTURE/promoted" || { touch "$FIXTURE/unexpected"; exit 1; }
     touch "$FIXTURE/promoted"
@@ -2791,7 +2803,7 @@ esac
     };
     if phase == "status" {
         az.args(["status", "--host=app"]);
-    } else if phase == "rejection" {
+    } else if matches!(phase, "rejection" | "review-loss") {
         az.args(["deploy", "--acknowledge-rejection", &format!("app:{id}")]);
     } else {
         az.args(["deploy", "--resume", &format!("app:{id}")]);
@@ -2828,6 +2840,30 @@ fn rejection_review_cannot_trigger_a_switch_or_mix_with_resume() {
             .status
             .success()
     );
+}
+
+#[test]
+fn lost_rejection_review_reply_requires_status_not_another_switch() {
+    let temp = tempdir();
+    let root = temp.path();
+    let mut review = resume_command(root, "review-loss");
+    let lost = review.output().unwrap();
+    assert!(!lost.status.success());
+    assert!(String::from_utf8_lossy(&lost.stdout).contains("review refused or unconfirmed"));
+    assert!(root.join("reviewed").exists());
+
+    let status = json_fleet(&review)
+        .args(["status", "--host=app", "--config=hosts.nix"])
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&status.stdout).unwrap();
+    assert!(status.status.success(), "{report}");
+    let attempt = &report["result"]["hosts"][0]["observed"]["attempt"];
+    assert_eq!(attempt["id"], format!("app:{RESUME_ATTEMPT}"));
+    assert_eq!(attempt["recovery"], "retry_after_rejection");
+    for marker in ["unexpected", "promoted", "healthy", "released"] {
+        assert!(!root.join(marker).exists(), "{marker}");
+    }
 }
 
 #[test]
@@ -3045,6 +3081,67 @@ esac
             );
         }
     }
+}
+
+#[test]
+fn forced_ci_build_uses_requested_commit_after_mirror_advances() {
+    let temp = tempdir();
+    let root = temp.path();
+    let mut caller = distribution_command(
+        root,
+        "build",
+        r#"#!/bin/sh
+set -eu
+for arg do last=$arg; done
+printf '%s\n' "$last" > "$FIXTURE/request"
+"#,
+    );
+    let repo = root.join("repository");
+    let sha = git(&repo, &["rev-parse", "HEAD"]);
+    let sent = caller
+        .args([
+            "--ci-trigger",
+            "--ci-host=builder",
+            "--ci-ssh-key=fixture",
+            "--require-hosts=app",
+        ])
+        .output()
+        .unwrap();
+    assert!(sent.status.success(), "{sent:?}");
+    let request = fs::read_to_string(root.join("request")).unwrap();
+    assert!(request.starts_with("__nixbot_argv64 "));
+
+    // The mirror will see a newer default branch than the caller did.
+    git(&repo, &["commit", "--allow-empty", "-qm", "advance"]);
+    let mirror = root.join("mirror");
+    let output = Command::new(env!("CARGO_BIN_EXE_nixbot"))
+        .current_dir(root)
+        .env_clear()
+        .envs(caller.get_envs().filter_map(|(k, v)| v.map(|v| (k, v))))
+        .env("SSH_ORIGINAL_COMMAND", request.trim_end())
+        .env("GIT_ALLOW_PROTOCOL", "file")
+        .env("NIXBOT_REPO_URL", format!("file://{}", repo.display()))
+        .env("NIXBOT_REPO_PATH", &mirror)
+        .env("NIXBOT_USE_REPO_SCRIPT", "1")
+        .env("NIXBOT_CONFIG", "hosts.nix")
+        .env("NIXBOT_ROUTE", "default")
+        .env("NIXBOT_BUILD_HOST", "local")
+        .env("FLEET_TEST_NIXBOT", env!("CARGO_BIN_EXE_nixbot"))
+        .env("TMPDIR", root)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        git(&mirror, &["rev-parse", "HEAD"]),
+        git(&repo, &["rev-parse", "HEAD"])
+    );
+    assert_eq!(fs::read_to_string(root.join("built")).unwrap().trim(), sha);
+    assert_eq!(
+        git(&mirror, &["worktree", "list", "--porcelain"])
+            .matches("worktree ")
+            .count(),
+        1
+    );
 }
 
 #[test]

@@ -344,7 +344,7 @@ impl Environment {
         })
     }
 
-    fn value(&self, name: &str) -> Option<&str> {
+    pub(crate) fn value(&self, name: &str) -> Option<&str> {
         self.values
             .get(name)
             .map(String::as_str)
@@ -363,11 +363,7 @@ impl Environment {
         let Some(value) = self.values.get(name) else {
             return Ok(default);
         };
-        match value.as_str() {
-            "1" | "true" | "TRUE" | "yes" | "YES" | "on" | "ON" => Ok(true),
-            "" | "0" | "false" | "FALSE" | "no" | "NO" | "off" | "OFF" => Ok(false),
-            value => bail!("{name} has unsupported boolean value: {value}"),
-        }
+        az_agent::deployment::parse_nixbot_boolean(name, value)
     }
 
     fn positive<T>(&self, name: &str, default: T) -> Result<T>

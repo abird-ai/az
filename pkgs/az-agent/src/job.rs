@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::deployment::{
-    DeploymentDefinition, NixbotDeployPolicy, NixbotDeployRequest, validate_nixbot_deploy_request,
+    DeploymentDefinition, NixbotDeployPolicy, NixbotDeployRequest, validate_nixbot_deploy_record,
+    validate_nixbot_deploy_request,
 };
 use crate::file_state::FileStateDefinition;
 use crate::instance::{
@@ -95,6 +96,12 @@ pub enum JobOperation {
     Named {
         name: String,
     },
+}
+
+impl JobOperation {
+    fn is_deployment(&self) -> bool {
+        matches!(self, Self::Deploy { .. } | Self::NixbotDeploy { .. })
+    }
 }
 
 #[derive(Debug)]
@@ -190,6 +197,9 @@ pub struct JobRecord {
     pub spec: JobSpec,
     pub status: JobStatus,
     pub attempts: u32,
+    /// Dispatch was possible but the worker cannot confirm the target state.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub outcome_unconfirmed: bool,
     pub accepted_at: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub started_at: Option<Timestamp>,
@@ -209,6 +219,12 @@ pub struct SubmitOutcome {
     pub job: JobRecord,
 }
 
+impl JobRecord {
+    pub(crate) fn confirmed_failure(&self) -> bool {
+        self.status == JobStatus::Failed && !self.outcome_unconfirmed
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct JobStore {
     root: PathBuf,
@@ -221,13 +237,17 @@ impl JobStore {
 
     pub fn submit(&self, spec: JobSpec) -> Result<SubmitOutcome> {
         validate_spec(&spec)?;
-        let outcome = self.with_job_lock(|| {
+        validate_dispatch(&spec)?;
+        self.with_job_lock(|| {
             if let Some(existing) = self.read_unlocked(&spec.job_id)? {
                 if existing.spec != spec {
                     bail!(
                         "job ID {:?} already exists with a different specification; supersede terminal failures through the owning transaction",
                         spec.job_id
                     );
+                }
+                if existing.status == JobStatus::Pending {
+                    self.wake_worker()?;
                 }
                 return Ok(SubmitOutcome {
                     changed: false,
@@ -238,6 +258,7 @@ impl JobStore {
                 spec,
                 status: JobStatus::Pending,
                 attempts: 0,
+                outcome_unconfirmed: false,
                 accepted_at: now()?,
                 started_at: None,
                 finished_at: None,
@@ -245,13 +266,8 @@ impl JobStore {
                 progress: None,
                 error: None,
             };
-            self.write_unlocked(&job)?;
-            Ok(SubmitOutcome { changed: true, job })
-        })?;
-        if outcome.job.status == JobStatus::Pending {
-            self.wake_worker()?;
-        }
-        Ok(outcome)
+            self.enqueue(job)
+        })
     }
 
     pub fn status(&self, job_id: &str) -> Result<JobRecord> {
@@ -269,7 +285,7 @@ impl JobStore {
 
     pub fn retry(&self, job_id: &str, expected: Option<&JobSpec>) -> Result<SubmitOutcome> {
         validate_identifier("job ID", job_id)?;
-        let outcome = self.with_job_lock(|| {
+        self.with_job_lock(|| {
             let mut job = self
                 .read_unlocked(job_id)?
                 .with_context(|| format!("job {job_id:?} does not exist"))?;
@@ -278,28 +294,36 @@ impl JobStore {
             }
             match job.status {
                 JobStatus::Failed => {
+                    if job.outcome_unconfirmed {
+                        bail!("deployment job {job_id:?} has an unconfirmed outcome; inspect target status before superseding it");
+                    }
+                    validate_dispatch(&job.spec)?;
                     job.status = JobStatus::Pending;
                     job.started_at = None;
                     job.finished_at = None;
                     job.result = None;
                     job.progress = None;
                     job.error = None;
-                    self.write_unlocked(&job)?;
-                    Ok(SubmitOutcome { changed: true, job })
+                    self.enqueue(job)
                 }
-                JobStatus::Pending | JobStatus::Running => Ok(SubmitOutcome {
-                    changed: false,
-                    job,
-                }),
+                JobStatus::Pending | JobStatus::Running => {
+                    if job.status == JobStatus::Pending {
+                        self.wake_worker()?;
+                    }
+                    Ok(SubmitOutcome { changed: false, job })
+                }
                 JobStatus::Succeeded => {
                     bail!("refusing to retry succeeded job {job_id:?}")
                 }
             }
-        })?;
-        if outcome.job.status == JobStatus::Pending {
-            self.wake_worker()?;
-        }
-        Ok(outcome)
+        })
+    }
+
+    // Under the job lock: an extra wakeup is harmless, an invisible job isn't.
+    fn enqueue(&self, job: JobRecord) -> Result<SubmitOutcome> {
+        self.wake_worker()?;
+        self.write_unlocked(&job)?;
+        Ok(SubmitOutcome { changed: true, job })
     }
 
     pub fn list(&self) -> Result<Vec<JobRecord>> {
@@ -333,7 +357,6 @@ impl JobStore {
         F: FnMut(&JobSpec) -> Result<JobExecution>,
     {
         self.with_execution_lock(|| {
-            self.clear_worker_wakeup()?;
             let job_ids = self.with_job_lock(|| {
                 Ok(self
                     .list_unlocked()?
@@ -346,6 +369,19 @@ impl JobStore {
             for job_id in job_ids {
                 completed.push(self.run_one_locked(&job_id, |spec| execute(spec))?);
             }
+            // Leave the boot wakeup in place through execution, including a
+            // worker crash. A submission during this batch needs another pass.
+            self.with_job_lock(|| {
+                if self
+                    .list_unlocked()?
+                    .iter()
+                    .any(|job| matches!(job.status, JobStatus::Pending | JobStatus::Running))
+                {
+                    self.wake_worker()
+                } else {
+                    self.clear_worker_wakeup()
+                }
+            })?;
             Ok(completed)
         })
     }
@@ -359,6 +395,19 @@ impl JobStore {
                 .read_unlocked(job_id)?
                 .with_context(|| format!("job {job_id:?} does not exist"))?;
             if matches!(job.status, JobStatus::Succeeded | JobStatus::Failed) {
+                return Ok(job);
+            }
+            // We own execution.lock, not the target's writer. A previous
+            // worker may have switched successfully before losing its reply.
+            if job.status == JobStatus::Running && job.spec.operation.is_deployment() {
+                job.status = JobStatus::Failed;
+                job.outcome_unconfirmed = true;
+                job.finished_at = Some(now()?);
+                job.error = Some(
+                    "deployment interrupted; inspect target status before superseding this job"
+                        .into(),
+                );
+                self.write_unlocked(&job)?;
                 return Ok(job);
             }
             job.status = JobStatus::Running;
@@ -375,7 +424,10 @@ impl JobStore {
         if matches!(job.status, JobStatus::Succeeded | JobStatus::Failed) {
             return Ok(job);
         }
-        match execute(&job.spec) {
+        // A v1 record may predate the current move selection rules.
+        let admission = validate_dispatch(&job.spec);
+        let dispatched_deployment = admission.is_ok() && job.spec.operation.is_deployment();
+        match admission.and_then(|()| execute(&job.spec)) {
             Ok(execution) => {
                 job.status = if execution.error.is_some() {
                     JobStatus::Failed
@@ -390,6 +442,9 @@ impl JobStore {
                 job.error = Some(format!("{error:#}"));
             }
         }
+        // A failed command can mean a partial switch or a lost transport
+        // reply. Only the pre-dispatch checks prove we did not start it.
+        job.outcome_unconfirmed = dispatched_deployment && job.status == JobStatus::Failed;
         job.progress = self.with_job_lock(|| {
             Ok(self
                 .read_unlocked(job_id)?
@@ -446,7 +501,8 @@ impl JobStore {
             .open(&path)
             .with_context(|| format!("create job worker wakeup {}", path.display()))?
             .sync_all()
-            .with_context(|| format!("sync job worker wakeup {}", path.display()))
+            .with_context(|| format!("sync job worker wakeup {}", path.display()))?;
+        sync_directory(&self.root)
     }
 
     fn clear_worker_wakeup(&self) -> Result<()> {
@@ -571,6 +627,22 @@ pub fn projected_hold_job_id(
     format!("projection-hold-{}", &digest[..32])
 }
 
+fn validate_dispatch(spec: &JobSpec) -> Result<()> {
+    if let Some(deployment) = &spec.deployment {
+        crate::deployment::validate_deployment(deployment)?;
+    }
+    if let JobOperation::NixbotDeploy { request } = &spec.operation {
+        crate::deployment::validate_controller_deploy_environment()?;
+        validate_nixbot_deploy_request(request)?;
+        let policy = spec
+            .nixbot_deploy
+            .as_ref()
+            .context("missing Nixbot controller policy")?;
+        crate::deployment::validate_nixbot_controller(policy)?;
+    }
+    Ok(())
+}
+
 fn validate_spec(spec: &JobSpec) -> Result<()> {
     if spec.schema_version != 1 {
         bail!(
@@ -634,7 +706,7 @@ fn validate_spec(spec: &JobSpec) -> Result<()> {
         validate_identifier("profile", name)?;
     }
     if let JobOperation::NixbotDeploy { request } = &spec.operation {
-        validate_nixbot_deploy_request(request)?;
+        validate_nixbot_deploy_record(request)?;
     }
     if let JobOperation::ControlInstance { request } = &spec.operation {
         validate_instance_control(request)?;
@@ -1050,6 +1122,46 @@ mod tests {
     }
 
     #[test]
+    fn historical_wildcard_move_remains_readable_but_cannot_run_or_retry() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = JobStore::new(temp.path());
+        let mut pending = store
+            .submit(spec("legacy", JobOperation::Status))
+            .unwrap()
+            .job;
+        let request = NixbotDeployRequest {
+            host: "all".into(),
+            revision: None,
+            nix_config: None,
+            exclude_hosts: vec!["old".into()],
+            required_hosts: Vec::new(),
+        };
+        pending.spec = spec("legacy", JobOperation::NixbotDeploy { request });
+        pending.spec.nixbot_deploy = Some(NixbotDeployPolicy {
+            program: "/bin/nixbot".into(),
+            runuser_program: "/bin/runuser".into(),
+            env_program: "/bin/env".into(),
+            user: "fixture".into(),
+            home: "/home/fixture".into(),
+            repository_url: "file:///fixture".into(),
+            repository_path: "/fixture".into(),
+            repository_ssh_key_paths: Vec::new(),
+            revision: "0123456789abcdef".into(),
+        });
+        store.write_unlocked(&pending).unwrap();
+        assert_eq!(store.list().unwrap()[0].spec, pending.spec);
+        assert!(store.submit(pending.spec).is_err());
+        let failed = store
+            .run_job("legacy", |_| panic!("unexpected dispatch"))
+            .unwrap();
+        assert_eq!(failed.status, JobStatus::Failed);
+        assert!(!failed.outcome_unconfirmed);
+        assert!(failed.error.unwrap().contains("concrete hosts"));
+        assert!(store.retry("legacy", None).is_err());
+        assert_eq!(store.status("legacy").unwrap().status, JobStatus::Failed);
+    }
+
+    #[test]
     fn failed_job_can_be_explicitly_retried_with_the_same_specification() {
         let temp = tempfile::tempdir().unwrap();
         let store = JobStore::new(temp.path());
@@ -1153,6 +1265,57 @@ mod tests {
         assert_eq!(completed.len(), 1);
         assert_eq!(completed[0].status, JobStatus::Succeeded);
         assert_eq!(completed[0].attempts, 2);
+    }
+
+    #[test]
+    fn interrupted_deployment_preserves_progress_without_replaying_the_switch() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = JobStore::new(temp.path());
+        let mut deploy = spec(
+            "switch",
+            JobOperation::Deploy {
+                name: "system".into(),
+            },
+        );
+        deploy.deployment = Some(DeploymentDefinition {
+            system: "/nix/store/candidate".into(),
+            mode: crate::deployment::ActivationMode::Switch,
+        });
+        store.submit(deploy.clone()).unwrap();
+        let crash = std::panic::catch_unwind(|| {
+            let _ = store.run_pending(|_| {
+                store.update_progress("switch", serde_json::json!("activating"))?;
+                panic!("worker interrupted")
+            });
+        });
+        assert!(crash.is_err());
+        let restarted = JobStore::new(temp.path());
+        assert!(restarted.worker_wakeup_path().exists());
+        restarted
+            .run_pending(|_| panic!("replayed switch"))
+            .unwrap();
+        let job = restarted.status("switch").unwrap();
+        assert_eq!(job.status, JobStatus::Failed);
+        assert!(job.outcome_unconfirmed);
+        assert_eq!(job.attempts, 1);
+        assert_eq!(job.progress, Some(serde_json::json!("activating")));
+        assert!(restarted.retry("switch", Some(&deploy)).is_err());
+        assert!(!restarted.worker_wakeup_path().exists());
+
+        // The worker can survive even when the deployment child loses SSH.
+        deploy.job_id = "lost-reply".into();
+        restarted.submit(deploy).unwrap();
+        let failed = restarted
+            .run_job("lost-reply", |_| {
+                Ok(JobExecution::failed(
+                    serde_json::json!({"exit_code":255}),
+                    "lost transport",
+                ))
+            })
+            .unwrap();
+        assert!(failed.outcome_unconfirmed);
+        assert_eq!(failed.result.unwrap()["exit_code"], 255);
+        assert!(restarted.retry("lost-reply", None).is_err());
     }
 
     #[test]

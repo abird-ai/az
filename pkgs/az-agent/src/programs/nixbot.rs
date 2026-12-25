@@ -2,10 +2,7 @@ use anyhow::Result;
 
 use crate::cmd;
 use crate::command::{CommandResult, CommandStream};
-use crate::deployment::{
-    NixbotDeployPolicy, NixbotDeployRequest, validate_nixbot_deploy_policy,
-    validate_nixbot_deploy_request,
-};
+use crate::deployment::{NixbotDeployPolicy, NixbotDeployRequest, validate_nixbot_controller};
 
 pub fn deploy(policy: &NixbotDeployPolicy, request: &NixbotDeployRequest) -> Result<CommandResult> {
     deploy_with_lines(policy, request, |_, _| {})
@@ -16,9 +13,9 @@ pub fn deploy_with_lines(
     request: &NixbotDeployRequest,
     on_line: impl FnMut(CommandStream, &str),
 ) -> Result<CommandResult> {
-    crate::deployment::reject_nixbot_deploy_overlay()?;
-    validate_nixbot_deploy_policy(policy)?;
-    validate_nixbot_deploy_request(request)?;
+    crate::deployment::validate_controller_deploy_environment()?;
+    validate_nixbot_controller(policy)?;
+    let arguments = request.deploy_arguments()?;
 
     let mut command = cmd!(
         &policy.runuser_program,
@@ -43,34 +40,10 @@ pub fn deploy_with_lines(
         ));
     }
     let revision = request.revision.as_deref().unwrap_or(&policy.revision);
-    command = command
-        .arg(&policy.program)
-        .args(["deploy", "--no-override", "--sha", revision]);
-    let host_selectors = request.host_selectors();
-    if host_selectors.len() == 1 {
-        command = command.args(["--host", request.host.as_str()]);
-    } else {
-        let selection = host_selectors.join(",");
-        command = command.args(["--hosts", &selection]);
-    }
-    if let Some(nix_config) = &request.nix_config {
-        command = command.args(["--nix-config", nix_config]);
-    }
-    if !request.required_hosts.is_empty() {
-        command = command.args(["--require-hosts", &request.required_hosts.join(",")]);
-    }
     command
-        .args([
-            "--build-plan-jobs",
-            "1",
-            "--build-jobs",
-            "1",
-            "--deploy-jobs",
-            "1",
-            "--verify-jobs",
-            "1",
-        ])
-        .arg("--no-rollback")
+        .arg(&policy.program)
+        .args(["deploy", "--no-override", "--sha", revision])
+        .args(arguments)
         .output_with_lines(on_line)
 }
 
@@ -131,5 +104,16 @@ mod tests {
         let argv = fs::read_to_string(&capture).unwrap();
         assert!(!argv.contains("NIXBOT_REPO_SSH_KEY_PATHS="));
         assert!(!argv.contains("NIXBOT_CONFIG_OVERRIDE_PATH="));
+
+        fs::remove_file(&capture).unwrap();
+        let mut wildcard = request.clone();
+        wildcard.nix_config = None;
+        wildcard.host = "all".into();
+        assert!(deploy(&policy, &wildcard).is_err());
+        assert!(!capture.exists(), "expanded a move into a fleet selection");
+
+        policy.revision = crate::deployment::UNCOMMITTED_CONTROLLER_REVISION.into();
+        assert!(deploy(&policy, &request).is_err());
+        assert!(!capture.exists(), "used an uncommitted controller");
     }
 }

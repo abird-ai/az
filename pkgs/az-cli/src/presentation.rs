@@ -420,6 +420,13 @@ fn render_job(presentation: &CommandPresentation, value: &Value) -> String {
         .unwrap_or("unknown");
     writeln!(output, "ID       {id}").unwrap();
     writeln!(output, "Status   {}", human_token(status)).unwrap();
+    if job["outcome_unconfirmed"] == true {
+        writeln!(
+            output,
+            "Recovery Deployment outcome unconfirmed; inspect target status before supersession"
+        )
+        .unwrap();
+    }
     if let Some(attempts) = job.get("attempts").and_then(Value::as_u64) {
         writeln!(output, "Attempts {attempts}").unwrap();
     }
@@ -460,9 +467,14 @@ fn render_job_list(presentation: &CommandPresentation, value: &Value) -> String 
             .unwrap_or("unknown");
         writeln!(
             output,
-            "{} {id} · {}",
+            "{} {id} · {}{}",
             status_marker(status),
-            human_token(status)
+            human_token(status),
+            if job["outcome_unconfirmed"] == true {
+                " · outcome unconfirmed"
+            } else {
+                ""
+            }
         )
         .unwrap();
     }
