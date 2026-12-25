@@ -36,6 +36,26 @@ struct Graph<'a> {
     targets: Vec<Node<'a>>,
 }
 
+impl<'a> Graph<'a> {
+    fn trace_blockers(&mut self, spec: &'a DeploymentSpec, blocks: impl Fn(&Node<'a>) -> bool) {
+        // Each predecessor is already classified. Keep direct links so callers
+        // can follow the chain without replacing a target's own observations.
+        let mut blocked = BTreeSet::new();
+        for node in &mut self.targets {
+            if matches!(node.outcome, None | Some(execution::Outcome::NotAttempted)) {
+                node.waiting_for = spec.targets[node.id]
+                    .hard_edges()
+                    .map(String::as_str)
+                    .filter(|dep| blocked.contains(dep))
+                    .collect();
+            }
+            if blocks(node) || !node.waiting_for.is_empty() {
+                blocked.insert(node.id);
+            }
+        }
+    }
+}
+
 #[derive(Serialize)]
 struct Impact<'a> {
     inspection_only: bool,

@@ -663,6 +663,10 @@ az --json fleet plan --flake . --host web --status-file ../status.json
   targets return nonzero with the per-target report. The plan determines which
   targets are required, not the saved file. No report proves readiness or
   authorizes activation or recovery.
+- Follow `waiting_for` through direct dependencies to a blocked required system,
+  even through a package. A host can match its desired generation and still
+  depend on a blocked system. Ordering alone (`after`) and ordinary generation
+  differences do not block dependents.
 
 ### Run a local deployment
 

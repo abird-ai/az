@@ -1,4 +1,3 @@
-use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
@@ -209,26 +208,16 @@ impl Execution {
 
 impl<'a> Graph<'a> {
     fn record_stop(&mut self, spec: &'a DeploymentSpec) {
-        // In graph order, propagate known blockers only. Preflight can stop
-        // before even an independent prerequisite has been assessed.
-        let mut blocked = BTreeSet::new();
         for node in &mut self.targets {
-            match node.outcome.get_or_insert(Outcome::NotAttempted) {
-                Outcome::Current | Outcome::Changed => continue,
-                Outcome::NotAttempted => {
-                    node.waiting_for = spec.targets[node.id]
-                        .hard_edges()
-                        .map(String::as_str)
-                        .filter(|dep| blocked.contains(dep))
-                        .collect();
-                    if node.waiting_for.is_empty() {
-                        continue;
-                    }
-                }
-                _ => {}
-            }
-            blocked.insert(node.id);
+            node.outcome.get_or_insert(Outcome::NotAttempted);
         }
+        // A preflight stop can leave independent prerequisites unassessed.
+        self.trace_blockers(spec, |node| {
+            !matches!(
+                node.outcome,
+                Some(Outcome::Current | Outcome::Changed | Outcome::NotAttempted)
+            )
+        });
     }
 }
 
@@ -391,15 +380,10 @@ fn show_impact(impact: Impact<'_>) -> Result<()> {
 }
 
 fn show_graph(graph: Graph<'_>) -> Result<()> {
-    let blocked = graph
-        .targets
-        .iter()
-        .filter_map(|n| n.nixos.as_ref())
-        .any(|s| s.transition.blocks() && s.comparison.as_ref().is_some_and(|c| c.required))
-        || graph
-            .targets
-            .iter()
-            .any(|node| matches!(node.outcome, Some(Outcome::NeedsGrant | Outcome::NotReady)));
+    let blocked = graph.targets.iter().any(|node| {
+        node.blocks_saved_plan()
+            || matches!(node.outcome, Some(Outcome::NeedsGrant | Outcome::NotReady))
+    });
     if json_output() {
         if blocked {
             return Err(BlockedPlan(json!(graph)).into());

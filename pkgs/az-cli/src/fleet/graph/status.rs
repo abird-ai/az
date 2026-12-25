@@ -7,7 +7,7 @@ use std::path::Path;
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 
-use super::{Graph, manifest::DeploymentSpec};
+use super::{Graph, Node, manifest::DeploymentSpec};
 use crate::fleet::deploy::{GenerationChange, SystemGeneration};
 use crate::fleet::inventory::DeployMode;
 use crate::fleet::plan::{Recovery, Transition, installed_blocker};
@@ -89,14 +89,30 @@ fn read_status(path: &Path) -> Result<BTreeMap<String, (String, Reading)>> {
     Ok(rows)
 }
 
-impl Graph<'_> {
-    pub fn compare_status(&mut self, spec: &DeploymentSpec, path: &Path) -> Result<()> {
+impl Node<'_> {
+    pub(super) fn blocks_saved_plan(&self) -> bool {
+        self.nixos.as_ref().is_some_and(|system| {
+            system.transition.blocks() && system.comparison.as_ref().is_some_and(|c| c.required)
+        })
+    }
+}
+
+impl<'a> Graph<'a> {
+    pub fn compare_status(&mut self, spec: &'a DeploymentSpec, path: &Path) -> Result<()> {
         ensure!(
             self.targets.iter().any(|node| node.nixos.is_some()),
             "--status-file requires a selected NixOS system"
         );
-        let mut rows =
+        let rows =
             read_status(path).with_context(|| format!("read fleet status {}", path.display()))?;
+        self.compare_rows(spec, rows)
+    }
+
+    fn compare_rows(
+        &mut self,
+        spec: &'a DeploymentSpec,
+        mut rows: BTreeMap<String, (String, Reading)>,
+    ) -> Result<()> {
         for node in &mut self.targets {
             if node.artifact.is_some() {
                 continue;
@@ -152,6 +168,61 @@ impl Graph<'_> {
             }
             system.comparison = Some(comparison);
         }
+        self.trace_blockers(spec, Node::blocks_saved_plan);
         Ok(())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn saved_blocker_crosses_packages_without_replacing_host_facts() {
+    use super::flake::{ArtifactPlan, SystemPlan};
+    use crate::fleet::build::NixStorePath;
+    use serde_json::json;
+
+    let spec = DeploymentSpec::from_projection(Path::new("/absent"), json!({
+        "version": 1, "roots": ["web", "docs"],
+        "targets": {
+            "db": {"type": "nixos", "configuration": "db", "connection": {"host": "db"}},
+            "bundle": {"type": "artifact", "builder": "nix", "package": "site", "requires": ["db"]},
+            "docs": {"type": "artifact", "builder": "nix", "package": "site", "after": ["db"]},
+            "web": {"type": "nixos", "configuration": "web", "connection": {"host": "web"}, "requires": ["bundle"]}
+        }
+    })).unwrap();
+    let mut graph = spec.graph(&[], None, &[]).unwrap();
+    let generation = "/nix/store/b-nixos-system-web";
+    for node in &mut graph.targets {
+        let drv_path = NixStorePath::derivation("/nix/store/a-plan.drv").unwrap();
+        if let Some(configuration) = spec.targets[node.id].configuration() {
+            node.nixos = Some(SystemPlan {
+                configuration,
+                drv_path,
+                system_path: SystemGeneration::parse(generation).unwrap(),
+                transition: Transition::NotAssessed,
+                comparison: None,
+            });
+        } else {
+            node.artifact = Some(ArtifactPlan {
+                package: "site",
+                drv_path,
+                output_path: NixStorePath::closure_output("/nix/store/b-site").unwrap(),
+            });
+        }
+    }
+
+    // Only web was observed. Its generation still matches, but db is unavailable.
+    let web = serde_json::from_value(json!({"transition":"observed","observed":{
+        "current":generation, "profile":generation, "polling":false,
+        "missing_dispatcher":false, "attempt":null
+    }}))
+    .unwrap();
+    graph
+        .compare_rows(&spec, BTreeMap::from([("web".into(), ("web".into(), web))]))
+        .unwrap();
+    let nodes = json!(graph.targets);
+    assert_eq!(nodes[1]["waiting_for"], json!(["db"]));
+    assert!(nodes[2].get("waiting_for").is_none());
+    assert_eq!(nodes[3]["waiting_for"], json!(["bundle"]));
+    assert_eq!(nodes[3]["nixos"]["comparison"]["change"], "unchanged");
+    assert_eq!(nodes[3]["nixos"]["transition"], "not_assessed");
 }
