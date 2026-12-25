@@ -240,8 +240,20 @@ impl Execution {
 
 impl<'a> Graph<'a> {
     fn add_details(&mut self, spec: &'a DeploymentSpec) -> Result<()> {
+        let mut waves = BTreeMap::new();
         for node in &mut self.targets {
             let target = &spec.targets[node.id];
+            let mut wave_set_by = BTreeMap::new();
+            // Predecessors are already ordered. Hard edges override a redundant after.
+            let after = node.after.iter().map(|&id| (id, "after"));
+            let hard = target.hard_edges().map(|id| (id.as_str(), "hard"));
+            for (id, reason) in after.chain(hard) {
+                if waves[id] == node.wave - 1 {
+                    wave_set_by.insert(id, reason);
+                }
+            }
+            waves.insert(node.id, node.wave);
+
             let attribute = |name: &'a str| {
                 if name.contains(['/', '\\']) || name.contains(char::is_control) {
                     bail!("{}: expected a Nix attribute name for --details", node.id);
@@ -250,6 +262,7 @@ impl<'a> Graph<'a> {
             };
             let mut details = Details {
                 wave: node.wave,
+                wave_set_by,
                 names: BTreeMap::new(),
                 selectors: target.selectors(node.id),
                 declared_outputs: &target.outputs,
@@ -589,6 +602,9 @@ fn print_graph(graph: Graph<'_>) {
         let show_nix_names = node.details.is_none();
         if let Some(details) = node.details {
             println!("  wave: {}", details.wave);
+            for (id, reason) in details.wave_set_by {
+                println!("  wave set by: {id} ({reason})");
+            }
             for (key, value) in details.names {
                 println!("  {key}: {value}");
             }
@@ -758,7 +774,13 @@ mod tests {
 
     #[test]
     fn details_show_only_selected_declarations_without_changing_authority() {
-        let spec = scoped_spec();
+        let mut spec = scoped_spec();
+        // Both predecessors set the same wave, but DNS is also required.
+        spec.targets
+            .get_mut("platform/edge")
+            .unwrap()
+            .after
+            .extend(["platform/dns", "production/docs"].map(str::to_owned));
         let roots = ["production/www", "production/docs", "production/worker"].map(str::to_owned);
         let mut graph = spec.graph(&roots, None, &[]).unwrap();
         let plain = json!(graph.targets[2]);
@@ -781,7 +803,8 @@ mod tests {
         assert_eq!(
             nodes[2]["details"],
             json!({
-                "wave": 2, "engine": "terraform", "workspace": "prod", "provider": "edge",
+                "wave": 2, "wave_set_by": {"platform/dns": "hard", "production/docs": "after"},
+                "engine": "terraform", "workspace": "prod", "provider": "edge",
                 "resources": ["platform/gateway"],
                 "declared_outputs": {"address": "string", "ready": "bool"},
                 "readiness_output": "ready"
@@ -789,10 +812,17 @@ mod tests {
         );
         assert_eq!(
             nodes[3]["details"],
-            json!({"wave": 3, "configuration": "api", "services": ["production/status", "production/website"]})
+            json!({
+                "wave": 3, "wave_set_by": {"platform/edge": "hard"},
+                "configuration": "api", "services": ["production/status", "production/website"]
+            })
         );
         // Worker requires only DNS, but orders after the selected www.
         assert_eq!(nodes[4]["details"]["wave"], 4);
+        assert_eq!(
+            nodes[4]["details"]["wave_set_by"],
+            json!({"production/www": "after"})
+        );
         assert!(
             Inspection::try_parse_from(["fleet", "graph", "--impact", "--details"])
                 .is_err_and(|e| e.kind() == clap::error::ErrorKind::ArgumentConflict)

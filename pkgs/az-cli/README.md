@@ -569,6 +569,10 @@ inputs.zone = { from = "platform/dns", output = "zone" }
 - `details.wave` starts at 1 for targets with no selected predecessors. Each
   other target follows its latest prerequisite by one wave, counting selected
   `after` edges. Waves describe order, not parallel execution.
+- `details.wave_set_by` maps each direct predecessor in the previous wave to
+  `hard` (an input or `requires`) or `after` (ordering only). A hard dependency
+  takes precedence if both apply. Earlier prerequisites don't set the wave. The
+  map is omitted for wave 1.
 - `details.services` and `details.resources` list all selectors owned by each
   selected target, including imported prerequisites. Reuse these names with
   `--service` or `--resource`. Empty lists are omitted.

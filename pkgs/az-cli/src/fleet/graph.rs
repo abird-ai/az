@@ -260,6 +260,8 @@ struct Node<'a> {
 #[derive(Serialize)]
 struct Details<'a> {
     wave: usize,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    wave_set_by: BTreeMap<&'a str, &'static str>,
     #[serde(flatten)]
     names: BTreeMap<&'static str, &'a str>,
     #[serde(flatten)]

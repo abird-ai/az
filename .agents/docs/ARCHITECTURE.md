@@ -16,12 +16,13 @@
   projection, including unplanned roots in mixed previews. Both use the scoped
   service and resource names from `bindings` and show declared output types and
   the Terraform readiness output name, not values. Keep these separate from the
-  selected Nix package output. Text and JSON also show the one-based wave
-  assigned by the ordering pass. Inspection and execution share engine and
-  workspace defaults. `graph --why ID` follows hard dependencies within the
-  ordered selection to identify the roots that need that target. Its
-  `check_only` list uses the selected nodes' import status, not scope changes
-  along a path. An unused output has no path and lists no imports.
+  selected Nix package output. Details reuse the ordering pass's one-based
+  waves. `wave_set_by` names direct predecessors in the preceding wave, with
+  hard dependencies taking precedence over `after`. Inspection and execution
+  share engine and workspace defaults. `graph --why ID` follows hard
+  dependencies within the ordered selection to identify the roots that need that
+  target. Its `check_only` list uses the selected nodes' import status, not
+  scope changes along a path. An unused output has no path and lists no imports.
   `graph --impact` finds downstream consumers across the full declaration and
   shows their scoped selectors using the same projection as `--details`. For
   multiple producers, `by_root` traces through other selected producers while

@@ -423,9 +423,12 @@ implementation. Continue with the next unblocked change.
 127. [x] Break down multi-producer graph impact by root. Show overlap through
          another selected producer without changing the combined consumer view
          or treating ordering as impact.
-128. [ ] Explain which direct predecessors set each wave in graph and flake plan
+128. [x] Explain which direct predecessors set each wave in graph and flake plan
          details. Distinguish hard dependencies from ordering alone without
          changing the schedule or selection.
+129. [ ] Compose an edge-protected HTTPS gateway and OAuth2 callback on the
+         claimed host. Keep the auth listener independent of the admitted
+         origin, preserving upstream TLS verification.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -459,27 +462,18 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       listener overrides. A matching database and role requirement preserved the
       graph and SSH settings. Wrong roles, wrong databases, missing grants and
       extra client fields failed. No build or live database access.
-- [x] Offline graph tests, CLI Clippy and workspace rustfmt passed. State and
-      resource conflicts named both owners without disclosing state identities.
-      Synthetic Nix evaluation accepted single and multi-output defaults and
-      named `doc`, rejecting a foreign derivation and a default path switched to
-      `doc`. Graph details showed scoped bindings and waves, including imports
-      and selected `after` edges. A mixed cycle excluded a blocked consumer.
-      Both traces separated explicit prerequisites, typed inputs and readiness
-      gates. An address trace omitted a parallel `requires` link that readiness
-      retained. Impact showed affected selectors and traced each producer
-      through overlapping roots without changing the combined view. Explanations
-      traced `connection.host` and check-only imports, excluding independent
-      roots from the latter. An unused export showed no imports or responsible
-      roots. Nix-only previews showed readiness declarations and waves on
-      request, kept host references unresolved and rejected NixOS exports. A
-      selected root listed its own blocker and one inherited through a package
-      and unplanned Terraform target. An ordering-only root stayed clear.
-      Profile drift alone cleared both summaries and showed which generation
-      matched. Missing rows, unavailable hosts and missing profiles stayed
-      distinct without masking a missing dispatcher. Local reports traced waits
-      to a planned or unconfirmed producer and excluded unrelated work after a
-      preflight failure. No package build, CLI or provider invocation.
+- [x] Offline graph tests, CLI Clippy and rustfmt passed. Conflicts named both
+      owners without state identities. Details showed scoped imports and tied
+      wave setters (`hard` vs `after`), not earlier prerequisites. Cycle reports
+      excluded blocked consumers. Traces distinguished inputs, explicit
+      dependencies and readiness gates. Impact preserved the combined view
+      across overlapping roots. Explanations identified check-only imports.
+      Nix-only previews kept host references unresolved and rejected NixOS
+      exports. Saved status distinguished drift from missing observations. Cold
+      plans and stopped runs traced blockers through dependencies, not ordering
+      or unrelated skipped work. Synthetic Nix evaluation accepted default and
+      named outputs but rejected foreign or switched paths. No package build,
+      CLI or provider invocation.
 - [x] Offline `extraction`, `deployment-bindings` and Nix lint passed. A
       matching bucket grant requirement preserved the graph; either a different
       identity or policy failed. Routing and DNS rejected mismatched grants
