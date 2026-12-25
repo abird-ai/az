@@ -1168,6 +1168,23 @@ collapse; local calls need none. A missing grant or attachment for any admitted
 crossing fails evaluation. Services sharing an address are indistinguishable to
 the firewall.
 
+To forward only the calls named in ingress, use the stack's normalized
+declarations instead of selecting whole listeners:
+
+```nix
+forwardRules = incus.forwardRulesForCalls {
+  inherit router;
+  inherit (stack) serviceRegistry;
+  calls = ab.stack.ingress.clientCalls stack.ingress.declarations;
+};
+```
+
+HTTP proxies and routes use TCP. Stream proxies keep their declared protocol. An
+`edgeAuthClient` adds its own TCP call to `oauth2-proxy.http`, including on
+callback routes. No caller is inferred. Each call needs registry admission; only
+the named crossings need grants and attachments. Repeated aliases don't add
+duplicate rules.
+
 Each custom `forwardRules` entry takes `from`, `to` and at least one nonempty
 list of `tcpPorts` or `udpPorts`. Optional `source` and `destination` addresses
 must belong to the same enabled family. Unknown fields invalidate the rule.

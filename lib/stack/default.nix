@@ -29,7 +29,7 @@ assert core.name == "ab-core"; let
     incus = {lib}:
       import ./fabric/incus.nix {
         inherit lib;
-        inherit (access) forListener;
+        inherit (access) forListener forService;
       };
     mk = mkFabric;
     projection = import ./fabric/projection.nix {accessSelectors = access;};

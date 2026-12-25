@@ -344,6 +344,12 @@
   webRules = selected: protocol: policy.forwardRulesForListener (webOn selected protocol);
   webPlan = planWeb router "tcp";
   withCold = pkgs.lib.recursiveUpdate router {routed.app-cold = "app";};
+  webCall = client: builtins.removeAttrs (webListener "tcp") ["serviceRegistry"] // {inherit client;};
+  callRules = calls:
+    policy.forwardRulesForCalls {
+      router = withCold;
+      inherit serviceRegistry calls;
+    };
   sshOnly = policy.mkManagedFabricPolicy ((policy.projectManagedFabrics withCold)
     // {
       forwardRules = policy.forwardRulesForListener {
@@ -495,6 +501,16 @@ in
   assert (planWeb withCold "tcp").standby.status == "projected";
   assert (planWeb withCold "udp").standby.status == "missing-grant";
   assert builtins.length (webRules withCold "tcp") == 2;
+  assert callRules [(webCall "web")] == [];
+  assert callRules [(webCall "standby") (webCall "standby")] == webRules withCold "tcp";
+  assert !(builtins.tryEval (callRules [
+    {
+      client = "standby";
+      service = "standby";
+      portName = "ssh";
+      protocol = "tcp";
+    }
+  ])).success;
   assert !(builtins.tryEval (webRules router "tcp")).success;
   assert !(builtins.tryEval (webRules withCold "udp")).success;
   assert map (edge: edge.logicalEdge) (trace "web" "standby" "ssh" "tcp").grants == ["whole"];

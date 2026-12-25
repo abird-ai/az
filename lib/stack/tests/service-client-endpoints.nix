@@ -328,6 +328,12 @@ in
     }));
   assert routes.inbox.client == "app" && declared.stream.proxies.relay.client == "app";
   assert declared.http.proxies.mail.edgeAuthClient == routes.inbox.edgeAuthClient;
+  assert map (call: [call.client call.service call.portName call.protocol]) (pkgs.lib.unique (ab.stack.ingress.clientCalls declared))
+  == [
+    ["app" "mail" "web" "tcp"]
+    ["app" "mail" "smtp" "tcp"]
+    ["native" "oauth2-proxy" "http" "tcp"]
+  ];
   assert fails (declare {http.proxies.mail = mail // {upstream.role = "proxy";};});
   assert fails (declare {http.routes.auth = auth // {client = "app";};});
   assert fails (declare {http.proxies.mail = mail // {edgeAuthClient = "native";};});

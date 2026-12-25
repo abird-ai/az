@@ -453,9 +453,12 @@ implementation. Continue with the next unblocked change.
 137. [x] Show which check-only prerequisites each selected root relies on in
          graph and flake plan details. Follow hard dependencies across scopes
          without changing selection or granting write access.
-138. [ ] Derive narrow Incus forwarding rules from named ingress calls. Keep
+138. [x] Derive narrow Incus forwarding rules from named ingress calls. Keep
          HTTP, stream and edge authentication callers distinct. Require each
          crossing's grant and attachments without opening the whole listener.
+139. [ ] Compose nginx stream proxies from normalized ingress declarations.
+         Preserve named upstream admission, TCP SNI groups and port-only UDP
+         routing through the existing composer and renderer.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -628,8 +631,11 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       caller. Listener and grant checks agreed. Attaching the cold fabric
       projected the TCP grant; UDP still lacked a grant and the local caller
       needed none. Listener-only rules narrowed a subnet grant to the SSH
-      address pair in both families and rejected incomplete crossings. Offline
-      fabric, binding, component and extraction evaluations and Nix lint passed.
+      address pair in both families and rejected incomplete crossings. Ingress
+      kept mail and OAuth2 callers separate. Named calls excluded other clients,
+      collapsed duplicate rules and rejected denied access. Offline fabric,
+      service, binding, component and extraction evaluations and Nix lint
+      passed.
 - [x] Offline component and extraction evaluations passed. The Incus comparison
       distinguished a missing guest, a state change and extra declarations on
       another controller.

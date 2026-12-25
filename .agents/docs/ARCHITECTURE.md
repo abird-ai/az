@@ -282,6 +282,10 @@ checkout, not AZ.
   named client's service listener during normalization. Protected proxies and
   routes also accept an independent `edgeAuthClient` for `oauth2-proxy.http`.
   Callback routes take only that caller, not an application `client`.
+  [`ingress.clientCalls`](../../lib/stack/ingress-model.nix) projects explicit
+  application, stream and auth calls from normalized declarations. Incus
+  `forwardRulesForCalls` checks each through `forService`, not the listener's
+  full caller list, then reuses the listener rule generator.
   [Protected aliases](../../lib/stack/protected-ingress.nix) share both checks
   and a fixed edge policy. Their `upstreamProtocol` is independent of the
   listener. HTTPS uses the alias domain for both Host and TLS name. The consumer

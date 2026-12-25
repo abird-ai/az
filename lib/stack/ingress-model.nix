@@ -38,6 +38,24 @@ let
     stream.proxies = stream.proxies or {};
   };
 
+  # Only normalized declarations with explicit callers imply service calls.
+  clientCalls = declarations: let
+    http = builtins.attrValues declarations.http.proxies ++ builtins.attrValues declarations.http.routes;
+    upstream = entry: {
+      inherit (entry) client service;
+      portName = entry.port;
+      protocol = entry.protocol or "tcp";
+    };
+    auth = client: {
+      inherit client;
+      service = "oauth2-proxy";
+      portName = "http";
+      protocol = "tcp";
+    };
+  in
+    map upstream (builtins.filter (entry: entry ? client) (http ++ builtins.attrValues declarations.stream.proxies))
+    ++ map auth (builtins.catAttrs "edgeAuthClient" http);
+
   hasAny = hostnameSet: names:
     builtins.any (name: builtins.elem name hostnameSet) names;
 
@@ -80,5 +98,5 @@ let
       normalized.http.staticSites
     ];
 in {
-  inherit empty hasHttpEntries normalize splitByServerNames;
+  inherit clientCalls empty hasHttpEntries normalize splitByServerNames;
 }

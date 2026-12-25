@@ -1,6 +1,7 @@
 {
   lib,
   forListener,
+  forService,
 }: let
   allowToHostProfiles = {
     default = {
@@ -125,6 +126,26 @@
         edge;
     in
       lib.optionals (path.status == "projected") (map forward contract.enabledFamilies);
+    planCall = trace:
+      pathFor trace
+      // {inherit (trace) grants;}
+      // lib.optionalAttrs trace.missingGrant {status = "missing-grant";};
+    # A subnet grant admits the call, not the whole subnet into this policy.
+    addresses = side: contract.roles.${side.role}.addresses.${side.fabric};
+    rulesForCall = {
+      client,
+      service,
+      portName,
+      protocol,
+    }: trace: let
+      path = planCall trace;
+    in
+      assert lib.assertMsg (builtins.elem path.status ["projected" "same-fabric"]) "${client} -> ${service}.${portName} (${protocol}): ${path.status}";
+        forwardRules path {
+          source.addresses = addresses trace.source;
+          destination.addresses = addresses trace.destination;
+          "${protocol}Ports" = [trace.port];
+        };
     planEdge = edge: let
       path = pathFor edge;
     in
@@ -161,7 +182,7 @@
     assert lib.assertMsg (lib.unique (map key selected) == map key selected) "A managed fabric must have exactly one attachment";
     assert lib.assertMsg (lib.all (id: builtins.hasAttr id contract.fabrics && builtins.match "[a-zA-Z0-9][a-zA-Z0-9._-]*" id != null) selected) "Invalid managed fabric selection";
     assert lib.assertMsg (lib.all (id: contract.fabrics.${id}.kind == "routed" && builtins.elem routed.${id} local) (builtins.attrNames routed)) "A routed fabric needs a local parent"; {
-      inherit pathFor forwardRules;
+      inherit planCall rulesForCall;
       plan = {inherit inputs access;};
     };
 
@@ -179,29 +200,27 @@
       inherit (router) contract;
       inherit serviceRegistry service portName protocol;
     };
-    planClient = _: trace:
-      fabrics.pathFor trace
-      // {inherit (trace) grants;}
-      // lib.optionalAttrs trace.missingGrant {status = "missing-grant";};
-    plan = builtins.mapAttrs planClient listener.clients;
-
-    # A subnet grant admits the call, not the whole subnet into this policy.
-    addresses = side: router.contract.roles.${side.role}.addresses.${side.fabric};
-    rulesFor = client: let
-      path = plan.${client};
-      trace = listener.clients.${client};
-    in
-      assert lib.assertMsg (builtins.elem path.status ["projected" "same-fabric"]) "${client} -> ${service}.${portName} (${protocol}): ${path.status}";
-        fabrics.forwardRules path {
-          source.addresses = addresses trace.source;
-          destination.addresses = addresses trace.destination;
-          "${protocol}Ports" = [trace.port];
-        };
+    rulesFor = client: fabrics.rulesForCall {inherit client service portName protocol;} listener.clients.${client};
   in
     builtins.seq fabrics {
-      inherit plan;
-      forwardRules = lib.unique (lib.concatMap rulesFor (builtins.attrNames plan));
+      plan = builtins.mapAttrs (_: fabrics.planCall) listener.clients;
+      forwardRules = lib.unique (lib.concatMap rulesFor (builtins.attrNames listener.clients));
     };
+
+  forwardRulesForCalls = {
+    router,
+    serviceRegistry,
+    calls,
+  }: let
+    fabrics = managedFabrics router;
+    rulesFor = call:
+      fabrics.rulesForCall call (forService (call
+        // {
+          inherit (router) contract;
+          inherit serviceRegistry;
+        }));
+  in
+    builtins.seq fabrics (lib.unique (lib.concatMap rulesFor (lib.unique calls)));
 
   mkManagedFabricPolicy = {
     defaultFabric ? {},
@@ -1082,7 +1101,7 @@
   };
 in {
   inherit allowToHostProfiles fabricPolicyProfiles guestsForAccess mkManagedFabricPolicy;
-  inherit planManagedFabrics;
+  inherit forwardRulesForCalls planManagedFabrics;
   planListenerAccess = args: (listenerAccess args).plan;
   forwardRulesForListener = args: (listenerAccess args).forwardRules;
   projectManagedFabrics = router: (planManagedFabrics router).inputs;
