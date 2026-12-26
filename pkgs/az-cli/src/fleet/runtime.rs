@@ -25,7 +25,9 @@ use super::inventory::Inventory;
 use super::maintenance::{CleanMode as MaintenanceCleanMode, clean_roots, missing_programs};
 use super::native::NativeFleetEffects;
 use super::plan::{Phase, WorkflowPlan};
-use super::preparation::{self, InventoryContext, Routes, ensure_explicit_named_route_effective};
+use super::preparation::{
+    self, InventoryContext, Routes, ensure_explicit_named_route_effective, select_for_execution,
+};
 use super::presentation::FleetProgress;
 use super::repository::{
     CiCleanMode, CommitSha, ControllerRepository, ManagedRepository, ProcessCommandRunner,
@@ -452,7 +454,7 @@ fn run_action(invocation: Invocation, runtime: RuntimeConfig, lock: ActionLock) 
             let inventory = load_inventory(&invocation, &runtime);
             super::signal::check_listing_interruption()?;
             let inventory = inventory?;
-            let selection = select_inventory(&inventory, &invocation)?;
+            let selection = select_for_execution(&inventory, &invocation)?;
             print_hosts(&inventory, &selection);
             Ok(())
         }
@@ -687,7 +689,7 @@ fn run_native_workflow(
             resolve_routes,
             &pinned_inventory,
         )?;
-        let selection = select_inventory(&inventory, &invocation)?;
+        let selection = select_for_execution(&inventory, &invocation)?;
         let mut effects = NativeFleetEffects::new_with_diagnostics(
             &invocation,
             &runtime.nix_program,
@@ -824,7 +826,7 @@ fn run_native_workflow(
                         resolve_routes,
                         &pinned_inventory,
                     )?;
-                    let selection = select_inventory(&inventory, &invocation)?;
+                    let selection = select_for_execution(&inventory, &invocation)?;
                     let mut effects = NativeFleetEffects::new_with_diagnostics(
                         &invocation,
                         &runtime.nix_program,
@@ -1506,10 +1508,6 @@ pub(super) fn find_repository_root(start: &Path) -> Result<PathBuf> {
         }
     }
     bail!("config.deployDepsKey requires the inventory to belong to a flake worktree")
-}
-
-fn select_inventory(inventory: &Inventory, invocation: &Invocation) -> Result<Selection> {
-    preparation::select_inventory(inventory, &invocation.options)
 }
 
 fn absolute_from(path: &Path, base: &Path) -> PathBuf {

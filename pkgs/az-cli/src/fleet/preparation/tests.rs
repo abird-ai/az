@@ -239,6 +239,40 @@ fn explicit_hosts_override_defaults_but_not_required_coverage_or_skips() {
 }
 
 #[test]
+fn move_requires_strict_deployment_of_its_primary_host() {
+    let mut inventory = fixture();
+    let request = serde_json::from_value(json!({
+        "host": "app-a", "revision": "0123456789abcdef"
+    }))
+    .unwrap();
+    let mut invocation =
+        crate::agent_adapter::local_nixbot_deploy_invocation(&request, &Default::default())
+            .unwrap();
+    assert!(select_for_execution(&inventory, &invocation).is_ok());
+
+    inventory.hosts.get_mut("app-a").unwrap().skip = true;
+    let error = select_for_execution(&inventory, &invocation).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains("does not cover required hosts: app-a")
+    );
+
+    inventory.hosts.get_mut("app-a").unwrap().skip = false;
+    for mode in [DeployMode::Skip, DeployMode::Optional] {
+        inventory.hosts.get_mut("app-a").unwrap().deploy = mode;
+        let error = select_for_execution(&inventory, &invocation).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("app-a must use strict deploy policy")
+        );
+    }
+    invocation.action = Action::Build;
+    assert!(select_for_execution(&inventory, &invocation).is_ok());
+}
+
+#[test]
 fn only_missing_native_deploy_skip_targets_are_no_work() {
     let inventory = fixture();
     let options = Options {

@@ -448,6 +448,8 @@ class NixbotScriptTest(NixbotScriptMixin, unittest.TestCase):
         accepted = self.run_script(
             """
             init_vars
+            HOST_ACTION=build
+            NIXBOT_HOSTS_JSON='{"app":{},"db":{"deploy":"skip"}}'
             REQUIRED_HOSTS_RAW='app,db'
             validate_required_host_coverage '["app","db","worker"]' '["app","db","worker"]'
             """
@@ -489,6 +491,20 @@ class NixbotScriptTest(NixbotScriptMixin, unittest.TestCase):
             "Resolved deployment selection does not cover required hosts: db",
             skipped.stderr,
         )
+
+        optional = self.run_script(
+            """
+            init_vars
+            ACTION=run
+            normalize_host_action
+            REQUIRED_HOSTS_RAW='db'
+            NIXBOT_HOSTS_JSON='{"app":{},"db":{"deploy":"optional"}}'
+            validate_required_host_coverage '["app","db"]' '["app","db"]'
+            """,
+            check=False,
+        )
+        self.assertNotEqual(0, optional.returncode)
+        self.assertIn("db must use strict deploy policy", optional.stderr)
 
     def test_repeated_required_hosts_accumulate_in_stable_order(self):
         result = self.run_script(

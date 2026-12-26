@@ -416,7 +416,7 @@ fn fleet_command() -> Command {
             value(
                 "require-hosts",
                 "HOSTS",
-                "Require selected deployment coverage for these hosts",
+                "Require these hosts in the selection; deploy and run also require strict policy",
             )
             .action(ArgAction::Append),
         )

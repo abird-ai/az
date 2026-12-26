@@ -11688,7 +11688,7 @@ mod tests {
         };
         assert_eq!(
             render_manual_nixbot_deploy_command(&request).unwrap(),
-            "nix run .#nixbot -- deploy \\\n    --sha 0123456789abcdef \\\n    --hosts abird-ci,abird-gondor-corp,-gap3-gondor \\\n    --require-hosts abird-gondor-corp \\\n    --build-plan-jobs 1 \\\n    --build-jobs 1 \\\n    --deploy-jobs 1 \\\n    --verify-jobs 1 \\\n    --no-rollback"
+            "nix run .#nixbot -- deploy \\\n    --sha 0123456789abcdef \\\n    --hosts abird-ci,abird-gondor-corp,-gap3-gondor \\\n    --require-hosts abird-ci,abird-gondor-corp \\\n    --build-plan-jobs 1 \\\n    --build-jobs 1 \\\n    --deploy-jobs 1 \\\n    --verify-jobs 1 \\\n    --no-rollback"
         );
     }
 

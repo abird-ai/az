@@ -17,7 +17,7 @@ use crate::fleet::cli::Action;
 use crate::fleet::deploy::BootEnvironment;
 use crate::fleet::inventory_routing::{RouteRequest, SelfIdentity};
 use crate::fleet::native::{ForwardWorkGuard, NativeFleetEffects, OwnedHandoff};
-use crate::fleet::preparation::{Routes, select_inventory};
+use crate::fleet::preparation::{Routes, select_for_execution};
 use crate::fleet::presentation::FleetProgress;
 use crate::fleet::runtime::ActionLock;
 
@@ -43,7 +43,7 @@ pub fn deploy(parent: &Controller, attempt: &str, nix: &Path, lock: &ActionLock)
         source: options.route_source,
         identity: identity.as_ref(),
     })?;
-    let selection = select_inventory(&inventory, options)?;
+    let selection = select_for_execution(&inventory, &invocation)?;
     ensure!(
         serde_json::to_string(&selection)? == serde_json::to_string(&restored.selection)?,
         "deployment selection differs from retained planning"

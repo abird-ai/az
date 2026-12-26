@@ -481,6 +481,11 @@ explicit validation, but the packaged `nixbot` command, NixOS module, workflows,
 move-command deployment adapter, and repository wrapper continue to use the
 existing Bash implementation until a separate cutover.
 
+Use `--require-hosts app,db` to fail if either host drops out of the resolved
+selection. With `deploy` or `run`, both must also use `deploy = "strict"` (the
+default). AZ refuses `optional` and `skip` rather than overriding the inventory.
+Build-only requests check selection, not activation policy.
+
 ### Choose a fleet route
 
 For inventory commands, `--route=auto` (the default) uses a direct developer's
@@ -1492,7 +1497,9 @@ A routed phase boundary may also name its `phase_projection` executor and
 resource; that owner applies the allowlisted effect directly instead of
 initiating a deployment. A Nixbot request keeps the real connection `host`
 separate from its optional `nix_config`; the corresponding Nixbot CLI uses
-`--host`/`--hosts` and `--nix-config`. For reusable move inventories,
+`--host`/`--hosts` and `--nix-config`. A move requires strict deployment of
+`host` and every additional `required_hosts` entry. A successful dependency
+cannot stand in for the endpoint. For reusable move inventories,
 `{"endpoint":"source"}` and `{"endpoint":"target"}` resolve the selected host's
 `nixbot_deploy` request; literal requests remain available for fixed
 infrastructure or ingress routes. Only declarative boundary actions are routed.

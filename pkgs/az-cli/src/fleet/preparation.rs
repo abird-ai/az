@@ -22,7 +22,7 @@ use serde_json::Value;
 use crate::programs::nix::Nix;
 
 use super::build::BuildPlanAttribute;
-use super::cli::{Action, Options};
+use super::cli::{Action, Invocation, Options};
 use super::inventory::{DeployMode, Inventory};
 use super::inventory_routing::{self, RouteRequest, RouteSource, SelfIdentity};
 use super::selection::{Selection, SelectionOptions, select};
@@ -191,6 +191,22 @@ pub fn select_inventory(inventory: &Inventory, options: &Options) -> Result<Sele
         },
     )?;
     ensure_explicit_named_route_effective(inventory, selection.ordered.iter().map(String::as_str))?;
+    Ok(selection)
+}
+
+/// A build can cover a host without activating it. A required deployment cannot.
+pub(super) fn select_for_execution(
+    inventory: &Inventory,
+    invocation: &Invocation,
+) -> Result<Selection> {
+    let selection = select_inventory(inventory, &invocation.options)?;
+    if matches!(invocation.action, Action::Run | Action::Deploy) {
+        for host in &invocation.options.required_hosts {
+            if inventory.hosts[host].deploy != DeployMode::Strict {
+                bail!("required deployment host {host} must use strict deploy policy");
+            }
+        }
+    }
     Ok(selection)
 }
 

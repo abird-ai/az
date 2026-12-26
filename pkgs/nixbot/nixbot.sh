@@ -120,7 +120,8 @@ Workflow Selection Options:
   --hosts          Host selectors (comma/space-separated; exact names, globs,
                    -exclusions, or `all`). With --group, filters the group hosts;
                    default: config.defaultHosts or all)
-  --require-hosts  Exact hosts that must remain in the fully resolved selection
+  --require-hosts  Require exact hosts in the selection. For deploy and run,
+                   each must use strict deployment policy.
   --nix-config     Build one NixOS configuration for the single positively
                    selected connection host; exclusions remain connection-only
   --sha            Commit to check out before running
@@ -5980,6 +5981,14 @@ validate_required_host_coverage() {
 	if [ "$(jq 'length' <<<"${missing_json}")" -ne 0 ]; then
 		echo "Resolved deployment selection does not cover required hosts: $(jq -r 'join(", ")' <<<"${missing_json}")" >&2
 		return 1
+	fi
+	if is_deploy_style_action; then
+		for host in "${required_hosts[@]}"; do
+			if [ "$(host_deploy_mode "${host}")" != "strict" ]; then
+				echo "Required deployment host ${host} must use strict deploy policy" >&2
+				return 1
+			fi
+		done
 	fi
 }
 

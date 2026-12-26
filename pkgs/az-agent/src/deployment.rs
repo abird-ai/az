@@ -100,7 +100,7 @@ pub struct NixbotDeployRequest {
     pub nix_config: Option<String>,
     #[serde(default)]
     pub exclude_hosts: Vec<String>,
-    /// Exact concrete hosts that the resolved Nixbot selection must cover.
+    /// Additional required hosts. The primary host is always required.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub required_hosts: Vec<String>,
 }
@@ -118,9 +118,10 @@ impl NixbotDeployRequest {
         if let Some(nix_config) = &self.nix_config {
             arguments.extend(["--nix-config".to_owned(), nix_config.clone()]);
         }
-        if !self.required_hosts.is_empty() {
-            arguments.extend(["--require-hosts".to_owned(), self.required_hosts.join(",")]);
-        }
+        // Exclusions follow the positive selectors. A dependency alone must
+        // never stand in for a skipped move endpoint.
+        let required = &hosts[..hosts.len() - self.exclude_hosts.len()];
+        arguments.extend(["--require-hosts".to_owned(), required.join(",")]);
         arguments.extend(
             [
                 "--build-plan-jobs",

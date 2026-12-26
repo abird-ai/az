@@ -457,8 +457,11 @@ checkout, not AZ.
 - [Move requests](../../pkgs/az-agent/src/deployment.rs) use one argument
   builder for the local runner, controller and manual handoff. Host selectors
   must be concrete, including exclusions. One Nix configuration can map only one
-  positive selector. Old jobs remain readable. Dispatch rejects invalid requests
-  and uncommitted controllers.
+  positive selector. Every positive selector enters `--require-hosts`. Bash and
+  native execution (including retained handoff) require strict policy for these
+  hosts on `deploy` and `run`; a build selection alone cannot prove activation.
+  Old jobs remain readable. Dispatch rejects invalid requests and uncommitted
+  controllers.
 - Automated moves require a verified switch. Reject inherited dry runs, disabled
   verification, alternate goals and ambient `NIXBOT_NIX_CONFIG` rather than
   changing intent or recording a false success. Manual handoff leaves the

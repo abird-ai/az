@@ -596,6 +596,9 @@ implementation. Continue with the next unblocked change.
 185. [x] Select named connect and idle timeouts for declared TCP listeners.
          Shared SNI proxies and their fallback must agree on one effective
          listener policy. Keep UDP separate.
+186. [x] Require the primary move host and all additional deployment hosts.
+         Refuse optional or skipped activation on required hosts in Bash and
+         native execution. Keep build-only selection independent.
 
 Reuse existing scenarios; run combined affected checks after related changes.
 Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
@@ -622,6 +625,13 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
+- [x] Foundation integration with `4a4b778`: 83 filtered offline Rust tests and
+      two networkless Bash helper tests passed. A move refused a skipped primary
+      even with runnable dependencies. Required deployments refused non-strict
+      policy; build coverage stayed independent. Clippy, formatting, Nix lint,
+      ShellCheck (errors), Ruff on release sources and Actionlint passed.
+      Evaluated 22 selected Nix check derivations offline without IFD. No
+      package builds, installed caller tests, release or live qualification.
 - [x] Offline PostgreSQL compiler, deployment binding, component and extraction
       evaluations and Nix lint passed. Co-located services kept separate roles
       and TCP calls. SQL-only and listener-only callers appeared in review but

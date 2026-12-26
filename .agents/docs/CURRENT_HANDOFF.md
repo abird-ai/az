@@ -71,9 +71,10 @@ consumer's Bash re-exec path unchanged.
   backup or substitute a different credential or repository.
 - **Native Nixbot.** CI and forced-command parsing share one codec. Native
   execution children require the parent's full commit; the parent alone
-  synchronizes, patches and owns cleanup. Automated moves require concrete
-  selectors and a verified switch. A refused historical request remains readable
-  but cannot be dispatched. See the
+  synchronizes, patches and owns cleanup. Automated moves require a verified
+  switch. Check that the primary host and all additional required hosts have
+  strict deployment policy; a skipped or optional host blocks the move. A
+  refused historical request remains readable but cannot be dispatched. See the
   [native boundary](ARCHITECTURE.md#native-compatibility-boundary). The
   [ledger](../../pkgs/nixbot/tests/abird/TEST-DISPOSITION.md) covers 338 cases,
   not end-to-end acceptance. Restricted callers, sync, CI, moves, installed
