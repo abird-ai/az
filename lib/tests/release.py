@@ -15,6 +15,7 @@ from pathlib import Path
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from lib.distribution import (
+    AZ_REPO,
     BINARY,
     INDEX,
     NO_BUILD,
@@ -147,7 +148,7 @@ def deliver(work, products, previous=None):
     )
     for path in paths:
         (stage / info_name(path)).unlink()
-    print("Verified signed runtime and private source in an empty store.", flush=True)
+    print("Verified signed runtime and AZ source in an empty store.", flush=True)
     return key, upstream, index
 
 
@@ -180,7 +181,7 @@ def consumer(work, index):
     run("nix", "flake", "lock", "--offline", cwd=repo)
     # Model a locked Git input without publishing the prepared fixture. A local
     # path input would require the source to exist before substitution.
-    url = "ssh://git@github.com/abird-ai/az"
+    url = f"https://github.com/{AZ_REPO}"
     rev = index["revision"]
     ref = f"git+{url}?ref=main&rev={rev}"
     flake = repo / "flake.nix"
@@ -332,7 +333,7 @@ substitute = true"""
         return proc.stdout.strip()
 
     if (cold / source.lstrip("/")).exists():
-        raise SystemExit("Runner already has the private source")
+        raise SystemExit("Runner already has the AZ source")
     check_consumer(client, repo, request, cold, cache, outputs, expected, previous)
 
 

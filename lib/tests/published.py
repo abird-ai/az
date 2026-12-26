@@ -42,10 +42,10 @@ def qualify(work, download, revision, digest, key, expected):
     source = index["source"]
     nix("copy", *trust, "--from", cache.as_uri(), source)
     if run("nix", "hash", "path", source) != index["narHash"]:
-        raise SystemExit("Private input differs from the release")
+        raise SystemExit("AZ source differs from the release")
 
-    # Resolve public locks only on the outer runner. The inner stores start
-    # without the private source, products, credentials or network.
+    # Resolve dependencies only on the outer runner. The inner stores start
+    # without AZ source, products, credentials or network.
     run("nix", "flake", "archive", *NO_BUILD, "--option", "substituters", CACHE, source)
     products = describe(source)
     owned = {source, *products["outputs"].values(), *products["support"]}
@@ -81,7 +81,7 @@ def qualify(work, download, revision, digest, key, expected):
         *sorted(refs),
     )
     exercise(work, products, key, UPSTREAM, index, expected)
-    print(f"Verified AZ {revision}: standalone and {len(paths)} private Nix paths.")
+    print(f"Verified AZ {revision}: standalone and {len(paths)} signed Nix paths.")
 
 
 def main():

@@ -225,9 +225,7 @@ def main():
                 args.index_sha256,
                 args.public_key,
                 [stage / INDEX, stage / ARCHIVE],
-                repo=args.publish,
-                tag_prefix=args.publish.split("/")[1] + "-tools",
-                label=f"{args.publish} tools",
+                recovery_repo=args.publish,
             )
 
 

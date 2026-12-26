@@ -1,4 +1,4 @@
-name: Qualify private AZ release
+name: Qualify AZ release
 
 on:
   workflow_dispatch:
@@ -25,7 +25,10 @@ defaults:
 
 jobs:
   cold:
-    if: github.repository == 'abird-ai/az' && github.event.repository.private && github.ref == 'refs/heads/main'
+    if: >-
+      github.repository == 'abird-ai/az' &&
+      github.ref == 'refs/heads/main' &&
+      github.event.repository.visibility == 'public'
     # Ubuntu 26.04 ships an AppArmor profile for Bubblewrap namespace setup.
     runs-on: ubuntu-26.04
     timeout-minutes: 20
@@ -52,7 +55,7 @@ jobs:
             /lib/tests/published.py
             /lib/tests/standalone.sh
 
-      - name: Download exact private assets
+      - name: Verify release tag and metadata
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -62,6 +65,9 @@ jobs:
             jq -e --arg rev "$AZ_REV" '.sha == $rev and .commit.verification.verified'
           gh api "repos/abird-ai/az/releases/tags/$tag" |
             jq -e --arg tag "$tag" '.tag_name == $tag and .draft == false'
+
+      - name: Download and check public assets without credentials
+        run: |
           python3 -B lib/distribution.py fetch both "$AZ_REV" \
             --index-sha256 "$AZ_DIGEST" --output "$RUNNER_TEMP/release"
 
