@@ -10,7 +10,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 from urllib.parse import urlencode
+from urllib.request import urlopen
 
+AZ_REPO = "abird-ai/az"
 SYSTEM = "x86_64-linux"
 INDEX = f"az-{SYSTEM}.json"
 BINARY = f"az-{SYSTEM}-gnu.gz"
@@ -202,12 +204,21 @@ def fetch(revision, digest, kind, output, download, reuse=None):
     return index
 
 
-def publish(
-    revision, digest, public, files, *, repo="abird-ai/az", tag_prefix="az", label="AZ"
-):
+def publish(revision, digest, public, files, *, recovery_repo=None):
+    # Only AZ releases are public. Recovery bundles belong to a private consumer.
+    if recovery_repo is None:
+        repo = AZ_REPO
+        visibility = "public"
+        tag = f"az-{revision}"
+        label = "AZ"
+    else:
+        repo = recovery_repo
+        visibility = "private"
+        tag = f"{repo.split('/')[1]}-tools-{revision}"
+        label = f"{repo} tools"
+
     # A separate operator approves the exact index in a signed tag. Never
     # create a tag, overwrite a release or enable repository settings here.
-    tag = f"{tag_prefix}-{revision}"
     ref = f"refs/tags/{tag}"
     run("git", "verify-commit", revision)
     run("git", "verify-tag", ref)
@@ -228,8 +239,8 @@ def publish(
         )
 
     target = api("")
-    if target["full_name"] != repo or not target["private"]:
-        raise SystemExit(f"Require private {repo}")
+    if target["full_name"] != repo or target.get("visibility") != visibility:
+        raise SystemExit(f"Require {visibility} {repo}")
     if api(f"/git/ref/tags/{tag}")["object"]["sha"] != run("git", "rev-parse", ref):
         raise SystemExit("Published tag differs from the approved local tag")
     print(
@@ -293,7 +304,7 @@ def main():
         help="retained index and independently approved digest; repeat for each supported release",
     )
     consumer = commands.add_parser(
-        "fetch", help="download from a private release with read-only gh access"
+        "fetch", help="download public AZ release assets without GitHub credentials"
     )
     consumer.add_argument("kind", choices=("standalone", "nix", "both"))
     approval = commands.add_parser(
@@ -304,7 +315,7 @@ def main():
     approval.add_argument(
         "--publish",
         action="store_true",
-        help="publish approved files under the existing signed tag",
+        help=f"publish approved files to public {AZ_REPO} under the existing signed tag",
     )
     for sub in [approval, consumer]:
         sub.add_argument("--index-sha256", required=True)
@@ -329,18 +340,12 @@ def main():
     if args.action == "fetch":
 
         def download(name, dest):
-            run(
-                "gh",
-                "release",
-                "download",
-                f"az-{rev}",
-                "--repo",
-                "github.com/abird-ai/az",
-                "--pattern",
-                name,
-                "--output",
-                dest,
-            )
+            url = f"https://github.com/{AZ_REPO}/releases/download/az-{rev}/{name}"
+            try:
+                with urlopen(url, timeout=60) as src, dest.open("xb") as out:
+                    shutil.copyfileobj(src, out)
+            except OSError as error:
+                raise SystemExit(f"Download failed for {name}: {error}") from error
 
         fetch(rev, args.index_sha256, args.kind, args.output, download, args.reuse)
         return

@@ -131,4 +131,9 @@ checkout, not AZ.
 The [flake](../../flake.nix) packages the CLI, agent and Bash Nixbot. The
 [standalone CLI](../../lib/standalone.nix) omits the native Nix adapter.
 [Distribution](../../lib/distribution.py) and [recovery](../../lib/recovery.py)
-handle artifacts, not consumer state or credentials.
+handle artifacts, not consumer state or credentials. AZ releases target public
+`abird-ai/az`; recovery bundles require a private consumer repository. Public
+downloads still require an independently approved index digest. The
+[manual qualification job](../../.github/workflows/qualify-release.yml) checks
+release metadata on `main` with read-only access, then downloads and tests the
+assets without the token.

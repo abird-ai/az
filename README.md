@@ -372,10 +372,11 @@ Use either independently. A package can use the builders without a fleet. An
 application can use the service modules without adopting a new deployment
 workflow.
 
-Add the private input to your flake and commit the reviewed `flake.lock`:
+Add AZ to your flake and commit the reviewed `flake.lock`. The public source
+doesn't require GitHub credentials.
 
 ```nix
-inputs.az.url = "git+ssh://git@github.com/abird-ai/az?ref=main";
+inputs.az.url = "git+https://github.com/abird-ai/az?ref=main";
 ```
 
 ### Add consumer services
@@ -1067,14 +1068,14 @@ shared Compose defaults, not consumer pins or deployed images.
 Choose a [standalone binary](lib/standalone.nix) for the CLI on x86-64 Linux
 (glibc 2.39 target, standard loader and libgcc). It runs without a Nix store but
 omits the native Nix adapter. Use the signed Nix cache for the full CLI, agent,
-Bash launcher, private source and support paths. Keep an
+Bash launcher, AZ source and support paths. Keep an
 [offline recovery bundle](#retain-a-runtime-for-recovery) separately if needed.
 
 <details>
 <summary>Download the CLI or signed Nix cache</summary>
 
-Use a reviewed [downloader](lib/distribution.py), Python 3.11+ and `gh` with
-read-only access to this private repository. Get the **full revision** and
+Use a reviewed [downloader](lib/distribution.py) and Python 3.11+. Public
+downloads require neither `gh` nor a token. Get the **full revision** and
 **index SHA-256** from independent trusted policy, not the download itself.
 Releases are tagged `az-<full Git revision>`. Use a fresh private directory
 under a trusted parent for each download.
@@ -1086,12 +1087,12 @@ python3 lib/distribution.py fetch nix "$rev" --index-sha256 "$digest" \
   --output "$fresh" --reuse "$previous"
 ```
 
-End the credentialed step before execution. Decompress the standalone
-`az-x86_64-linux-gnu.gz` to a fresh executable named `az`. For Nix, expose
-`$fresh/cache` read-only as a `file://` substituter alongside the approved
-public cache. Require signatures and provision the approved AZ key separately.
-`--reuse` rechecks compressed objects by digest across releases. Never share
-private caches with untrusted jobs.
+Run without credentials. Decompress the standalone `az-x86_64-linux-gnu.gz` to a
+fresh executable named `az`. For Nix, expose `$fresh/cache` read-only as a
+`file://` substituter alongside the approved public cache. Require signatures
+and provision the approved AZ key separately. `--reuse` rechecks compressed
+objects by digest across releases. Never share private caches with untrusted
+jobs.
 
 </details>
 
@@ -1133,10 +1134,11 @@ Only after explicit publication approval, the producing repository can use
 `verify … --publish OWNER/REPO`. Requires an existing signed annotated tag
 `REPO-tools-<full revision>` pointing to that commit, subject
 `OWNER/REPO tools <revision> <index SHA-256>` and body line
-`Nix-Public-Key: <verifier>`. The publisher requires the same tag object on
-private GitHub and uploads only the two verified copies. It never creates or
-moves tags. Qualify a fresh read-only download independently before relying on
-it. Keep current, previous and any still-supported recovery routes.
+`Nix-Public-Key: <verifier>`. The publisher requires the same tag object in the
+**private** consumer repository and uploads only the two verified copies. It
+never creates or moves tags. Qualify a fresh read-only download independently
+before relying on it. Keep current, previous and any still-supported recovery
+routes.
 
 </details>
 
@@ -1163,14 +1165,16 @@ before dispatch. It publishes nothing and changes no machine trust.
 
 For development, `--source /nix/store/…-source` accepts a prepared export.
 `--upgrade-source /nix/store/…-source` checks a second, already-built CLI-only
-change against the first store with no public cache. It must reuse unchanged
-private blobs. Neither export proves a clean Git release.
+change against the first store with no public cache. It must reuse unchanged AZ
+cache objects. Neither export proves a clean Git release.
 
 ### Prepare and qualify a release
 
 Keep signing keys and publication credentials **outside Actions**. The
-[manual workflow](.github/workflows/qualify-release.yml) only reads releases.
-Signing, tag approval, publication and consumer trust are separate decisions.
+[manual workflow](.github/workflows/qualify-release.yml) runs only on public
+`abird-ai/az` from `main`. Its read-only token checks release metadata;
+downloads and execution run without it. Signing, tag approval, publication and
+consumer trust are separate decisions.
 
 1. Build and qualify the reviewed revision with its own locks, including
    `az-standalone`. On an isolated signing host with the verified paths and a
@@ -1198,7 +1202,7 @@ Signing, tag approval, publication and consumer trust are separate decisions.
    "${check[@]}"
    ```
 
-3. Only after approval, use a signed annotated tag `az-$rev` on private
+3. Only after approval, use a signed annotated tag `az-$rev` on public
    `abird-ai/az` at that exact commit. Its subject must be `AZ $rev $digest`;
    include `Nix-Public-Key: $verifier` on its own body line. Expand all values.
    Verify the tag against trusted Git signer policy. With explicit publication
@@ -1216,7 +1220,7 @@ Signing, tag approval, publication and consumer trust are separate decisions.
    Check the workflow revision and result. It verifies the tag and non-draft
    release, runs [standalone checks](lib/tests/standalone.sh) before installing
    Nix, verifies the signed cache and exercises the consumer in separate stores.
-   This doesn't grant another repository access.
+   This doesn't qualify any consumer's lock or grant deployment authority.
 5. Separately test a real locked consumer on a fresh runner. Enforce cache and
    signature policy with no warm AZ paths, local builds or remote builders:
 
