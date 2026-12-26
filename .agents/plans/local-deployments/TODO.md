@@ -46,8 +46,8 @@ Base: `cc2f3fe`
 
 ## Local implementation
 
-Keep external qualification and installed cutovers separate from the local
-implementation. Continue with the next unblocked change.
+Local implementation is complete through `a691774`. The remaining work is
+[qualification](#remaining-qualification), not authorization to switch callers.
 
 1. [x] Share move admission and preserve recovery holds and history.
 2. [x] Converge controller, worker and CLI move admission. Share the managed
@@ -625,6 +625,10 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
 
 ## Tests and verification
 
+- [x] At `a691774`, four native request tests and the ABI 4 filesystem preflight
+      passed in a networkless namespace without the checkout or Nix daemon. The
+      matching adapter was present, but not the packaged CLI, agent or Nixbot.
+      Installed acceptance remains open.
 - [x] Foundation integration with `4a4b778`: 83 filtered offline Rust tests and
       two networkless Bash helper tests passed. A move refused a skipped primary
       even with runnable dependencies. Required deployments refused non-strict

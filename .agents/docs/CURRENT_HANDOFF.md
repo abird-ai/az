@@ -88,6 +88,11 @@ consumer's Bash re-exec path unchanged.
 
 ## Remaining boundaries
 
+- [Installed admission](../../README.md#develop-on-x86_64-linux) needs the CLI,
+  agent and Nixbot from one reviewed revision on isolated Linux. Check
+  restricted callers, moves and recovery separately; the adapter preflight does
+  not cover them. See the
+  [open gates](../plans/local-deployments/TODO.md#remaining-qualification).
 - Keep the next provider baseline read-only. An actual Worker/R2 no-op needs the
   owning consumer's configuration and backend access, not more synthetic state.
   Similarly, compare actual controller and fabric assignments before attempting
@@ -96,15 +101,16 @@ consumer's Bash re-exec path unchanged.
   connection during preparation, promotion and health, check writer settlement
   and external fences, and verify the dependent host cannot advance on an
   unknown result. Installed callers, consumer upgrades and service transfers
-  stay separate. Studio is not the implementation queue.
+  stay separate.
 
 ## References
 
 - [Architecture](ARCHITECTURE.md) maps public interfaces to source owners.
 - [Build status](BUILD-STATUS.md) distinguishes local checks, native tests,
   release qualification and deployment.
-- [Studio](../plans/studio-fleet/README.md) is a fictional consumer. The
-  [roadmap](../../README.md#implementation-status-and-roadmap) separates the
+- The [Studio walkthrough](../../README.md#quick-start) is complete. Its
+  [multi-cloud design](../../README.md#the-studio-fleet) remains illustrative.
+  The [roadmap](../../README.md#implementation-status-and-roadmap) separates the
   proposed fleet from today's adapters.
 
 The installed Nixbot launcher is Bash. The Rust compatibility path does not

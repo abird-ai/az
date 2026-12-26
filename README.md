@@ -265,12 +265,18 @@ blocks dependents. Each system retains its own recovery procedure.
 ### Put it all in one flake
 
 Studio now runs its API on `web` and publishes the public site separately. Keep
-the four `nixosConfigurations` above. Replace the shorthand `az.fleet` block
-with this output:
+the four `nixosConfigurations` above. In `outputs`, replace the shorthand
+`az.fleet` block and keep your existing `.#site` package. If you don't have one,
+the sample package below is enough for both plans:
 
 ```nix
 az.fleet = import ./fleet.nix;
+packages.x86_64-linux.site =
+  nixpkgs.legacyPackages.x86_64-linux.writeTextDir "index.txt" "Studio";
 ```
+
+Use the system running AZ for the package, not the remote host's architecture.
+In a Git project, track `fleet.nix` before planning.
 
 The same graph now spans three stacks. A release of the website doesn't touch a
 NixOS host. A rollout of the API doesn't build the website.
@@ -523,8 +529,9 @@ studio/
             └── production.nix
 ```
 
-**Proposed** `config/studio/workloads/default.nix`. The API asks for a database
-and uploads, not a PostgreSQL address or a cloud account.
+**Proposed** `config/studio/workloads/default.nix`. The API asks for a database,
+an uploads bucket and a client identity, not a PostgreSQL address or a cloud
+account.
 
 ```nix
 {pkgs}: {
@@ -537,6 +544,7 @@ and uploads, not a PostgreSQL address or a cloud account.
     ports.http = 8080;
     bindings.database = "databases.studio";
     bindings.uploads = "objectStores.assets";
+    bindings.identity = "identities.studio-api";
   };
   webhooks = {
     image = pkgs.studio-webhooks.oci;
