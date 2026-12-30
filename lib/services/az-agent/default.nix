@@ -24,11 +24,6 @@
     runtimeInputs = [pkgs.coreutils pkgs.systemd pkgs.util-linux];
     text = builtins.readFile ./systemctl.sh;
   };
-  relocate = pkgs.writeShellApplication {
-    name = "az-agent-relocate";
-    runtimeInputs = [pkgs.coreutils pkgs.jq config.systemd.package pkgs.util-linux];
-    text = builtins.replaceStrings ["@hostLock@"] [(lib.escapeShellArg hostLock)] (builtins.readFile ./relocate.sh);
-  };
   normalizeManagedResource = resource:
     builtins.removeAttrs resource ["units" "bindingAliases"]
     // {
@@ -191,9 +186,8 @@
   nixbotDeployEnabled = cfg.nixbotDeploy.enable;
   # Managed launchers and remote activation always use the standard lock.
   # An extra controller lock must not replace that exclusion.
-  hostLock = options.services.abird.az-agent.nixbotDeploy.hostLocalLockPath.default;
   nixbotLocks = lib.optionals nixbotDeployEnabled (lib.unique [
-    hostLock
+    options.services.abird.az-agent.nixbotDeploy.hostLocalLockPath.default
     cfg.nixbotDeploy.hostLocalLockPath
   ]);
   nixbotRepository = config.services.nixbot.repos.${cfg.nixbotDeploy.repository};
@@ -828,7 +822,7 @@ in {
     ];
 
     environment = {
-      systemPackages = [configuredPackage generationPreflight relocate];
+      systemPackages = [configuredPackage generationPreflight];
       etc = agentEtc;
     };
 

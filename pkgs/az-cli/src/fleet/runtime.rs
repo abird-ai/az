@@ -389,7 +389,7 @@ pub(super) fn action_mutex_covers_target_lock() -> bool {
     )
 }
 
-fn same_file(left: &Path, right: &Path) -> bool {
+pub(super) fn same_file(left: &Path, right: &Path) -> bool {
     let Ok(controller) = std::fs::metadata(left) else {
         return false;
     };
