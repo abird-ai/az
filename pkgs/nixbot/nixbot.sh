@@ -17039,6 +17039,7 @@ require_no_extra_action_args() {
 
 read_framed_argv() {
 	local -n frame_out="$1"
+	[[ $# -eq 2 && -n ${2:-} ]] || die "Expected exactly one encoded argv payload"
 	local encoded="$2" canonical
 	# mapfile alone cannot distinguish EOF from a truncated/failed decoder.
 	mapfile -d '' -t frame_out < <(decode_ssh_command_args "${encoded}") || die "Failed to read argv payload"
@@ -17049,13 +17050,10 @@ read_framed_argv() {
 hydrate_request_args_from_ssh_command() {
 	local -n hrafsc_request_args_out_ref="$1"
 	local encoded_prefix="${NIXBOT_SSH_ARGV_PREFIX} "
-	local encoded_args=""
 
 	if [ "${#hrafsc_request_args_out_ref[@]}" -ge 1 ] &&
 		[ "${hrafsc_request_args_out_ref[0]}" = "${NIXBOT_SSH_ARGV_PREFIX}" ]; then
-		encoded_args="${hrafsc_request_args_out_ref[1]:-}"
-		[ -n "${encoded_args}" ] || die "Empty encoded argv payload"
-		read_framed_argv "$1" "${encoded_args}"
+		read_framed_argv "$1" "${hrafsc_request_args_out_ref[@]:1}"
 		return
 	fi
 
@@ -17064,14 +17062,12 @@ hydrate_request_args_from_ssh_command() {
 	fi
 
 	if [[ "${SSH_ORIGINAL_COMMAND}" == "${encoded_prefix}"* ]]; then
-		encoded_args="${SSH_ORIGINAL_COMMAND#"${encoded_prefix}"}"
-		[ -n "${encoded_args}" ] || die "Empty forced-command argv payload"
-		read_framed_argv "$1" "${encoded_args}"
+		read_framed_argv "$1" "${SSH_ORIGINAL_COMMAND#"${encoded_prefix}"}"
 		return
 	fi
 
 	case "${SSH_ORIGINAL_COMMAND}" in
-	*[\`\$\(\)\{\}\;\&\|\<\>\\\'\"]*)
+	*$'\n'* | *$'\r'* | *[\`\$\(\)\{\}\;\&\|\<\>\\\'\"]*)
 		die "Unsupported SSH forced-command syntax. Use nixbot --ci-trigger or an unquoted simple argv form."
 		;;
 	esac
@@ -17089,9 +17085,7 @@ hydrate_request_args_from_ssh_command() {
 	fi
 	if [ "${#hrafsc_request_args_out_ref[@]}" -ge 1 ] &&
 		[ "${hrafsc_request_args_out_ref[0]}" = "${NIXBOT_SSH_ARGV_PREFIX}" ]; then
-		encoded_args="${hrafsc_request_args_out_ref[1]:-}"
-		[ -n "${encoded_args}" ] || die "Empty encoded argv payload"
-		read_framed_argv "$1" "${encoded_args}"
+		read_framed_argv "$1" "${hrafsc_request_args_out_ref[@]:1}"
 	fi
 }
 

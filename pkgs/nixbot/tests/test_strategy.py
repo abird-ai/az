@@ -700,10 +700,21 @@ fi
             self.assertEqual([], list(self.records.iterdir()))
 
     def test_invalid_argv_frame_rejects_before_delegation(self):
-        for frame in ("not-base64", base64.b64encode(b"fixture").decode()):
-            result = self.run_frontend([], env={"SSH_ORIGINAL_COMMAND": "__nixbot_argv64 " + frame})
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(list(self.records.iterdir()), [])
+        prefix = "__nixbot_argv64"
+        frame = base64.b64encode(b"build\0--strategy=agent\0").decode()
+        truncated = base64.b64encode(b"fixture").decode()
+        for args, command in (
+            ([], f"{prefix} not-base64"),
+            ([], f"{prefix} {truncated}"),
+            ([prefix, frame, "--dry"], ""),
+            ([], f"-- /synthetic/nixbot {prefix} {frame} --dry"),
+            ([], "nixbot build --strategy=agent\n--dry"),
+            ([], "nixbot build --strategy=agent\r--dry"),
+        ):
+            with self.subTest(args=args, command=command):
+                result = self.run_frontend(args, env={"SSH_ORIGINAL_COMMAND": command})
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(list(self.records.iterdir()), [])
 
     def test_forced_auto_keeps_bootstrap_and_original_ssh_envelope(self):
         original = "__nixbot_argv64 " + base64.b64encode(
