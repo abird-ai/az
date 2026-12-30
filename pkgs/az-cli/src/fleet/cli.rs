@@ -322,12 +322,12 @@ fn fleet_command() -> Command {
         .subcommand(
             Command::new("plan")
                 .about("Inspect deployment transitions without building or activating")
-                .after_help("For local NixOS derivations without host access: az fleet plan --flake DIR --help"),
+                .after_help("Use --verbose for full system paths and activation details.\nFor local NixOS derivations without host access: az fleet plan --flake DIR --help"),
         )
         .subcommand(
-            Command::new("status").about(
-                "Observe running and persistent generations and retained activation results",
-            ),
+            Command::new("status")
+                .about("Observe running and persistent generations and retained activation results")
+                .after_help("Use --verbose for full system paths, attempt IDs and recovery details."),
         )
         .subcommand(
             Command::new("deploy")

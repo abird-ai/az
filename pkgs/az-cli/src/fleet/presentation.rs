@@ -1,3 +1,5 @@
+mod inspection;
+
 use std::collections::BTreeMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write;

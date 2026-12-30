@@ -96,9 +96,12 @@ impl NativeFleetEffects<'_> {
         ]);
         let scope: Arc<dyn TaskScope> = self.progress.phase_scope();
         run_step(&scope, PhaseStep::Transition, |task| {
-            let output =
-                self.host_runtime
-                    .execute_local_command(&query, EffectKind::ReadOnly, task)?;
+            // Render parsed facts, not the protocol stream, even in verbose mode.
+            let output = self.host_runtime.execute_local_command(
+                &query,
+                EffectKind::ReadOnly,
+                InternalTask::child(task.name().to_owned(), task),
+            )?;
             if !output.succeeded() {
                 bail!(
                     "cannot evaluate selected deployment contracts: {}",
@@ -125,7 +128,7 @@ impl NativeFleetEffects<'_> {
                 target,
                 &deploy::observation_command(),
                 EffectKind::ReadOnly,
-                task,
+                InternalTask::child(task.name().to_owned(), task),
             )?;
             read_observation(host, &output)
         })
@@ -203,25 +206,12 @@ impl NativeFleetEffects<'_> {
         )?;
         self.check_forward_work()?;
         signal::check_interrupted()?;
-        let mut hosts = Vec::new();
-        let mut blockers = Vec::new();
+        let mut hosts = Vec::with_capacity(self.selection.ordered.len());
         for (host, inspection) in self.selection.ordered.iter().zip(inspections) {
             let entry = &self.inventory.hosts[host];
             let (transition, observed, detail) =
                 inspection.context("deployment inspection interrupted")?;
-            let required = entry.deploy == DeployMode::Strict;
-            let blocker =
-                transition.blocks() || (explicit && transition == Transition::NotAssessed);
-            if required && blocker {
-                blockers.push(format!("{host}: {detail}"));
-            }
-            if report.is_none() {
-                if explicit || blocker || transition == Transition::NotAssessed {
-                    eprintln!("{host} ({:?}): {detail}", entry.deploy);
-                    if let Some(facts) = &observed {
-                        eprintln!("  {facts}");
-                    }
-                }
+            if !explicit && !transition.blocks_inspection() {
                 continue;
             }
             hosts.push(HostPlan {
@@ -236,21 +226,41 @@ impl NativeFleetEffects<'_> {
                 detail,
             });
         }
+        if !explicit {
+            for host in &hosts {
+                self.progress.transition_notice(host);
+            }
+            let blockers = hosts
+                .iter()
+                .filter(|h| h.deploy == DeployMode::Strict && h.transition.blocks())
+                .map(|h| format!("{}: {}", h.host, h.detail))
+                .collect::<Vec<_>>();
+            anyhow::ensure!(
+                blockers.is_empty(),
+                "required deployment transitions blocked: {}",
+                blockers.join("; ")
+            );
+            return Ok(None);
+        }
+        let blockers = hosts.iter().filter(|host| host.blocks_required()).count();
+        let goal = deploy_goal(self.invocation.options.goal).as_str();
         if let Some((revision, source)) = report {
             let result = serde_json::json!({
-                "revision": revision, "source": source, "goal": deploy_goal(self.invocation.options.goal).as_str(),
-                "levels": self.selection.levels, "hosts": hosts, "summary": {"required_blockers": blockers.len()}
+                "revision": revision, "source": source, "goal": goal,
+                "levels": self.selection.levels, "hosts": hosts, "summary": {"required_blockers": blockers}
             });
-            if !blockers.is_empty() {
+            if blockers > 0 {
                 return Err(BlockedPlan(result).into());
             }
             return Ok(Some(result));
         }
-        anyhow::ensure!(
-            blockers.is_empty(),
-            "required deployment transitions blocked: {}",
-            blockers.join("; ")
+        self.progress.inspection_summary(
+            &hosts,
+            (!status).then_some(goal),
+            self.invocation.options.verbose,
+            blockers,
         );
+        anyhow::ensure!(blockers == 0, "required hosts failed inspection");
         Ok(None)
     }
 

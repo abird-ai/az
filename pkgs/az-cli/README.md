@@ -983,6 +983,7 @@ their existing policy.
 
 ```console
 az fleet plan --host app
+az fleet status --host app --verbose
 az --json fleet status --host app
 az fleet deploy --resume app:0123456789abcdef0123456789abcdef
 ```
@@ -993,12 +994,17 @@ managed mirror and use authenticated, bounded target reads. They do not
 bootstrap targets, realize systems, prefetch, reconcile parents or switch.
 `--dry` is different: a dry deployment still builds.
 
+- Read the summary first, then the rows in roster order. Unmarked hosts are
+  required. `compatible` means ownership matches, not that the system is up to
+  date. `status` uses short store hashes and compares the full running and
+  profile paths. Use `--verbose` on either command for paths, unit names,
+  attempt IDs and recovery details, or `--json` for the full structured report.
 - `plan` compares the installed facts against the selected, lazy
   `nixbot.plans.<configuration>.transition` exports. `--nix-config` applies to
   one explicit positive selector (`--host` or `--hosts`), never an expanded
-  dependency. Inspection uses deployment concurrency limits. The report lists
-  hosts in roster order with their dependencies, skipped and optional hosts,
-  parent provisioning, first installs and known blockers. A required blocker or
+  dependency. Inspection uses deployment concurrency limits. The report marks
+  skipped and optional hosts, parent provisioning, first installs and known
+  blockers. `--verbose` also lists dependencies. A required blocker or
   missing assessment fails the explicit plan. No plan grants later permission to
   activate.
 - Native Nix `deploy` and `run` use the same early check. Older sources without

@@ -2552,7 +2552,7 @@ esac
     command
 }
 
-fn json_fleet(fixture: &Command) -> Command {
+fn az_command(fixture: &Command) -> Command {
     let mut az = Command::new(env!("CARGO_BIN_EXE_az"));
     az.current_dir(fixture.get_current_dir().unwrap())
         .env_clear()
@@ -2560,9 +2560,108 @@ fn json_fleet(fixture: &Command) -> Command {
             fixture
                 .get_envs()
                 .filter_map(|(key, value)| value.map(|v| (key, v))),
-        )
-        .args(["--json", "fleet"]);
+        );
     az
+}
+
+fn json_fleet(fixture: &Command) -> Command {
+    let mut az = az_command(fixture);
+    az.args(["--json", "fleet"]);
+    az
+}
+
+#[test]
+fn inspection_keeps_a_completed_switch_compact_and_details_available() {
+    let root = tempdir();
+    let mut fixture = resume_command(root.path(), "complete");
+    fixture.env(
+        "TRANSITIONS",
+        r#"{"app":{"schemaVersion":1,"agent":null,"controller":null}}"#,
+    );
+    let inspect = |action, verbose| {
+        let mut command = az_command(&fixture);
+        command.args(["fleet", action, "--host=app", "--config=hosts.nix"]);
+        if verbose {
+            command.arg("--verbose");
+        }
+        let output = command.output().unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            output.status.success() && output.stdout.is_empty(),
+            "{text}"
+        );
+        text
+    };
+    let plan = inspect("plan", false);
+    assert!(
+        plan.contains("Fleet plan · switch") && plan.contains("1 host · 1 compatible"),
+        "{plan}"
+    );
+    assert!(
+        plan.contains("app  ✓ compatible") && plan.contains("Ownership check only"),
+        "{plan}"
+    );
+    let status = inspect("status", false);
+    assert!(
+        status.contains("running bbbbbbbb · profile matches · last switch complete"),
+        "{status}"
+    );
+    for text in [&plan, &status] {
+        for noisy in ["/nix/store/", RESUME_ATTEMPT, "Verify", "(Strict)", "\x1b["] {
+            assert!(!text.contains(noisy), "{text}");
+        }
+    }
+    let details = inspect("plan", true);
+    for protocol in ["AZ-OBSERVE", "AZ-RESULT", "schemaVersion"] {
+        assert!(!details.contains(protocol), "{details}");
+    }
+    assert!(
+        details.contains("Running: /nix/store/")
+            && details.contains(&format!("Attempt: app:{RESUME_ATTEMPT}")),
+        "{details}"
+    );
+    assert!(
+        details.contains("Unit: nixbot-switch-")
+            && details.contains("writer inactive · result success"),
+        "{details}"
+    );
+}
+
+#[test]
+fn inspection_separates_optional_issues_from_required_blockers() {
+    let root = tempdir();
+    let fixture = resume_command(root.path(), "promotion-loss");
+    for mode in ["optional", "strict"] {
+        let output = az_command(&fixture)
+            .args(["fleet", "plan", "--host=app", "--config=hosts.nix"])
+            .env("TRANSITIONS", r#"{"app":{"schemaVersion":1,"agent":null,"controller":null}}"#)
+            .env("FLEET_APP", serde_json::json!({
+                "target":"app.invalid", "deploy":mode, "knownHosts":"app.invalid ssh-ed25519 AAAA"
+            }).to_string())
+            .output().unwrap();
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.success(), mode == "optional", "{text}");
+        let row = if mode == "optional" {
+            "◇ blocked · optional"
+        } else {
+            "✗ blocked"
+        };
+        assert!(
+            text.contains(row)
+                && text.matches("unsettled activation").count() == 1
+                && !text.contains("Command stopped"),
+            "{text}"
+        );
+        assert!(
+            text.contains("profile abc differs from running bbbbbbbb"),
+            "{text}"
+        );
+        assert!(
+            text.contains("profile promotion can resume") && text.contains(RESUME_ATTEMPT),
+            "{text}"
+        );
+    }
+    assert!(!root.path().join("promoted").exists());
 }
 
 #[test]

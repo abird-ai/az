@@ -109,8 +109,8 @@ pub(super) struct TransitionContract {
 
 #[derive(Debug, Serialize)]
 pub(super) struct Observation {
-    current: SystemGeneration,
-    profile: Option<SystemGeneration>,
+    pub(super) current: SystemGeneration,
+    pub(super) profile: Option<SystemGeneration>,
     agent: Option<String>,
     controller: Option<String>,
     polling: bool,
@@ -119,6 +119,16 @@ pub(super) struct Observation {
 }
 
 impl Observation {
+    pub(super) fn installed_blocker(&self) -> Option<Transition> {
+        installed_blocker(
+            self.polling,
+            self.missing_dispatcher,
+            self.attempt
+                .as_ref()
+                .map(|a| (a.writer.as_str(), a.phase.as_str(), a.recovery)),
+        )
+    }
+
     /// Plain deployments must not bypass a managed owner or an unresolved writer.
     pub(super) fn plain_snapshot(&self) -> Result<super::deploy::GenerationSnapshot> {
         let transition = assess_transition(
@@ -404,6 +414,13 @@ impl Transition {
             Self::UnsupportedContract => "unsupported transition contract",
         }
     }
+
+    /// An explicit plan must assess every required host. Deploy and run can
+    /// still fall back to exact admission for sources without contracts.
+    pub(super) fn blocks_inspection(self) -> bool {
+        self.blocks() || self == Self::NotAssessed
+    }
+
     pub(super) fn blocks(self) -> bool {
         matches!(
             self,
@@ -450,14 +467,7 @@ pub(super) fn assess_transition(current: &Observation, desired: &TransitionContr
     {
         return Transition::UnsupportedContract;
     }
-    if let Some(blocker) = installed_blocker(
-        current.polling,
-        current.missing_dispatcher,
-        current
-            .attempt
-            .as_ref()
-            .map(|a| (a.writer.as_str(), a.phase.as_str(), a.recovery)),
-    ) {
+    if let Some(blocker) = current.installed_blocker() {
         return blocker;
     }
     if current.agent.is_some() && current.agent != desired.agent {
@@ -485,6 +495,12 @@ pub(super) struct HostPlan<'a> {
     pub detail: &'static str,
 }
 
+impl HostPlan<'_> {
+    pub(super) fn blocks_required(&self) -> bool {
+        self.deploy == DeployMode::Strict && self.transition.blocks_inspection()
+    }
+}
+
 #[derive(Debug)]
 pub struct BlockedPlan(pub serde_json::Value);
 
@@ -494,32 +510,6 @@ impl std::fmt::Display for BlockedPlan {
     }
 }
 impl std::error::Error for BlockedPlan {}
-
-impl std::fmt::Display for Observation {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(
-            f,
-            "running={} profile={}",
-            self.current.as_str(),
-            self.profile
-                .as_ref()
-                .map_or("unavailable", SystemGeneration::as_str)
-        )?;
-        if let Some(attempt) = &self.attempt {
-            write!(
-                f,
-                " attempt={} unit={} phase={} writer={} result={} recovery={:?}",
-                attempt.id,
-                attempt.unit,
-                attempt.phase,
-                attempt.writer,
-                attempt.result,
-                attempt.recovery
-            )?;
-        }
-        Ok(())
-    }
-}
 
 #[cfg(test)]
 mod tests {

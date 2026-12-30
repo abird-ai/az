@@ -1227,6 +1227,8 @@ fn combine_action_cleanup<T>(
         (Err(action), Ok(())) => Err(action),
         (Ok(_), Err(cleanup)) => Err(cleanup).with_context(|| cleanup_label.to_owned()),
         (Err(action), Err(cleanup)) => {
+            // A rendered action failure doesn't cover a later cleanup failure.
+            super::presentation::take_failure_presented();
             Err(action.context(format!("{cleanup_label} also failed: {cleanup:#}")))
         }
     }

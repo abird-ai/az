@@ -2681,6 +2681,14 @@ impl ProgressReporter {
         self.redraw_current(&mut output_frame);
     }
 
+    pub(crate) fn host_label(&self, host: &str, muted: bool) -> String {
+        if muted {
+            self.style.paint_host_muted(host)
+        } else {
+            self.style.paint_host(host)
+        }
+    }
+
     pub fn message_host_summary<'a>(
         &self,
         host: &str,
@@ -2706,11 +2714,7 @@ impl ProgressReporter {
                     .paint(if muted_row { Tone::Muted } else { tone }, text),
             );
         }
-        let host = if muted_row {
-            self.style.paint_host_muted(host)
-        } else {
-            self.style.paint_host(host)
-        };
+        let host = self.host_label(host, muted_row);
         let timing = timing
             .map(|timing| self.style.paint(Tone::Muted, format!("[{timing}]")))
             .unwrap_or_default();
