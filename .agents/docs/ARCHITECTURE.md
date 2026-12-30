@@ -97,6 +97,13 @@
   the [pristine-state check](../../pkgs/az-agent/src/state.rs) tolerates only
   empty scaffolding and the two idle, empty, singly linked store mutexes
   (`state.lock`, `jobs/jobs.lock`) in the agent state directory.
+- [Idle agent relocation](../../lib/services/az-agent/relocate.sh) is explicit
+  host maintenance, not a fleet transition. Installed state users share a lock
+  on the directory; the mover takes it exclusively and locks the idle mutexes
+  (also `jobs/execution.lock`) through one no-replace rename. The switch
+  inherits the open directory and checks the incoming path names that inode.
+  [Reversal](../../pkgs/az-cli/docs/state-cutover.md#move-an-idle-nixos-agent-online)
+  uses the same helper. Controller bindings and retirement rules do not change.
 - [Generation admission](../../lib/services/az-agent/generation-preflight.sh)
   rejects deferred projection changes. A physical bootloader refresh still runs
   admission and requires the target, running system and persistent profile to

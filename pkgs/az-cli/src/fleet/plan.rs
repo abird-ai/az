@@ -406,7 +406,9 @@ impl Transition {
                 "polling readiness predecessor; qualified bridge or offline maintenance required"
             }
             Self::MissingDispatcher => "current agent authority has no executable dispatcher",
-            Self::AgentBindingChanged => "agent state binding changes; qualify a fenced transition",
+            Self::AgentBindingChanged => {
+                "agent state binding changes; use az-agent-relocate for an idle agent"
+            }
             Self::ControllerBindingChanged => {
                 "controller authority changes; qualify a fenced transition"
             }

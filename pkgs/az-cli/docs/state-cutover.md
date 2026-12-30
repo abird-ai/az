@@ -22,6 +22,36 @@ bindings; never recreate a missing journal to get past admission. A conflicting
 default, including a dangling link, blocks implicit selection. A fresh journal
 cannot deduplicate previous submissions.
 
+## Move an idle NixOS agent online
+
+1. First deploy a release with `az-agent-relocate` **at the existing path**.
+   Keep that system for reversal. Pause submissions, direct writers and other
+   deployments. Resolve any unsettled activation before continuing.
+2. Build the same host with only `services.abird.az-agent.stateDirectory`
+   changed. Keep the default relative `backups/` or the same external backup
+   root. The destination must be absent and on the same filesystem.
+3. On the host, run the installed helper with the new system closure:
+
+   ```sh
+   sudo /run/current-system/sw/bin/az-agent-relocate /nix/store/…-nixos-system-HOST-…
+   ```
+
+The helper stops the watchers and retry timer, refuses running or queued
+workers, and locks the directory and existing mutexes. Both desired-state lists
+must be empty. Only empty directories and idle lock files may move; do not
+delete records to make a host eligible. The helper renames once, switches NixOS,
+resumes the watchers, updates the system profile and boot selection, and prints
+agent status. No reboot. Normal deployments never relocate state.
+
+- A rejected pre-switch check returns the directory and watchers to the old
+  system. After partial activation, inspect `/run/current-system`, the system
+  profile, `/etc/az/agent/state-directory` and both paths before recovery. Do
+  not reboot or retry blindly.
+- To reverse while still idle, pass the previous system to the same helper.
+  Never boot or switch directly to a generation bound to the old path.
+- This is local maintenance, not a fleet deployment receipt. It does not move
+  controller journals or migrate retained agent data.
+
 ## Retained authorities
 
 - Stop new submissions and exclude competing writers and boot routes. Drain

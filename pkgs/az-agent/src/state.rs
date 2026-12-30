@@ -1,3 +1,4 @@
+use std::ffi::CString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
@@ -23,16 +24,21 @@ pub fn binding_present(path: &Path) -> Result<bool> {
     }
 }
 
-/// Read-only enrollment/retirement proof; never interpret or remove retained state.
-pub fn require_pristine_directory(directory: &Path, allow_state_lock: bool) -> Result<()> {
-    if !directory.is_absolute()
-        || directory.parent().is_none()
-        || directory
+fn directory_parent(directory: &Path) -> Result<&Path> {
+    if directory.is_absolute()
+        && !directory
             .components()
             .any(|part| matches!(part, std::path::Component::ParentDir))
+        && let Some(parent) = directory.parent()
     {
-        bail!("host-agent admission requires a non-root absolute directory");
+        return Ok(parent);
     }
+    bail!("host-agent admission requires a non-root absolute directory");
+}
+
+/// Read-only enrollment/retirement proof; never interpret or remove retained state.
+pub fn require_pristine_directory(directory: &Path, allow_state_lock: bool) -> Result<()> {
+    directory_parent(directory)?;
     // Inspect ancestors first: a dangling parent or lookup error is not absence.
     for ancestor in directory.ancestors().collect::<Vec<_>>().into_iter().rev() {
         let metadata = match fs::symlink_metadata(ancestor) {
@@ -54,19 +60,115 @@ pub fn require_pristine_directory(directory: &Path, allow_state_lock: bool) -> R
             bail!("retained host-agent state: {}", ancestor.display());
         }
     }
+    lock_pristine_directory(directory, allow_state_lock, None).map(drop)
+}
+
+fn relocation_path(path: &Path, owner: u32, create_parents: bool) -> Result<CString> {
+    let parent = directory_parent(path)?;
+    if path.components().collect::<PathBuf>().as_os_str() != path.as_os_str() {
+        bail!("non-normalized agent state path: {}", path.display());
+    }
+    for dir in parent.ancestors().collect::<Vec<_>>().into_iter().rev() {
+        if create_parents && !binding_present(dir)? {
+            fs::DirBuilder::new().mode(0o755).create(dir)?;
+        }
+        let info = dir.symlink_metadata()?;
+        // A sticky ancestor protects the trusted child below it. Neither
+        // endpoint's immediate parent may be writable by other accounts.
+        let sticky_ancestor = dir != parent && info.mode() & 0o1000 != 0;
+        if !info.is_dir()
+            || (info.uid() != 0 && info.uid() != owner)
+            || (info.mode() & 0o022 != 0 && !sticky_ancestor)
+        {
+            bail!("untrusted agent state parent: {}", dir.display());
+        }
+    }
+    Ok(CString::new(path.as_os_str().as_encoded_bytes())?)
+}
+
+/// Hold a shared lease for an installed command or an exclusive one to move.
+pub(crate) fn lease_directory(path: &Path, exclusive: bool) -> Result<File> {
+    let directory = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+        .open(path)
+        .with_context(|| format!("open installed agent state {}", path.display()))?;
+    if exclusive {
+        directory
+            .try_lock()
+            .context("cannot exclude agent writers")?;
+    } else {
+        directory
+            .try_lock_shared()
+            .context("agent state relocation in progress")?;
+    }
+    // A reader may have paused between open and flock across a rename.
+    let held = directory.metadata()?;
+    let current = path.symlink_metadata()?;
+    if (held.dev(), held.ino()) != (current.dev(), current.ino()) {
+        bail!("agent state moved: {}", path.display());
+    }
+    Ok(directory)
+}
+
+/// The caller binds both paths to the reviewed configurations before relocation.
+pub(crate) fn relocate_directory(source: &Path, destination: &Path) -> Result<()> {
+    let owner = unsafe { libc::geteuid() };
+    let from = relocation_path(source, owner, false)?;
+    if destination.starts_with(source) {
+        bail!("destination inside agent state");
+    }
+    let directory = lease_directory(source, true)?;
+    let held = directory.metadata()?;
+    if held.uid() != owner || held.mode() & 0o022 != 0 {
+        bail!("untrusted agent state: {}", source.display());
+    }
+    let _locks = lock_pristine_directory(source, true, Some(&held))?;
+    let to = relocation_path(destination, owner, true)?;
+    // One syscall also rejects dangling destinations and cross-mount moves.
+    let result = unsafe {
+        libc::renameat2(
+            libc::AT_FDCWD,
+            from.as_ptr(),
+            libc::AT_FDCWD,
+            to.as_ptr(),
+            libc::RENAME_NOREPLACE,
+        )
+    };
+    if result != 0 {
+        return Err(std::io::Error::last_os_error()).with_context(|| {
+            format!(
+                "relocate agent state {} to {}",
+                source.display(),
+                destination.display()
+            )
+        });
+    }
+    Ok(())
+}
+
+fn lock_pristine_directory(
+    directory: &Path,
+    allow_state_lock: bool,
+    relocation: Option<&fs::Metadata>,
+) -> Result<Vec<(PathBuf, File)>> {
+    let mut mutexes = Vec::new();
+    if allow_state_lock {
+        let jobs = crate::job::JobStore::new(directory);
+        mutexes.extend([directory.join("state.lock"), jobs.job_lock_path()]);
+        if relocation.is_some() {
+            mutexes.push(jobs.execution_lock_path());
+        }
+    }
     // Lock each existing mutex before enumerating its directory. In particular,
     // a writer must not finish a job between a buffered readdir and our lock.
-    let mutexes = [
-        directory.join("state.lock"),
-        crate::job::JobStore::new(directory).job_lock_path(),
-    ];
     let mut locks = Vec::new();
     let mut pending = vec![directory.to_owned()];
     while let Some(path) = pending.pop() {
-        if allow_state_lock
-            && let Some(mutex) = mutexes.iter().find(|p| p.parent() == Some(&path))
-            && binding_present(mutex)?
-        {
+        for mutex in mutexes.extract_if(.., |p| p.parent() == Some(&path)) {
+            if !binding_present(&mutex)? {
+                continue;
+            }
             let info = mutex.symlink_metadata()?;
             if !info.is_file() {
                 bail!("retained host-agent state: {}", mutex.display());
@@ -74,7 +176,7 @@ pub fn require_pristine_directory(directory: &Path, allow_state_lock: bool) -> R
             let lock = OpenOptions::new()
                 .read(true)
                 .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-                .open(mutex)
+                .open(&mutex)
                 .with_context(|| format!("inspect agent mutex {}", mutex.display()))?;
             lock.try_lock()
                 .with_context(|| format!("cannot exclude agent writer at {}", mutex.display()))?;
@@ -97,7 +199,14 @@ pub fn require_pristine_directory(directory: &Path, allow_state_lock: bool) -> R
                 .metadata()
                 .with_context(|| format!("inspect host-agent state {}", entry.path().display()))?;
             let path = entry.path();
-            if let Some((_, lock)) = locks.iter().find(|(mutex, _)| **mutex == path) {
+            if let Some(root) = relocation
+                && (metadata.uid() != root.uid()
+                    || metadata.dev() != root.dev()
+                    || metadata.mode() & 0o022 != 0)
+            {
+                bail!("untrusted agent state: {}", path.display());
+            }
+            if let Some((_, lock)) = locks.iter().find(|(mutex, _)| *mutex == path) {
                 let held = lock.metadata()?;
                 if (held.dev(), held.ino()) != (metadata.dev(), metadata.ino()) {
                     bail!("retained host-agent state: {}", path.display());
@@ -109,7 +218,7 @@ pub fn require_pristine_directory(directory: &Path, allow_state_lock: bool) -> R
             }
         }
     }
-    Ok(())
+    Ok(locks)
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -1349,6 +1458,70 @@ mod tests {
         assert!(require_pristine_directory(Path::new("/"), true).is_err());
         assert!(require_pristine_directory(Path::new("relative"), true).is_err());
         assert!(require_pristine_directory(&directory.join("../other"), true).is_err());
+    }
+
+    fn relocation_tempdir() -> tempfile::TempDir {
+        use std::os::unix::fs::PermissionsExt;
+        let temp = tempfile::tempdir_in("/tmp").unwrap();
+        fs::set_permissions(temp.path(), fs::Permissions::from_mode(0o700)).unwrap();
+        temp
+    }
+
+    #[test]
+    fn relocation_checks_the_execution_lock_without_relaxing_retirement() {
+        let temp = relocation_tempdir();
+        let source = temp.path().join("state");
+        create_private_dir(&source.join("jobs")).unwrap();
+        let jobs = crate::job::JobStore::new(&source);
+        let execution = File::create(jobs.execution_lock_path()).unwrap();
+        assert!(require_pristine_directory(&source, true).is_err());
+        execution.lock().unwrap();
+        let error = relocate_directory(&source, &temp.path().join("new")).unwrap_err();
+        assert!(error.to_string().contains("cannot exclude agent writer at"));
+    }
+
+    #[test]
+    fn relocation_refuses_active_or_populated_state_and_existing_destinations() {
+        use std::os::unix::fs::symlink;
+        let temp = relocation_tempdir();
+        let source = temp.path().join("state");
+        let destination = temp.path().join("new");
+        create_private_dir(&source).unwrap();
+        let writer = lease_directory(&source, false).unwrap();
+        assert!(relocate_directory(&source, &destination).is_err());
+        drop(writer);
+        create_private_dir(&destination).unwrap();
+        assert!(relocate_directory(&source, &destination).is_err());
+        fs::remove_dir(&destination).unwrap();
+        symlink("missing", &destination).unwrap();
+        assert!(relocate_directory(&source, &destination).is_err());
+        assert!(destination.is_symlink());
+        fs::remove_file(&destination).unwrap();
+        fs::write(source.join("jobs-wakeup"), b"").unwrap();
+        assert!(relocate_directory(&source, &destination).is_err());
+        assert!(source.join("jobs-wakeup").is_file());
+        assert!(!binding_present(&destination).unwrap());
+    }
+
+    #[test]
+    fn relocation_requires_normalized_paths_and_trusted_parents() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let temp = relocation_tempdir();
+        let source = temp.path().join("state");
+        let parent = temp.path().join("parent");
+        let destination = parent.join("new");
+        create_private_dir(&source).unwrap();
+        assert!(relocate_directory(&source, &source.join("nested/new")).is_err());
+        symlink(temp.path(), &parent).unwrap();
+        assert!(relocate_directory(&source, &destination).is_err());
+        fs::remove_file(&parent).unwrap();
+        create_private_dir(&parent).unwrap();
+        assert!(relocate_directory(&source, &parent.join("./new")).is_err());
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o777)).unwrap();
+        assert!(relocate_directory(&source, &destination).is_err());
+        fs::set_permissions(&parent, fs::Permissions::from_mode(0o700)).unwrap();
+        relocate_directory(&source, &destination).unwrap();
+        assert!(destination.read_dir().unwrap().next().is_none());
     }
 
     #[test]

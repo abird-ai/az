@@ -63,8 +63,9 @@ placement again; if that identity cannot be verified, use the exact retained
 exact binding contract in the selected checkout.
 
 Installed controllers default to `/var/lib/az/workflow` and installed agents to
-`/var/lib/az/agent` with backups under `backups/`. Existing hosts need an
-offline binding change first. Standalone state defaults to
+`/var/lib/az/agent` with backups under `backups/`. An idle NixOS agent can
+[change paths online](docs/state-cutover.md#move-an-idle-nixos-agent-online).
+Keep retained state explicitly bound. Standalone state defaults to
 `$XDG_STATE_HOME/abird/az/workflow` (under `$HOME/.local/state` when unset or
 empty). `AZ_STATE_DIR` selects the same path as `--state-dir`, not a different
 root. The caller's `$XDG_STATE_HOME/abird/az/fleet` and private
@@ -1004,8 +1005,8 @@ bootstrap targets, realize systems, prefetch, reconcile parents or switch.
   one explicit positive selector (`--host` or `--hosts`), never an expanded
   dependency. Inspection uses deployment concurrency limits. The report marks
   skipped and optional hosts, parent provisioning, first installs and known
-  blockers. `--verbose` also lists dependencies. A required blocker or
-  missing assessment fails the explicit plan. No plan grants later permission to
+  blockers. `--verbose` also lists dependencies. A required blocker or missing
+  assessment fails the explicit plan. No plan grants later permission to
   activate.
 - Native Nix `deploy` and `run` use the same early check. Older sources without
   transition facts fall back to exact admission, not inferred compatibility. An

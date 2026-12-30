@@ -12,6 +12,12 @@ Resource manifests must specify `backup_root`; remote transfer endpoints must
 specify `agent_program`. The NixOS module supplies both. Use the matching
 release for records that omit either binding. No startup migration.
 
+To change `stateDirectory` on an idle NixOS host, use the installed
+[`az-agent-relocate NEW_SYSTEM`](../az-cli/docs/state-cutover.md#move-an-idle-nixos-agent-online).
+It moves the existing directory and locks, not a copy. Installed commands
+require the provisioned root, so an old executable cannot recreate it after the
+move.
+
 The NixOS module generates `/etc/az/agent/resources.json`. Each resource can
 declare:
 
