@@ -32,6 +32,7 @@ pub mod orchestration;
 pub mod plan;
 pub mod preparation;
 pub mod presentation;
+pub mod relocate;
 pub mod repository;
 pub mod run_state;
 pub mod runtime;

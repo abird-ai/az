@@ -1,7 +1,6 @@
 {
   config,
   lib,
-  options,
   pkgs,
   specialArgs,
   ...
@@ -23,11 +22,6 @@
     name = "az-agent-systemctl";
     runtimeInputs = [pkgs.coreutils pkgs.systemd pkgs.util-linux];
     text = builtins.readFile ./systemctl.sh;
-  };
-  relocate = pkgs.writeShellApplication {
-    name = "az-agent-relocate";
-    runtimeInputs = [pkgs.coreutils pkgs.jq config.systemd.package pkgs.util-linux];
-    text = builtins.replaceStrings ["@hostLock@"] [(lib.escapeShellArg hostLock)] (builtins.readFile ./relocate.sh);
   };
   normalizeManagedResource = resource:
     builtins.removeAttrs resource ["units" "bindingAliases"]
@@ -189,7 +183,6 @@
       ${hostResourceId} = hostResource;
     };
   nixbotDeployEnabled = cfg.nixbotDeploy.enable;
-  hostLock = options.services.abird.az-agent.nixbotDeploy.hostLocalLockPath.default;
   nixbotRepository = config.services.nixbot.repos.${cfg.nixbotDeploy.repository};
   nixbotIdentityFiles = config.services.nixbot.sshClient.identityFiles;
   opensshEd25519HostKeys = builtins.filter (key: key.type == "ed25519") config.services.openssh.hostKeys;
@@ -822,7 +815,7 @@ in {
     ];
 
     environment = {
-      systemPackages = [configuredPackage generationPreflight relocate];
+      systemPackages = [configuredPackage generationPreflight];
       etc = agentEtc;
     };
 

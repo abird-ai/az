@@ -261,7 +261,7 @@ in
           ${pkgs.coreutils}/bin/readlink -e /nix/var/nix/profiles/system > /run/boot-profile
         '';
       };
-      environment.systemPackages = [pkgs.jq];
+      environment.systemPackages = [pkgs.az-cli pkgs.jq];
       system.stateVersion = "26.05";
     };
 
@@ -275,6 +275,7 @@ in
           profile = "/nix/var/nix/profiles/system"
           idle = "az-agent --json status | jq -e '.result | .holds == 0 and .jobs.total == 0'"
           relocation.succeed(f"nix-env -p {profile} --set {base}", "az-agent _reconcile jobs", idle)
+          relocation.fail("command -v az-agent-relocate")
 
           def state_identity(root: str) -> str:
               return relocation.succeed(f"stat -c %d:%i {root} {root}/state.lock {root}/jobs/jobs.lock {root}/jobs/execution.lock")
@@ -296,18 +297,22 @@ in
 
           assert "AZ state binding conflicts" in relocation.fail(f"{target}/bin/switch-to-configuration switch 2>&1", timeout=90)
           expect_idle(base, legacy, canonical)
-          blocked = relocation.fail(f"flock -n -o {legacy}/jobs/jobs.lock az-agent-relocate {target} 2>&1", timeout=30)
+          blocked = relocation.fail(f"flock -n -o {legacy}/jobs/jobs.lock az agent relocate {target} 2>&1", timeout=30)
           assert "cannot exclude agent writer" in blocked
           expect_idle(base, legacy, canonical)
 
       with subtest("a failed switch returns the tree and watchers to the predecessor"):
-          failure = relocation.fail("az-agent-relocate /run/booted-system/specialisation/refused 2>&1", timeout=90)
+          failure = relocation.fail("umask 077; az agent relocate /run/booted-system/specialisation/refused 2>&1", timeout=90)
           assert "refused after rename" in failure, failure
+          relocation.succeed("stat -c %a /var/lib/az | grep -Fx 755")
           expect_idle(base, legacy, canonical)
 
       with subtest("relocate the same store and refresh the system profile in both directions"):
           for system, state, absent in [(target, canonical, legacy), (base, legacy, canonical)]:
-              relocation.succeed(f"az-agent-relocate {system}", timeout=120)
+              command = f"az agent relocate {system}"
+              if system == target:
+                  command += f" --json | jq -e '.state_directory == \"{state}\" and .agent.jobs.total == 0'"
+              relocation.succeed(command, timeout=120)
               stale = base if system == target else target
               relocation.fail(f"{stale}/sw/bin/az-agent status")
               expect_idle(system, state, absent)

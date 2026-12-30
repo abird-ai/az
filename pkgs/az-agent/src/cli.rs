@@ -430,10 +430,6 @@ enum ResourceCommand {
 
 #[derive(Debug, Subcommand)]
 enum ReconcileCommand {
-    /// Move the idle state tree for the local NixOS relocation helper.
-    RelocateState {
-        destination: PathBuf,
-    },
     /// Prove a generation boundary has no retained state, without creating it.
     PristineDirectory {
         #[arg(long)]
@@ -1076,13 +1072,6 @@ pub fn execute(cli: Cli) -> Result<CommandOutput> {
             execute_data(command, &resource_manifest, &ssh_host_ed25519_public_key)
         }
         Command::Reconcile { command } => match command {
-            ReconcileCommand::RelocateState { destination } => {
-                crate::state::relocate_directory(&cli.state_dir, &destination)?;
-                Ok(CommandOutput {
-                    human: format!("Moved agent state to {}", destination.display()),
-                    value: json!({"destination": destination}),
-                })
-            }
             ReconcileCommand::PristineDirectory {
                 path,
                 allow_state_lock,

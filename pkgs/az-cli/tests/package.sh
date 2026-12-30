@@ -14,6 +14,9 @@ main() {
 	grep -Fq 'Usage: az ' az.help
 	"$package/bin/az" fleet --help >az.fleet
 	grep -Fq 'Usage: az fleet' az.fleet
+	"$package/bin/az" agent relocate --help >az.relocate
+	grep -Fq 'Usage: az agent relocate' az.relocate
+	grep -Fq '<NEW_SYSTEM>' az.relocate
 	# Clap pins the display name: inspect the actual wrapper exec for PATH and argv0.
 	PATH=/caller-only "$BASH" -x "$package/bin/az" --version >az.version 2>wrapper.trace
 	grep -Fq "PATH=$runtime_path:/caller-only" wrapper.trace

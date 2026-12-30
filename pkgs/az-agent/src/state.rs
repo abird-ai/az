@@ -70,7 +70,10 @@ fn relocation_path(path: &Path, owner: u32, create_parents: bool) -> Result<CStr
     }
     for dir in parent.ancestors().collect::<Vec<_>>().into_iter().rev() {
         if create_parents && !binding_present(dir)? {
+            use std::os::unix::fs::PermissionsExt;
+            // User managers must reach the hold gates even under a private umask.
             fs::DirBuilder::new().mode(0o755).create(dir)?;
+            fs::set_permissions(dir, fs::Permissions::from_mode(0o755))?;
         }
         let info = dir.symlink_metadata()?;
         // A sticky ancestor protects the trusted child below it. Neither
@@ -112,7 +115,7 @@ pub(crate) fn lease_directory(path: &Path, exclusive: bool) -> Result<File> {
 }
 
 /// The caller binds both paths to the reviewed configurations before relocation.
-pub(crate) fn relocate_directory(source: &Path, destination: &Path) -> Result<()> {
+pub fn relocate_directory(source: &Path, destination: &Path) -> Result<()> {
     let owner = unsafe { libc::geteuid() };
     let from = relocation_path(source, owner, false)?;
     if destination.starts_with(source) {

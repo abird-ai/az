@@ -63,8 +63,9 @@ placement again; if that identity cannot be verified, use the exact retained
 exact binding contract in the selected checkout.
 
 Installed controllers default to `/var/lib/az/workflow` and installed agents to
-`/var/lib/az/agent` with backups under `backups/`. An idle NixOS agent can
-[change paths online](docs/state-cutover.md#move-an-idle-nixos-agent-online).
+`/var/lib/az/agent` with backups under `backups/`. To move an idle local agent,
+use
+[`az agent relocate NEW_SYSTEM`](docs/state-cutover.md#move-an-idle-nixos-agent-online).
 Keep retained state explicitly bound. Standalone state defaults to
 `$XDG_STATE_HOME/abird/az/workflow` (under `$HOME/.local/state` when unset or
 empty). `AZ_STATE_DIR` selects the same path as `--state-dir`, not a different

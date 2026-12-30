@@ -13,8 +13,8 @@ use super::transport::{
     ProcessStatus, output_indicates_host_key_failure, output_indicates_transport_loss,
 };
 
-const CURRENT_SYSTEM: &str = "/run/current-system";
-const SYSTEM_PROFILE: &str = "/nix/var/nix/profiles/system";
+pub(super) const CURRENT_SYSTEM: &str = "/run/current-system";
+pub(super) const SYSTEM_PROFILE: &str = "/nix/var/nix/profiles/system";
 const SYSTEM_BASH: &str = "/run/current-system/sw/bin/bash";
 const SYSTEM_CAT: &str = "/run/current-system/sw/bin/cat";
 const SYSTEM_ENV: &str = "/run/current-system/sw/bin/env";
@@ -25,7 +25,7 @@ const SYSTEM_MV: &str = "/run/current-system/sw/bin/mv";
 const SYSTEM_READLINK: &str = "/run/current-system/sw/bin/readlink";
 const SYSTEM_SETPRIV: &str = "/run/current-system/sw/bin/setpriv";
 const SYSTEM_SLEEP: &str = "/run/current-system/sw/bin/sleep";
-const SYSTEM_SYSTEMCTL: &str = "/run/current-system/sw/bin/systemctl";
+pub(super) const SYSTEM_SYSTEMCTL: &str = "/run/current-system/sw/bin/systemctl";
 const SYSTEM_TAIL: &str = "/run/current-system/sw/bin/tail";
 const SYSTEM_TIMEOUT: &str = "/run/current-system/sw/bin/timeout";
 const SYSTEM_TEE: &str = "/run/current-system/sw/bin/tee";
@@ -37,12 +37,12 @@ const PROGRESS_LINE_BUDGET: usize = 16;
 const PROGRESS_UNIT_NAMES: usize = 3;
 const PROGRESS_SAMPLE_INTERVAL: &str = "0.5";
 const PROGRESS_SAMPLE_SECONDS: usize = 3;
-const ACTIVATION_RESULT_DIR: &str = "/var/lib/nixbot/activation-results";
+pub(super) const ACTIVATION_RESULT_DIR: &str = "/var/lib/nixbot/activation-results";
 const ACTIVATION_LOCK: &str = "/run/nixos/switch-to-configuration.lock";
 pub(super) const HOST_LOCAL_ACTIVATION_LOCK: &str = "/dev/shm/nixbot-host-local.lock.d";
 const ACTIVATION_MARKER_BEGIN: &str = "--- abird-activation-result begin ---";
 const ACTIVATION_MARKER_END: &str = "--- abird-activation-result end ---";
-const HOST_AGENT_CONFIG_DIR: &str = "/etc/az/agent";
+pub(super) const HOST_AGENT_CONFIG_DIR: &str = "/etc/az/agent";
 const SYSTEM_STATE_DIR: &str = "/var/lib";
 const HOST_AGENT_RUNTIME_DIR: &str = "/run/az/agent";
 pub const GENERATION_ADMISSION_ACQUISITION_DEFERRED_MARKER: &str =

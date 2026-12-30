@@ -215,6 +215,11 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    /// Maintain the installed agent on this host.
+    Agent {
+        #[command(subcommand)]
+        command: AgentCommand,
+    },
     /// Build, deploy, verify, and maintain the managed host fleet.
     #[command(disable_help_flag = true)]
     Fleet {
@@ -262,6 +267,12 @@ enum Command {
         #[command(subcommand)]
         command: JobCommand,
     },
+}
+
+#[derive(Debug, Subcommand)]
+enum AgentCommand {
+    /// Move idle state and switch to the new local NixOS system without rebooting.
+    Relocate { new_system: PathBuf },
 }
 
 #[derive(Debug, Subcommand)]
@@ -1312,6 +1323,13 @@ struct ResourceLogArgs {
 
 fn command_presentation(command: &Command) -> CommandPresentation {
     match command {
+        Command::Agent {
+            command: AgentCommand::Relocate { .. },
+        } => mutation_presentation(
+            "Relocate local agent state",
+            "Relocated local agent state",
+            false,
+        ),
         Command::Fleet { arguments } => CommandPresentation::inspect(
             format!("Fleet {}", arguments.join(" ")),
             PresentationKind::Fleet,
@@ -1923,6 +1941,15 @@ fn execute_command(
         nixos_install: cli.nixos_install_program,
     };
     match cli.command {
+        Command::Agent {
+            command: AgentCommand::Relocate { new_system },
+        } => {
+            anyhow::ensure!(
+                cli.controller.as_deref().is_none_or(|name| name == "local"),
+                "agent relocation runs on the local host; omit --controller"
+            );
+            emit_result(&az_cli::fleet::relocate::agent(&new_system)?)
+        }
         Command::Fleet { arguments } => {
             if let Some(result) =
                 az_cli::fleet::build_backend::agent::commands::dispatch(&arguments)

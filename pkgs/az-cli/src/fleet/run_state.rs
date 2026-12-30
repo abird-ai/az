@@ -932,7 +932,7 @@ fn open_action_lock(path: &Path) -> Result<File> {
     Ok(file)
 }
 
-fn open_directory_no_follow(path: &Path) -> Result<File> {
+pub(super) fn open_directory_no_follow(path: &Path) -> Result<File> {
     let path_bytes = CString::new(path.as_os_str().as_bytes())
         .map_err(|_| anyhow!("path contains a NUL byte: {}", path.display()))?;
     let fd = unsafe {

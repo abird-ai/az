@@ -24,30 +24,40 @@ cannot deduplicate previous submissions.
 
 ## Move an idle NixOS agent online
 
-1. First deploy a release with `az-agent-relocate` **at the existing path**.
-   Keep that system for reversal. Pause submissions, direct writers and other
-   deployments. Resolve any unsettled activation before continuing.
+1. First deploy a relocation-aware agent **at the existing path**. It publishes
+   `/etc/az/agent/state-directory`. Keep that system for reversal. Pause
+   submissions, direct writers and other deployments. Resolve any unsettled
+   activation before continuing.
 2. Build the same host with only `services.abird.az-agent.stateDirectory`
    changed. Keep the default relative `backups/` or the same external backup
    root. The destination must be absent and on the same filesystem.
-3. On the host, run the installed helper with the new system closure:
+3. On the target host, run the reviewed `az` CLI with the new system closure:
 
    ```sh
-   sudo /run/current-system/sw/bin/az-agent-relocate /nix/store/…-nixos-system-HOST-…
+   sudo az agent relocate "$new_system"
    ```
 
-The helper stops the watchers and retry timer, refuses running or queued
+   If `az` is not installed, build the CLI from the reviewed checkout as your
+   normal user and use its absolute path. The agent module does not install the
+   operator toolchain.
+
+   ```sh
+   cli=$(nix build --no-write-lock-file --no-link --print-out-paths .#az-cli)
+   sudo "$cli/bin/az" agent relocate "$new_system"
+   ```
+
+The command stops the watchers and retry timer, refuses running or queued
 workers, and locks the directory and existing mutexes. Both desired-state lists
 must be empty. Only empty directories and idle lock files may move; do not
-delete records to make a host eligible. The helper renames once, switches NixOS,
-resumes the watchers, updates the system profile and boot selection, and prints
-agent status. No reboot. Normal deployments never relocate state.
+delete records to make a host eligible. It renames once, switches NixOS, resumes
+the watchers, updates the system profile and boot selection, and prints agent
+status. No reboot. Normal deployments never relocate state.
 
 - A rejected pre-switch check returns the directory and watchers to the old
   system. After partial activation, inspect `/run/current-system`, the system
   profile, `/etc/az/agent/state-directory` and both paths before recovery. Do
   not reboot or retry blindly.
-- To reverse while still idle, pass the previous system to the same helper.
+- To reverse while still idle, pass the previous system to the same command.
   Never boot or switch directly to a generation bound to the old path.
 - This is local maintenance, not a fleet deployment receipt. It does not move
   controller journals or migrate retained agent data.
