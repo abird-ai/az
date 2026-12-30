@@ -458,6 +458,10 @@ checkout, not AZ.
   repository identities. It ignores inherited lock overrides. Job recovery
   checks the standard activation lock even when the controller also specifies a
   custom lock. Neither changes target lock paths or the installed executable.
+- The [native action mutex](../../pkgs/az-cli/src/fleet/run_state.rs) opens the
+  directory without following links. Only the creator sets its mode. A
+  self-target reuses the controller lock when it covers the same inode; skipping
+  the controller lock does not suppress the target lock.
 - [Fleet routing](../../pkgs/az-cli/src/fleet/inventory_routing.rs) and Bash
   Nixbot use the inventory default unless a local override or explicit route
   selects another path. Summarize the selected paths using per-host

@@ -438,12 +438,13 @@ placement.
 
 The manager classifies a controller self-deployment in-process from the local
 host name and interface addresses, so it does not depend on external hostname or
-address-discovery tools. A self-target reuses the outer host-local deployment
-lock instead of attempting to acquire it again inside its transient activation
-unit. This keeps controller closeout deployment serialized without allowing a
-nested lock to deadlock its own deploy. The detached supervisor also locks the
-target result directory for the mutation itself. That exclusion survives loss of
-the controller process; it does not fence external submission channels.
+address-discovery tools. The native CLI sets mode `0755` only when creating the
+host-local lock directory. It locks an existing directory owned by root or the
+caller without changing its permissions. A self-target reuses this lock instead
+of acquiring it again inside its transient activation unit. Do not skip the
+outer lock to work around a permission error. The detached supervisor also locks
+the target result directory for the mutation itself. That exclusion survives
+loss of the controller process; it does not fence external submission channels.
 
 The package's controller wrapper carries only `cloudflared`, `git`, `nix`,
 `openssh`, and `opentofu`. Identity decryption, hostname and address discovery,

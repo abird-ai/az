@@ -460,8 +460,7 @@ pub struct ActionMutex {
 
 impl ActionMutex {
     pub fn try_acquire(path: &Path) -> Result<Option<Self>> {
-        prepare_persistent_lock_directory(path)?;
-        let file = open_directory_no_follow(path)?;
+        let file = open_action_lock(path)?;
         let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
         if result == 0 {
             return Ok(Some(Self {
@@ -478,8 +477,7 @@ impl ActionMutex {
     }
 
     pub fn acquire(path: &Path) -> Result<Self> {
-        prepare_persistent_lock_directory(path)?;
-        let file = open_directory_no_follow(path)?;
+        let file = open_action_lock(path)?;
         let result = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) };
         if result != 0 {
             return Err(std::io::Error::last_os_error())
@@ -903,29 +901,35 @@ impl DirectoryIdentity {
     }
 }
 
-fn prepare_persistent_lock_directory(path: &Path) -> Result<()> {
+fn open_action_lock(path: &Path) -> Result<File> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("create lock parent {}", parent.display()))?;
     }
-    match fs::create_dir(path) {
-        Ok(()) => {}
-        Err(error) if error.kind() == ErrorKind::AlreadyExists => {
-            reject_symlink(path, "host-local lock")?;
-            if !fs::metadata(path)?.is_dir() {
-                bail!(
-                    "host-local lock path is not a directory: {}",
-                    path.display()
-                );
-            }
-        }
+    let created = match fs::DirBuilder::new().mode(0o755).create(path) {
+        Ok(()) => true,
+        Err(error) if error.kind() == ErrorKind::AlreadyExists => false,
         Err(error) => {
             return Err(error)
                 .with_context(|| format!("create host-local lock directory {}", path.display()));
         }
+    };
+    // Target activation can create this directory as root. Reuse its inode
+    // without requiring chmod authority or trusting another user's lock in /dev/shm.
+    let file = open_directory_no_follow(path)?;
+    if created {
+        file.set_permissions(fs::Permissions::from_mode(0o755))
+            .with_context(|| format!("set host-local lock mode on {}", path.display()))?;
+    } else {
+        let owner = file.metadata()?.uid();
+        if owner != 0 && owner != super::system_identity::effective_uid() {
+            bail!(
+                "unexpected host-local lock owner {owner}: {}",
+                path.display()
+            );
+        }
     }
-    fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-        .with_context(|| format!("set host-local lock mode on {}", path.display()))
+    Ok(file)
 }
 
 fn open_directory_no_follow(path: &Path) -> Result<File> {

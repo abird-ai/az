@@ -222,6 +222,30 @@ fn local_action_mutex_keeps_the_directory_inode_and_hands_off_on_drop() {
 }
 
 #[test]
+fn local_action_mutex_borrows_existing_directories_without_chmod() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("activation.lock.d");
+    fs::create_dir(&path).unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o555)).unwrap();
+    let before = fs::metadata(&path).unwrap();
+
+    let held = ActionMutex::acquire(&path).unwrap();
+    assert!(ActionMutex::try_acquire(&path).unwrap().is_none());
+    drop(held);
+    let _next = ActionMutex::try_acquire(&path).unwrap().unwrap();
+    let after = fs::metadata(&path).unwrap();
+    assert_eq!(after.ino(), before.ino());
+    assert_eq!(after.mode(), before.mode());
+
+    let alias = temp.path().join("alias");
+    symlink(&path, &alias).unwrap();
+    assert!(ActionMutex::try_acquire(&alias).is_err());
+    let regular = temp.path().join("regular");
+    fs::write(&regular, "").unwrap();
+    assert!(ActionMutex::try_acquire(&regular).is_err());
+}
+
+#[test]
 fn repository_directory_lock_waits_for_live_owners_and_reaps_stale_owners() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("nixbot-worktree.lock");
