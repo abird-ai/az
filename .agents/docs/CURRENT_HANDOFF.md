@@ -87,9 +87,10 @@ consumer's Bash re-exec path unchanged.
   strict deployment policy; a skipped or optional host blocks the move. A
   refused historical request remains readable but cannot be dispatched. See the
   [native boundary](ARCHITECTURE.md#native-compatibility-boundary). The
-  [ledger](../../pkgs/nixbot/tests/abird/TEST-DISPOSITION.md) covers 338 cases,
-  not end-to-end acceptance. Restricted callers, sync, CI, moves, installed
-  packaging and recovery still need separate cutover approval.
+  [ledger](../../pkgs/nixbot/tests/abird/TEST-DISPOSITION.md) covers shell
+  characterization tests, not end-to-end acceptance. Restricted callers, sync,
+  CI, moves, installed packaging and recovery still need separate cutover
+  approval.
 - **Framework extraction.** The
   [external consumer](../../lib/tests/external-repo.nix) exposed a dropped
   `inspectionOnly` marker. `mkFlake` now refuses that downgrade. Graph export is

@@ -3433,6 +3433,71 @@ EOF_UNITS
             self.assertEqual(["rc:0"], self.run_script(command).stdout.splitlines())
             self.assertEqual(mode, marker.read_text().strip())
 
+    def test_transient_activation_checks_bindings_without_manager_path(self):
+        _, current, target, marker = self.missing_preflight_rollback_fixture()
+        remote_bin = current / "sw/bin"
+        for program in (remote_bin / "az-agent-generation-preflight", target / "sw/bin/nix-env"):
+            program.parent.mkdir(parents=True)
+            program.write_text(f'#!/bin/sh\ntest "$PATH" = "{remote_bin}"\n')
+            program.chmod(0o700)
+        for tool in ("bash", "flock", "install", "rm", "base64", "tee", "mv", "cat", "stat"):
+            (remote_bin / tool).symlink_to(shutil.which(tool))
+        (target / "nixos-version").touch()
+        for system in (current, target):
+            (system / "etc/az/agent").mkdir(parents=True)
+        (current / "etc/az/agent/authority").write_text("a" * 64)
+        incoming = target / "etc/az/agent/authority"
+
+        # Only the transient unit's explicit environment can supply stat.
+        (self.work_dir / "env").symlink_to(shutil.which("env"))
+        supervisor = self.work_dir / "systemd-run"
+        supervisor.write_text("""#!/bin/sh
+export PATH=/no-manager-tools
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -E) shift ;;
+        --setenv=*) export "${1#--setenv=}" ;;
+        --*) ;;
+        *) exec "$@" ;;
+    esac
+    shift
+done
+exit 2
+""")
+        supervisor.chmod(0o700)
+        for mode, launcher in (
+            ("normal", "activate_prepared_system_path"),
+            ("rollback", "rollback_host_to_snapshot"),
+        ):
+            with self.subTest(mode=mode):
+                command = f"""
+                    init_vars
+                    RUNTIME_WORK_DIR={self.work_dir}
+                    NIXBOT_HOST_LOCAL_LOCK_PATH=$RUNTIME_WORK_DIR/lock
+                    NIXBOT_REMOTE_ACTIVATION_RESULT_DIR=$RUNTIME_WORK_DIR/results
+                    REMOTE_CURRENT_SYSTEM_PATH={current}
+                    REMOTE_SYSTEM_BIN_DIR={remote_bin}
+                    REMOTE_SYSTEM_BASH=$REMOTE_SYSTEM_BIN_DIR/bash
+                    prepare_deploy_context() {{ :; }}
+                    host_boot_is_container() {{ :; }}
+                    wait_for_in_flight_deploy_activation() {{ :; }}
+                    wait_for_in_flight_nixbot_activation() {{ :; }}
+                    reconcile_rollback_managed_user_targets() {{ :; }}
+                    run_activation_with_progress() {{ launch="$6"; }}
+                    {launcher} app {target}
+                    PATH=$RUNTIME_WORK_DIR "$REMOTE_SYSTEM_BASH" -c "$launch"
+                """
+                incoming.write_text("a" * 64)
+                result = self.run_script(command, check=False)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(mode, marker.read_text().strip())
+                marker.unlink()
+                incoming.write_text("b" * 64)
+                result = self.run_script(command, check=False)
+                self.assertEqual(1, result.returncode)
+                self.assertIn("authority binding changed: agent/authority", result.stdout)
+                self.assertFalse(marker.exists())
+
     def test_switch_clears_ambient_current_system(self):
         for mode in ("normal", "rollback"):
             with self.subTest(mode=mode):
