@@ -6,13 +6,10 @@ coordinator updates the shared checklist.
 
 ## Resume on another host
 
-- In the AZ clone, run `git fetch origin`, `git status -sb` and
-  `git worktree list`. Resume from `origin/integrate/az-foundations`, not
-  `main`. The branch includes the signed integration and release fixes.
-- If the branch and path are both new, run
-  `git worktree add --track -b integrate/az-foundations worktrees/az-foundations origin/integrate/az-foundations`.
-  Otherwise check the existing worktree against the remote tip. Preserve local
-  changes and stop on divergence.
+- `origin/main` includes the foundations branch. Run `git fetch origin main`,
+  `git status -sb` and `git worktree list`. On a clean `main`, use
+  `git merge --ff-only origin/main`. Preserve local changes and stop on
+  divergence.
 - All 186 local implementation steps are complete through `a691774`. The Studio
   walkthrough closed at `1e5ba13`. Only the
   [seven qualification checks](../plans/local-deployments/TODO.md#remaining-qualification)
@@ -102,11 +99,13 @@ consumer's Bash re-exec path unchanged.
 
 ## Remaining boundaries
 
-- [Installed admission](../../README.md#develop-on-x86_64-linux) needs the CLI,
-  agent and Nixbot from one reviewed revision on isolated Linux. Check
-  restricted callers, moves and recovery separately; the adapter preflight does
-  not cover them. See the
-  [open gates](../plans/local-deployments/TODO.md#remaining-qualification).
+- [Installed preflight](../../README.md#develop-on-x86_64-linux) passed on
+  `pvl-a1`. The
+  [isolated checks](../plans/local-deployments/TODO.md#tests-and-verification)
+  exercised the packaged launcher, not SSH authentication or an installed
+  service. Next: qualify restricted ingress, boot sync, CI delivery, a verified
+  move and recovery on approved isolated Linux with all three packages from one
+  reviewed revision. Keep Bash installed; cutover needs separate approval.
 - Keep the next provider baseline read-only. An actual Worker/R2 no-op needs the
   owning consumer's configuration and backend access, not more synthetic state.
   Similarly, compare actual controller and fabric assignments before attempting

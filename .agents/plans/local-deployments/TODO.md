@@ -617,14 +617,33 @@ Keep [decisions to revisit](README.md#decisions-to-revisit) with the design.
       authorized isolated controllers, including denied flows and rollback.
 - [ ] R3: qualify backup, retention and verified restore with the owning
       application before changing a bucket, adapter or credential.
-- [ ] End-to-end installed native admission, restricted callers, move adapter
-      and recovery acceptance before any Bash cutover. Worker and adapter
-      preflight alone do not qualify the installed callers.
+- [ ] End-to-end installed native admission and recovery on approved isolated
+      Linux. Verify restricted SSH, boot sync, CI delivery and a successful move
+      with the same reviewed CLI, agent and Nixbot. Preflight and stubbed
+      transport do not qualify these callers or authorize Bash cutover.
 - [ ] Hosted Z consumer qualification before adoption. The NATS exporter stays
       in Z. No consumer pin or service transfer in this batch.
 
 ## Tests and verification
 
+- [x] `pvl-a1`, `c306e28`: `nix build --no-link .#az-cli .#az-agent .#nixbot`
+      passed. The packaged worker returned `ready` for Nix 2.34.9 as an ordinary
+      user with a root-owned store. All three
+      [installed-host tests](../../../README.md#develop-on-x86_64-linux) passed
+      with locked, Nix-vendored Cargo inputs. No submission or import.
+- [x] Networkless recovery at `c306e28`: 28 focused tests passed, including five
+      `fleet_native_runtime` cases using the packaged `bin/az` with stub SSH.
+      Lost preparation, promotion and health replies did not replay a switch or
+      release an unverified lease. A saved unknown writer blocked `web` on `db`
+      despite matching generations. No real disconnect or fence.
+- [x] `c306e28` plus the Bash framing fix: `bash -n`, ShellCheck (errors) and
+      eight Nix checks passed, including publication and 366 helper tests. Bash
+      now matches native refusal of extra frame arguments and multiline simple
+      commands. File-only sync advanced the remote-tracking ref without moving
+      HEAD. Both CI strategies forwarded the requested SHA and required host to
+      stub SSH. With stubbed `runuser`, the packaged agent reached the managed
+      launcher, which refused a skipped primary before transport. A separate
+      exit 255 stayed unconfirmed in CLI show/list; no redispatch.
 - [x] At `a691774`, four native request tests and the ABI 4 filesystem preflight
       passed in a networkless namespace without the checkout or Nix daemon. The
       matching adapter was present, but not the packaged CLI, agent or Nixbot.
