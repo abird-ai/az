@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from helper import other_flake_inputs
 from source_files import read_source_text, replace_text_files
 
 
@@ -103,8 +104,8 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if args.report and args.dry_run:
         parser.error("--report and --dry-run are mutually exclusive")
-    if args.update_lock is not None and (args.query is None or args.report or args.dry_run):
-        parser.error("--update-lock requires a deployment query and write mode")
+    if args.update_lock is not None and (args.report or args.dry_run):
+        parser.error("--update-lock requires write mode")
     if args.ansi:
         args.color = "always"
     return args
@@ -148,18 +149,21 @@ def floating_line(line, color):
     return f"- {line}"
 
 
-def run_nix_eval(repo_root, query, lock=None):
+def run_nix_eval(repo_root, query, lock=None, *, exact=False):
     expr = query.read_text()
     selection = [] if lock is None else [
         "--reference-lock-file", str(lock), "--no-update-lock-file",
         "--option", "allow-import-from-derivation", "false",
     ]
+    # Named updates must use the exact locks. Adding --no-write-lock-file
+    # lets Nix refresh stale inputs in memory even with --no-update-lock-file.
+    if lock is None or not exact:
+        selection.insert(0, "--no-write-lock-file")
     result = subprocess.run(
         [
             "nix",
             "--no-warn-dirty",
             "eval",
-            "--no-write-lock-file",
             *selection,
             "--json",
             "--apply",
@@ -261,19 +265,26 @@ def update_root_lock(root, query, input_name):
         candidate = Path(directory) / "flake.lock"
         command = ["nix", "flake", "update", "--flake", ".", "--output-lock-file", str(candidate)]
         if input_name:
+            previous = other_flake_inputs(original, input_name)
             command.append(input_name)
         subprocess.run(command, cwd=root, check=True)
         proposed = read_source_text(candidate)
         if original == proposed:
             return
-        # Re-use the same checkout and query; only the selected lock changes.
-        before = held_images(run_nix_eval(root, query, lock))
-        after = held_images(run_nix_eval(root, query, candidate))
-        for key, (ref, reason) in before.items():
-            current = after.get(key)
-            if current is None or current[0] != ref:
-                target = current[0] if current else "missing image or hold"
-                raise ValueError(f"{'/'.join(key)}: held image {ref} -> {target} ({reason})")
+        if input_name:
+            updated = other_flake_inputs(proposed, input_name)
+            for path in sorted(previous.keys() | updated.keys()):
+                if previous.get(path) != updated.get(path):
+                    raise ValueError(f"--only-flake={input_name} would change unrelated input: {path}")
+        if query is not None:
+            # Re-use the same checkout and query; only the selected lock changes.
+            before = held_images(run_nix_eval(root, query, lock, exact=bool(input_name)))
+            after = held_images(run_nix_eval(root, query, candidate, exact=bool(input_name)))
+            for key, (ref, reason) in before.items():
+                current = after.get(key)
+                if current is None or current[0] != ref:
+                    target = current[0] if current else "missing image or hold"
+                    raise ValueError(f"{'/'.join(key)}: held image {ref} -> {target} ({reason})")
         replace_text_files({lock: original}, {lock: proposed})
 
 
@@ -1405,14 +1416,12 @@ def main():
         if policy.get("sharedOnly") is True:
             if not shared_root or args.query is not None:
                 raise ValueError("shared-only updates require a shared root and no deployment query")
-            sources = {}
-        else:
-            if args.query is None:
-                raise ValueError("deployed image updates require --query")
-            if args.update_lock is not None:
-                update_root_lock(repo_root, args.query, args.update_lock)
-                return 0
-            sources = run_nix_eval(repo_root, args.query)
+        elif args.query is None:
+            raise ValueError("deployed image updates require --query")
+        if args.update_lock is not None:
+            update_root_lock(repo_root, args.query, args.update_lock)
+            return 0
+        sources = {} if args.query is None else run_nix_eval(repo_root, args.query)
         contexts, source_files = build_inventory(sources, repo_root, shared_root)
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RuntimeError, subprocess.CalledProcessError) as error:
         print(error, file=sys.stderr)

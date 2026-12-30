@@ -260,23 +260,84 @@ class UpdateSourceDiscoveryTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("is not executable", result.stderr)
 
+    def test_named_update_and_report_use_input_paths_not_node_ids(self):
+        shutil.copy2(SUPPORT / "images.py", self.repo / "lib/repo/update")
+        self.query = ""
+        policy = self.repo / "policy.json"
+        policy.write_text(json.dumps({
+            "sourceRoots": {}, "childFlakes": None,
+            "images": {"sharedOnly": True, "sharedRoot": "lib"},
+        }))
+        lock = self.repo / "flake.lock"
+        old = {
+            "root": "entry", "version": 7,
+            "nodes": {
+                "entry": {"inputs": {"az": "az_2", "platform": "platform", "alias": ["az", "lib"]}},
+                "az_2": {"locked": {"rev": "old"}, "inputs": {"lib": "lib"}},
+                "lib": {"locked": {"rev": "old-lib"}},
+                "platform": {"locked": {"rev": "stable"}, "inputs": {"az": "az"}},
+                "az": {"locked": {"rev": "nested"}},
+            },
+        }
+        lock.write_text(json.dumps(old))
+        self.add_command("nix", r'''
+set -eu
+if [[ $1 == flake && $2 == update ]]; then
+    [[ $5 == --output-lock-file && $7 == az ]]
+    printf '%s' "$CANDIDATE" >"$6"
+else
+    [[ $3 == metadata ]]
+    jq '{locks: .}' flake.lock
+fi
+''')
+        report = self.run_update("--only-flake", "--report", policy=policy)
+        self.assertEqual(report.returncode, 0, report.stderr)
+        self.assertEqual(report.stdout.splitlines(), [
+            "flake:", "- alias: follows az/lib", "- az: old", "- az/lib: old-lib",
+            "- platform: stable", "- platform/az: nested",
+        ])
+
+        # Renumber both AZ nodes and change the selected dependency followed by alias.
+        candidate = json.loads(lock.read_text())
+        nodes = candidate["nodes"]
+        nodes["entry"]["inputs"]["az"] = "az"
+        nodes["platform"]["inputs"]["az"] = "az_2"
+        nodes["az"], nodes["az_2"] = nodes["az_2"], nodes["az"]
+        nodes["az"]["locked"]["rev"] = "new"
+        nodes["lib"]["locked"]["rev"] = "new-lib"
+
+        def update(nested):
+            nodes["az_2"]["locked"]["rev"] = nested
+            return self.run_update("--only-flake=az", policy=policy,
+                                   env={"CANDIDATE": json.dumps(candidate)})
+
+        refused = update("drift")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("unrelated input: platform/az", refused.stderr)
+        self.assertEqual(lock.read_text(), json.dumps(old))
+        accepted = update("nested")
+        self.assertEqual(accepted.returncode, 0, accepted.stderr)
+        self.assertEqual(json.loads(lock.read_text()), candidate)
+
     def test_lock_update_preserves_held_deployment_without_local_image_pin(self):
         shutil.copy2(SUPPORT / "images.py", self.repo / "lib/repo/update")
         policy = self.repo / "policy.json"
         policy.write_text(json.dumps({"sourceRoots": {}, "childFlakes": None, "images": {}}))
         lock = self.repo / "flake.lock"
-        old = '{"nodes":{"root":{"inputs":{"az":"az"}}},"root":"root","version":1}'
+        old = '{"nodes":{"root":{"inputs":{"az":"az"}},"az":{"locked":{"rev":"old"}}},"root":"root","version":7}'
         lock.write_text(old)
         # Only Nix is stubbed. The selected lock supplies the rendered default.
         self.add_command("nix", r'''
 set -eu
 if [[ $1 == flake && $2 == update ]]; then
     [[ $5 == --output-lock-file && ${7-} == "$INPUT" ]]
-    jq '.version = 2' flake.lock >"$6"
+    jq '.nodes.az.locked.rev = "new"' flake.lock >"$6"
 else
-    [[ $2 == eval && $4 == --reference-lock-file ]]
+    [[ $2 == eval ]]
+    if [[ -z $INPUT ]]; then shift; fi
+    [[ $3 == --reference-lock-file && $5 == --no-update-lock-file ]]
     image=example/db:1
-    if [[ $(jq .version "$5") == 2 ]]; then image="$CANDIDATE"; fi
+    if [[ $(jq -r .nodes.az.locked.rev "$4") == new ]]; then image="$CANDIDATE"; fi
     jq -n --arg image "$image" '{node:{podmanSources:{stack:{main:{
         imageUpdateHolds:{db:"migration needed"},source:{services:{db:{image:$image}}}
     }}}}}'
@@ -292,7 +353,7 @@ fi
         result = self.run_update("--only-flake=az", policy=policy,
                                  env={"INPUT": "az", "CANDIDATE": "example/db:1"})
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(lock.read_text())["version"], 2)
+        self.assertEqual(json.loads(lock.read_text())["nodes"]["az"]["locked"]["rev"], "new")
 
     def test_podman_images_report_and_update_use_same_tool(self):
         trace = Path(self.temp_dir.name) / "trace"

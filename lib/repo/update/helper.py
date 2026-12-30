@@ -383,6 +383,50 @@ def check_policy(args):
     return 0
 
 
+def flake_inputs(lock):
+    """Index pins by input path, independent of lock-local node IDs."""
+    nodes = lock["nodes"]
+    paths = {}
+
+    def visit(key, prefix):
+        for name, edge in nodes[key].get("inputs", {}).items():
+            path = prefix + name
+            if isinstance(edge, list):
+                # Follows paths are already root-relative. Their target may be
+                # the selected input; compare the binding, not its new pin.
+                paths[path] = edge
+            else:
+                paths[path] = {k: v for k, v in nodes[edge].items() if k != "inputs"}
+                visit(edge, path + "/")
+
+    visit(lock["root"], "")
+    return paths
+
+
+def other_flake_inputs(contents, selected):
+    inputs = flake_inputs(json.loads(contents, object_pairs_hook=unique_object))
+    if not isinstance(inputs.get(selected), dict):
+        raise ValueError(f"Expected a direct root input: {selected}")
+    return {path: node for path, node in inputs.items() if path.partition("/")[0] != selected}
+
+
+def report_flakes():
+    try:
+        inputs = flake_inputs(json.load(sys.stdin)["locks"])
+        for path, node in sorted(inputs.items()):
+            if isinstance(node, list):
+                version = "follows " + ("/".join(node) or "/")
+            else:
+                pin = node["locked"]
+                version = (pin.get("rev", "")[:12] or pin.get("ref")
+                           or pin.get("narHash") or pin.get("type", "unknown"))
+            print(f"- {path}: {version}")
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        print(f"invalid flake metadata: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def root_urls(root, rules):
     """Resolve root input edges and return ORIGINAL GitHub URLs, not locked revs.
 
@@ -747,6 +791,7 @@ def parse_args(argv=None):
     policy.add_argument("--root", type=Path, required=True)
     policy.add_argument("--policy", type=Path, required=True)
 
+    commands.add_parser("report-flakes", help="Report input paths from flake metadata on stdin")
     report = commands.add_parser(
         "report-sources", help="Report external source versions (read-only)"
     )
@@ -791,6 +836,8 @@ def main(argv=None):
         if hasattr(signal, "SIGPIPE"):
             signal.signal(signal.SIGPIPE, signal.SIG_DFL)
         return report_sources(args)
+    if args.command == "report-flakes":
+        return report_flakes()
     if args.command == "flake-dirs":
         return list_flake_dirs(args)
     if args.command == "validate-policy":

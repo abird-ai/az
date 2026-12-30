@@ -277,15 +277,11 @@ update_flakes() {
 	(("${#flake_dirs[@]}" > 0)) && [[ "${flake_dirs[0]}" == "$REPO_ROOT" ]] ||
 		die "Root flake.lock not discovered under $REPO_ROOT"
 
-	if [[ -n "$FLAKE_INPUT" ]]; then
-		jq -e --arg name "$FLAKE_INPUT" '.nodes[.root].inputs | has($name)' "$REPO_ROOT/flake.lock" >/dev/null ||
-			die "Unknown root input: $FLAKE_INPUT"
-	fi
 	echo "==> Updating root flake: $REPO_ROOT"
-	if [[ -n "$IMAGE_QUERY" ]]; then
+	if [[ -n "$IMAGE_QUERY" || -n "$FLAKE_INPUT" ]]; then
 		run_podman_images --update-lock "$FLAKE_INPUT"
 	else
-		nix flake update --flake . ${FLAKE_INPUT:+"$FLAKE_INPUT"}
+		nix flake update --flake .
 	fi
 	[[ -z "$FLAKE_INPUT" ]] || return 0
 
@@ -300,25 +296,9 @@ update_flakes() {
 }
 
 report_flakes() {
-	(cd "$REPO_ROOT" && nix --no-warn-dirty flake metadata --no-write-lock-file --json .) |
-		python3 -c '
-import json
-import sys
-
-metadata = json.load(sys.stdin)
-nodes = metadata.get("locks", {}).get("nodes", {})
-for name in sorted(k for k in nodes if k != "root"):
-    locked = nodes[name].get("locked", {})
-    if "rev" in locked:
-        version = locked["rev"][:12]
-    elif "ref" in locked:
-        version = locked["ref"]
-    elif "narHash" in locked:
-        version = locked["narHash"]
-    else:
-        version = locked.get("type", "unknown")
-    print(f"- {name}: {version}")
-'
+	local metadata
+	metadata="$(nix --no-warn-dirty flake metadata --no-write-lock-file --json .)" || return $?
+	python3 "$UPDATE_HELPER" report-flakes <<<"$metadata"
 }
 
 print_section_title() {

@@ -750,8 +750,7 @@ nix() {
     return "$NIX_STATUS"
 }
 python3() {
-    if [[ "$1" == "-c" ]]; then
-        while IFS= read -r line; do :; done
+    if [[ "${2:-}" == "report-flakes" ]]; then
         printf 'python3-report\n' >> "$EVENTS"
         return 0
     fi

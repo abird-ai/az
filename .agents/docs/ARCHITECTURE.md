@@ -178,6 +178,10 @@ checkout, not AZ.
 
 - [Registry](../../lib/default.nix): bind reusable builders and services to a
   package set. Consumers extend the registry locally.
+- [Named flake updates](../../lib/repo/update/images.py) select a direct root
+  input, not a lock node ID. Compare all other input paths and `follows` edges
+  before replacing the lock. Check deployed image holds against the exact old
+  and proposed locks. A shared-only policy has no deployment query.
 - [Stack declarations](../../lib/stack/deployment.nix) and
   [fleet assembly](../../lib/flake/fleet.nix): derive deployment data from
   canonical stacks. Do not turn placement aliases into duplicate targets.
