@@ -516,7 +516,7 @@ impl PhaseProjection {
         })
     }
 
-    fn move_endpoint(&self, item: &str, role: &str) -> Result<&ProjectedEndpoint> {
+    pub(crate) fn move_endpoint(&self, item: &str, role: &str) -> Result<&ProjectedEndpoint> {
         let id = format!("{item}:{role}");
         self.resources
             .iter()

@@ -1322,6 +1322,28 @@ impl NixMoveLease {
         }
         Ok(Self { source, target })
     }
+
+    // Nix owns the epoch strings. A changed lease must change its epoch, and
+    // a retained lease must still name the hold the agent actually acquired.
+    fn check_epochs(
+        &self,
+        item: &str,
+        previous: &Self,
+        before: &PhaseProjection,
+        after: &PhaseProjection,
+    ) -> Result<()> {
+        for (role, rotated) in [
+            ("source", self.source != previous.source),
+            ("target", self.target != previous.target),
+        ] {
+            let old = before.move_endpoint(item, role)?;
+            let new = after.move_endpoint(item, role)?;
+            if (old.hold_epoch != new.hold_epoch) != rotated {
+                bail!("evaluated {role} hold epoch disagrees with lease transition for {item:?}");
+            }
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
@@ -3313,7 +3335,8 @@ impl ProjectionPublisher {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let desired_phase = match requested.move_phase()? {
+        let phase = requested.move_phase()?;
+        let desired_phase = match phase {
             crate::projection::MovePhase::Seeded => NixMovePhase::Moved,
             crate::projection::MovePhase::Prepared => NixMovePhase::Prepared,
             crate::projection::MovePhase::Cutover => NixMovePhase::TargetActive,
@@ -3383,6 +3406,9 @@ impl ProjectionPublisher {
                     "Nix service-move generation retained different projected content or activation attempts"
                 );
             }
+            if !phase.can_follow(existing.projection.move_phase()?) {
+                bail!("invalid Nix service-move phase transition");
+            }
             if requested.generation != existing.projection.generation + 1
                 || requested.previous_projection_sha256.as_deref()
                     != Some(existing.projection.projection_sha256.as_str())
@@ -3448,17 +3474,19 @@ impl ProjectionPublisher {
             }],
         )?;
 
-        let evaluated_snapshot = self.nix_projection_snapshot()?;
+        let mut evaluated_snapshot = self.nix_projection_snapshot()?;
         evaluated_snapshot
             .repository
             .require_owner("serviceMoves", "service-move", &relative)?;
-        let evaluated = evaluated_snapshot
+        let entry = evaluated_snapshot
             .service_moves
             .moves
-            .get(&requested.projection_id)
-            .context("written Nix service move was not returned by evaluation")?
-            .projection
-            .clone();
+            .remove(&requested.projection_id)
+            .context("written Nix service move was not returned by evaluation")?;
+        if entry.declaration.desired != declaration.desired {
+            bail!("evaluated Nix service move changed the requested desired state");
+        }
+        let evaluated = entry.projection;
         evaluated.validate()?;
         if evaluated.intent != requested.intent
             || evaluated.phase != requested.phase
@@ -3467,6 +3495,13 @@ impl ProjectionPublisher {
             || evaluated.previous_repository_revision != requested.previous_repository_revision
         {
             bail!("evaluated Nix service move does not match requested transition identity");
+        }
+        if let Some(existing) = existing {
+            for (id, lease) in &declaration.desired.leases {
+                // Coverage of the previous leases was checked before writing.
+                let prior = &existing.declaration.desired.leases[id];
+                lease.check_epochs(id, prior, &existing.projection, &evaluated)?;
+            }
         }
         Ok((
             ProjectionWrite {
@@ -5458,10 +5493,21 @@ mod tests {
         assert_eq!(rotated.source, prepared.source);
         assert_eq!(rotated.target, prepared.target + 1);
         assert_eq!(rollback(Prepared, true)?, rotated);
-        assert_eq!(
-            NixMoveLease::for_phase(RolledBack, Some((RolledBack, &rotated)), true)?,
-            rotated
-        );
+        let retry = NixMoveLease::for_phase(RolledBack, Some((RolledBack, &rotated)), true)?;
+        assert_eq!(retry, rotated);
+
+        let mut before = seeded_service_projection("0".repeat(40));
+        before.resources[0].endpoint.hold_epoch = Some("held-source".into());
+        let mut after = before.clone();
+        let check = |projection: &PhaseProjection| {
+            rotated.check_epochs("item-001", &prepared, &before, projection)
+        };
+        assert!(check(&after).is_err());
+        after.resources[1].endpoint.hold_epoch = Some("fresh-target".into());
+        check(&after)?;
+        retry.check_epochs("item-001", &rotated, &after, &after)?;
+        after.resources[0].endpoint.hold_epoch = Some("different-source".into());
+        assert!(check(&after).is_err());
         Ok(())
     }
 
@@ -7821,6 +7867,17 @@ esac
             serde_json::to_vec(&prepared).unwrap(),
         )
         .unwrap();
+        // A valid projection digest cannot excuse an evaluator changing the
+        // activation attempt. Refuse before publication and restore the owner.
+        write_declaration(&prepared_declaration_json, &prepared, "prepared", 2, None);
+        let prior = publisher.revision().unwrap();
+        let error = publisher.publish(&prepared, "controller").unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("changed the requested desired state")
+        );
+        assert_eq!(publisher.revision().unwrap(), prior);
         write_declaration(&prepared_declaration_json, &prepared, "prepared", 1, None);
         let prepared_publication = publisher.publish(&prepared, "controller").unwrap();
         assert_eq!(prepared_publication.projection, prepared);

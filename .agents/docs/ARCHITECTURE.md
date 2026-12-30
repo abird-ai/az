@@ -134,6 +134,10 @@
   Refresh child journals before checking prior cutover. A new observation can
   add writer history during rollback, not reset a step or retry. Child attempts
   survive parent refresh; keep new projection bindings and writer history.
+- [Nix publication](../../pkgs/az-cli/src/repository.rs) re-evaluates the owned
+  declaration before signing. Require the requested phase, generation, attempts
+  and leases. Each endpoint's opaque hold identity must change if and only if
+  its lease changes.
 - [Rollback](../../pkgs/az-cli/src/projection.rs) checks the evaluated
   publication against durable writer history, before source adoption or
   dispatch. Compare opaque hold identities with the pre-rollback generation:
