@@ -1977,23 +1977,23 @@
   staticRouteName = siteName: serverName: path:
     "s" + builtins.substring 0 14 (builtins.hashString "sha256" (builtins.toJSON [siteName serverName path]));
 
-  staticRoutesFromSites = staticSites:
-    lib.concatMapAttrs
-    (siteName: site:
-      lib.listToAttrs
-      (map
+  staticRoutesFromSites = namedStaticSites: let
+    entries =
+      lib.concatMap
+      (site:
+        map
         (route: let
           normalizedPath = normalizeRoutePath route.path;
         in
           assert lib.hasPrefix "/" normalizedPath;
           assert normalizedPath != "/"; {
-            name = staticRouteName siteName route.serverName normalizedPath;
+            name = staticRouteName site.name route.serverName normalizedPath;
             value = {
               service = null;
               mode = "static";
               serverName = route.serverName;
               path = normalizedPath;
-              siteMountPath = staticSiteMountPath siteName site;
+              siteMountPath = staticSiteMountPath site.name site;
               siteIndex = site.index;
               siteSinglePageApp = site.singlePageApp;
               reservedPaths = site.reservedPaths or [];
@@ -2007,8 +2007,14 @@
               rateLimit = null;
             };
           })
-        site.routes))
-    staticSites;
+        site.routes)
+      (builtins.attrValues namedStaticSites);
+  in
+    # A site-specific key cannot detect two sites claiming the same location.
+    assert lib.assertMsg (lib.allUnique (map ({value, ...}: [value.serverName value.path]) entries))
+    "nginx static mounts require unique host and path pairs";
+    assert lib.assertMsg (lib.allUnique (builtins.catAttrs "name" entries)) "nginx static mount keys collide";
+      lib.listToAttrs entries;
 
   resolveRateLimit = rateLimit:
     ingressPolicy.resolveRateLimit {
@@ -2648,7 +2654,9 @@ in rec {
       inherit redirectVhosts proxyVhosts;
       staticSites = namedStaticSites;
     };
-    localZones = renderRateLimitZones (staticVhosts // staticRoutes // nginxRoutes // proxyVhosts);
+    authored = staticVhosts // nginxRoutes // proxyVhosts;
+    mountConflicts = builtins.attrNames (builtins.intersectAttrs staticRoutes authored);
+    localZones = renderRateLimitZones (staticRoutes // authored);
     withBrowserTelemetry = sitesUseBrowserTelemetry staticSites;
     rateLimitZones =
       lib.optionalString (includeSharedHttpPreamble && (localZones != "" || withBrowserTelemetry))
@@ -2692,6 +2700,8 @@ in rec {
   in
     if hostnameConflicts != []
     then throw (lib.concatStringsSep "\n" hostnameConflicts)
+    else if mountConflicts != []
+    then throw "nginx static mount keys conflict with authored names: ${lib.concatStringsSep ", " mountConflicts}"
     else
       lib.optionalString includeHttpPreamble (
         lib.optionalString (rateLimitZones != "") "${rateLimitZones}\n"

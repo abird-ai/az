@@ -269,6 +269,12 @@
     http.staticSites = nginx.staticSitesFromDeclarations ipv6 selective.http.staticSites;
   };
   loginConfig = nginx.renderer.http {ingress = selectiveSplit.matched;};
+  loginSite = selectiveSplit.matched.http.staticSites.help;
+  publicMount = {
+    serverName = "mail.example.test";
+    path = "/help/";
+  };
+  helpKey = "s795e504844c4bb"; # help, mail.example.test, /help
   split = ab.stack.ingress.splitByServerNames base.domains.mail gateway;
   helpSplit = nginx.splitByServerNames staticSites.help.serverNames {
     proxyVhosts = {};
@@ -565,6 +571,26 @@ in
   });
   assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" httpConfig && pkgs.lib.hasInfix "proxy_set_header Host help.example.test;" httpConfig;
   assert mountedConfig == nginx.renderServers {staticSites = helpSplit.rest.staticSites;};
+  assert pkgs.lib.hasInfix "limit_req zone=proxy_${helpKey}_rate_limit " mountedConfig;
+  assert fails (nginx.renderServers {
+    staticSites.help = loginSite // {routes = [publicMount] ++ loginSite.routes;};
+  });
+  assert fails (nginx.renderServers {
+    staticSites.help = loginSite;
+    staticSites.other = loginSite // {routes = [publicMount];};
+  });
+  assert fails (nginx.renderServers {
+    staticSites = mountedSites;
+    nginxRoutes.${helpKey} = publicStatus;
+  });
+  assert fails (nginx.renderServers {
+    staticSites = mountedSites;
+    proxyVhosts.${helpKey} = mailProxy;
+  });
+  assert fails (nginx.renderServers {
+    staticSites.help = loginSite;
+    staticSites.${helpKey} = split.rest.http.staticSites.help;
+  });
   assert pkgs.lib.hasInfix "auth_request /oauth2/auth;" mountedConfig;
   assert pkgs.lib.hasInfix "try_files $uri $uri/ /start.html;" httpConfig;
   assert pkgs.lib.hasInfix "try_files $uri $uri/ /help/start.html;" mountedConfig;

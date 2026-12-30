@@ -382,8 +382,10 @@ checkout, not AZ.
   individual route hostname. A route-only partition has no root hosts but
   retains the mount and access policy. nginx derives mount and rate-limit keys
   from the site, serving host and normalized path without folding punctuation.
-  Admit `edgeAuthClient` on the whole site or individual mounts, never both.
-  Each caller adds only an OAuth2 call before hostname expansion. Require unique
+  Reject duplicate host/path pairs and generated keys that would overwrite
+  another mount or an authored route, proxy or static host. Admit
+  `edgeAuthClient` on the whole site or individual mounts, never both. Each
+  caller adds only an OAuth2 call before hostname expansion. Require unique
   host/prefix pairs for mount sign-in so a public duplicate cannot hide it.
   nginx compares callbacks on the serving hostname so a mounted site can share
   the proxy's callback without relaxing upstream, port or policy checks.
