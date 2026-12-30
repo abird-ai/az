@@ -14,10 +14,12 @@ ab.build.rust {
     supportsAzRawWorker = true;
     supportsAzOwnedRuntime = true;
   };
-  # These executor fixtures need real ancestor and device ownership, ACLs,
-  # set-id bits or host executable paths. Run them in the full workspace gate.
+  # Run these fixtures in the native workspace gate. The sandbox remaps the
+  # owner of / and /tmp, so relocation fails before it reaches the state locks.
   testCargoArgs =
     ["--locked" "-p" "az-agent" "--"]
+    ++ ["--skip" "state::tests::relocation_"]
+    # Executor fixtures also need host devices, ACLs, set-id bits or executables.
     ++ builtins.concatMap (name: ["--skip" "build_executor::${name}"]) [
       "private_sources::tests::"
       "store_interlock::tests::"

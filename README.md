@@ -2065,8 +2065,9 @@ is `ab.services.az.module` on the bound registry.
 Run both the native workspace and flake checks. The
 [CLI](pkgs/az-cli/default.nix) and [agent](pkgs/az-agent/default.nix) reserve
 tests of trusted ancestors, ownership, ACLs and devices for a normal Linux host.
-In a sandbox that remaps root, the packaged worker must refuse the native
-adapter.
+Agent relocation tests need trusted `/` and `/tmp` ownership to reach the lock
+and rename checks. In a sandbox that remaps root, the packaged worker must
+refuse the native adapter.
 
 ```bash
 nix develop -f dev.nix default
