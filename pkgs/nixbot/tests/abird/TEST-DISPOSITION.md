@@ -6,7 +6,7 @@ conservative: a pure Rust contract does not establish executable runtime parity,
 and a port is not complete until its observable behavior has been audited or
 adapted by a focused Rust test.
 
-The ledger covers all 338 current shell characterization tests. New test
+The ledger covers all 339 current shell characterization tests. New test
 coverage must receive a disposition in the same change; the parity check
 compares the stable test names mechanically so this count cannot silently drift
 again. Line numbers record the source location when a row was dispositioned and
@@ -142,6 +142,7 @@ parsing tests independently of the legacy deploy program.
 |        2976 | `test_rollback_activation_uses_current_generation_projection_admission`                  | fleet::deploy, fleet::orchestration, fleet::host_runtime                                                                                                                                               | ported                                         |
 |        3000 | `test_candidate_generation_admission_is_reusable_without_switching`                      | `fleet_deploy::candidate_generation_admission_uses_the_current_dispatcher_without_switching`, fleet::host_runtime                                                                                      | ported                                         |
 |        3020 | `test_first_interface_activation_defers_candidate_acquisition`                           | `fleet::native::tests::candidate_acquisition_pipeline_honors_first_activation_deferral`, fleet::host_runtime                                                                                           | ported                                         |
+|        3436 | `test_transient_activation_checks_bindings_without_manager_path`                         | `fleet::deploy::supervised_activation_command` sets the system PATH for both modes; `fleet_deploy::generation_dispatcher_owns_normal_and_rollback_admission`                                           | ported                                         |
 |        3252 | `test_switch_clears_ambient_current_system`                                              | `fleet_deploy::switch_never_inherits_a_current_system_override`                                                                                                                                        | ported                                         |
 |        3298 | `test_current_dispatcher_does_not_mask_target_generation_interface`                      | `fleet_deploy::switch_never_inherits_a_current_system_override`                                                                                                                                        | ported                                         |
 |        3147 | `test_rollback_activation_without_current_projection_admission_does_not_switch`          | fleet::deploy, fleet::orchestration, fleet::host_runtime                                                                                                                                               | ported                                         |

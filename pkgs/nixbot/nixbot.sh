@@ -2503,6 +2503,8 @@ activation_post_promote_bootloader_goal() {
 }
 
 nixbot_activation_systemd_run_properties() {
+	# The system manager's PATH can lack even stat for generation admission.
+	printf -- '--setenv=PATH=%q ' "${REMOTE_SYSTEM_BIN_DIR}"
 	printf -- '--property=%q --property=%q --property=%q --property=%q ' \
 		"RuntimeMaxSec=${NIXBOT_REMOTE_ACTIVATION_RUNTIME_MAX_SECS}s" \
 		"TimeoutStopSec=${NIXBOT_REMOTE_ACTIVATION_STOP_TIMEOUT_SECS}s" \
