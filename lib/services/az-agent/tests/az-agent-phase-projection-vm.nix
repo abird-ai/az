@@ -7,6 +7,8 @@
   projectionId = "move-vm";
   resources = ["service:deploy-first" "service:controller-first" "service:deferred"];
   userHeldResource = "service:user-held";
+  legacyState = "/var/lib/abird-host-agent";
+  canonicalState = "/var/lib/az/agent";
   identityFor = resource: let
     name = lib.removePrefix "service:" resource;
     transactionId = "${projectionId}--${name}";
@@ -157,7 +159,11 @@ in
       systemd.user.services = {
         automatic = {
           wantedBy = ["default.target"];
-          unitConfig.ConditionUser = "operator";
+          # The proof tests deliberately request six starts in quick succession.
+          unitConfig = {
+            ConditionUser = "operator";
+            StartLimitBurst = 10;
+          };
           serviceConfig.ExecStart = "${pkgs.coreutils}/bin/sleep infinity";
         };
         user-held = {
@@ -224,8 +230,91 @@ in
       system.stateVersion = "26.05";
     };
 
+    nodes.relocation = {
+      imports = [../.];
+      services.abird.az-agent = {
+        enable = true;
+        package = pkgs.az-agent;
+        stateDirectory = legacyState;
+      };
+      specialisation.canonical.configuration.services.abird.az-agent.stateDirectory = lib.mkForce canonicalState;
+      specialisation.refused.configuration = {
+        services.abird.az-agent.stateDirectory = lib.mkForce canonicalState;
+        system.preSwitchChecks.reject = ''
+          if [[ -d ${canonicalState} && ! -e ${legacyState} ]]; then
+            echo 'refused after rename' >&2
+            exit 1
+          fi
+        '';
+      };
+      nix.enable = true;
+      nix.settings.substituters = lib.mkForce [];
+      virtualisation = {
+        writableStore = true;
+        restrictNetwork = true;
+        vlans = [];
+      };
+      # Direct-boot VM: observe the profile at loader refresh without installing GRUB.
+      boot.loader.external = {
+        enable = true;
+        installHook = pkgs.writeShellScript "record-boot-profile" ''
+          ${pkgs.coreutils}/bin/readlink -e /nix/var/nix/profiles/system > /run/boot-profile
+        '';
+      };
+      environment.systemPackages = [pkgs.jq];
+      system.stateVersion = "26.05";
+    };
+
     testScript = ''
-      start_all()
+      relocation.start()
+      with subtest("idle agent relocation refuses an ordinary switch and a busy store"):
+          relocation.wait_for_unit("multi-user.target")
+          legacy, canonical = "${legacyState}", "${canonicalState}"
+          base = relocation.succeed("readlink -e /run/current-system").strip()
+          target = relocation.succeed("readlink -e /run/booted-system/specialisation/canonical").strip()
+          profile = "/nix/var/nix/profiles/system"
+          idle = "az-agent --json status | jq -e '.result | .holds == 0 and .jobs.total == 0'"
+          relocation.succeed(f"nix-env -p {profile} --set {base}", "az-agent _reconcile jobs", idle)
+
+          def state_identity(root: str) -> str:
+              return relocation.succeed(f"stat -c %d:%i {root} {root}/state.lock {root}/jobs/jobs.lock {root}/jobs/execution.lock")
+
+          initial = state_identity(legacy)
+
+          def expect_idle(system: str, state: str, absent: str) -> None:
+              for worker in ["az-agent-jobs", "az-agent-desired-resource-states"]:
+                  relocation.succeed(f"systemctl is-active {worker}.path")
+                  relocation.wait_until_succeeds(f"systemctl show -p ActiveState --value {worker}.service | grep -Fx inactive", timeout=30)
+              relocation.succeed(
+                  f"test /run/current-system -ef {system} && test {profile} -ef {system}",
+                  f"grep -Fx {state} /etc/az/agent/state-directory",
+                  "systemctl is-active az-agent-holds.service",
+                  idle,
+                  f"test ! -e {absent} && test ! -L {absent}",
+              )
+              assert state_identity(state) == initial
+
+          assert "AZ state binding conflicts" in relocation.fail(f"{target}/bin/switch-to-configuration switch 2>&1", timeout=90)
+          expect_idle(base, legacy, canonical)
+          blocked = relocation.fail(f"flock -n -o {legacy}/jobs/jobs.lock az-agent-relocate {target} 2>&1", timeout=30)
+          assert "cannot exclude agent writer" in blocked
+          expect_idle(base, legacy, canonical)
+
+      with subtest("a failed switch returns the tree and watchers to the predecessor"):
+          failure = relocation.fail("az-agent-relocate /run/booted-system/specialisation/refused 2>&1", timeout=90)
+          assert "refused after rename" in failure, failure
+          expect_idle(base, legacy, canonical)
+
+      with subtest("relocate the same store and refresh the system profile in both directions"):
+          for system, state, absent in [(target, canonical, legacy), (base, legacy, canonical)]:
+              relocation.succeed(f"az-agent-relocate {system}", timeout=120)
+              stale = base if system == target else target
+              relocation.fail(f"{stale}/sw/bin/az-agent status")
+              expect_idle(system, state, absent)
+              relocation.succeed(f"grep -Fx {system} /run/boot-profile")
+      relocation.shutdown()
+
+      machine.start()
       machine.wait_for_unit("multi-user.target")
       machine.wait_for_unit("az-agent-holds.service")
       machine.succeed("systemctl is-active az-agent-holds.service")
@@ -250,7 +339,9 @@ in
           for manager in [ctl, "systemctl --user -M late@"]:
               machine.succeed(f"{manager} show -p ActiveState --value az-agent-holds-ready.service | grep -Fx activating")
               machine.succeed(f"{manager} stop az-agent-holds-ready.service")
-          machine.succeed(f"systemctl stop user@1001.service && umount /etc/systemd/user && {ctl} daemon-reload && check-handoff")
+          # A stopped manager still listed by logind breaks the next user activation.
+          machine.succeed(f"loginctl terminate-user late && umount /etc/systemd/user && {ctl} daemon-reload && check-handoff")
+          machine.wait_until_succeeds("! loginctl show-user late", timeout=30)
       with subtest("manager-first startup, missing and stale proof, agent-only restart"):
           machine.wait_for_unit("automatic.service", "operator", timeout=30)
           machine.wait_for_unit("ingress.service")

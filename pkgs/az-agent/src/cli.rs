@@ -430,6 +430,10 @@ enum ResourceCommand {
 
 #[derive(Debug, Subcommand)]
 enum ReconcileCommand {
+    /// Move the idle state tree for the local NixOS relocation helper.
+    RelocateState {
+        destination: PathBuf,
+    },
     /// Prove a generation boundary has no retained state, without creating it.
     PristineDirectory {
         #[arg(long)]
@@ -931,27 +935,50 @@ pub fn execute(cli: Cli) -> Result<CommandOutput> {
     let json_output = cli.json;
     // The bare executable must not initialize a second store. Independent
     // build roles and admission-only probes do not open agent state.
-    if cli.state_dir == Path::new(DEFAULT_STATE_DIR)
-        && matches!(
-            cli.command,
-            Command::Status
-                | Command::Hold { .. }
-                | Command::Unit { .. }
-                | Command::Resource { .. }
-                | Command::Job { .. }
-                | Command::Reconcile {
-                    command: ReconcileCommand::Hold { .. }
-                        | ReconcileCommand::Jobs
-                        | ReconcileCommand::DesiredResourceStates { .. }
-                        | ReconcileCommand::DesiredResourceHolds { .. }
-                }
-        )
+    let uses_state = matches!(
+        cli.command,
+        Command::Status
+            | Command::Hold { .. }
+            | Command::Unit { .. }
+            | Command::Resource { .. }
+            | Command::Job { .. }
+            | Command::Reconcile {
+                command: ReconcileCommand::Hold { .. }
+                    | ReconcileCommand::Jobs
+                    | ReconcileCommand::DesiredResourceStates { .. }
+                    | ReconcileCommand::DesiredResourceHolds { .. }
+            }
+    );
+    if uses_state
+        && cli.state_dir == Path::new(DEFAULT_STATE_DIR)
         && crate::state::binding_present(Path::new(RETIRED_STATE_DIR))?
     {
         bail!(
             "legacy agent authority exists at {RETIRED_STATE_DIR}; bind it explicitly or complete the fenced cutover"
         );
     }
+    // Installed agents use tmpfiles, never recreate a stale generation's root.
+    // An initial projection probe can precede first provisioning.
+    let probe = matches!(
+        cli.command,
+        Command::Reconcile {
+            command: ReconcileCommand::DesiredResourceStates {
+                preflight_only: true,
+                require_complete_authority: false,
+                ..
+            }
+        }
+    );
+    let _lease = if uses_state
+        && let Some(installed) = env::var_os("AZ_AGENT_INSTALLED_CONFIG")
+        && (!probe
+            || crate::state::binding_present(Path::new(&installed))?
+            || crate::state::binding_present(&cli.state_dir)?)
+    {
+        Some(crate::state::lease_directory(&cli.state_dir, false)?)
+    } else {
+        None
+    };
     let store = StateStore::new(&cli.state_dir);
     let desired_receipts = DesiredResourceStateReceiptStore::new(&cli.state_dir);
     let desired_deferrals = DesiredResourceStateDeferralStore::new(&cli.state_dir);
@@ -1049,6 +1076,13 @@ pub fn execute(cli: Cli) -> Result<CommandOutput> {
             execute_data(command, &resource_manifest, &ssh_host_ed25519_public_key)
         }
         Command::Reconcile { command } => match command {
+            ReconcileCommand::RelocateState { destination } => {
+                crate::state::relocate_directory(&cli.state_dir, &destination)?;
+                Ok(CommandOutput {
+                    human: format!("Moved agent state to {}", destination.display()),
+                    value: json!({"destination": destination}),
+                })
+            }
             ReconcileCommand::PristineDirectory {
                 path,
                 allow_state_lock,

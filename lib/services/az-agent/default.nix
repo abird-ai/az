@@ -1,6 +1,7 @@
 {
   config,
   lib,
+  options,
   pkgs,
   specialArgs,
   ...
@@ -22,6 +23,11 @@
     name = "az-agent-systemctl";
     runtimeInputs = [pkgs.coreutils pkgs.systemd pkgs.util-linux];
     text = builtins.readFile ./systemctl.sh;
+  };
+  relocate = pkgs.writeShellApplication {
+    name = "az-agent-relocate";
+    runtimeInputs = [pkgs.coreutils pkgs.jq config.systemd.package pkgs.util-linux];
+    text = builtins.replaceStrings ["@hostLock@"] [(lib.escapeShellArg hostLock)] (builtins.readFile ./relocate.sh);
   };
   normalizeManagedResource = resource:
     builtins.removeAttrs resource ["units" "bindingAliases"]
@@ -183,6 +189,7 @@
       ${hostResourceId} = hostResource;
     };
   nixbotDeployEnabled = cfg.nixbotDeploy.enable;
+  hostLock = options.services.abird.az-agent.nixbotDeploy.hostLocalLockPath.default;
   nixbotRepository = config.services.nixbot.repos.${cfg.nixbotDeploy.repository};
   nixbotIdentityFiles = config.services.nixbot.sshClient.identityFiles;
   opensshEd25519HostKeys = builtins.filter (key: key.type == "ed25519") config.services.openssh.hostKeys;
@@ -245,6 +252,7 @@
       ln -sfn ${lib.escapeShellArg cfg.tarProgram} "$out/bin/tar"
       wrapProgram "$out/bin/az-agent" \
         --set AZ_AGENT_STATE_DIR ${lib.escapeShellArg cfg.stateDirectory} \
+        --set AZ_AGENT_INSTALLED_CONFIG /run/current-system/etc/az/agent \
         --set AZ_AGENT_RESOURCE_MANIFEST ${lib.escapeShellArg cfg.manifestPath} \
         --set AZ_AGENT_SYSTEMCTL ${lib.escapeShellArg (lib.getExe systemctlProgram)} \
         --set AZ_AGENT_JOURNALCTL ${lib.escapeShellArg "${pkgs.systemd}/bin/journalctl"} \
@@ -525,6 +533,7 @@
     );
   agentEtc =
     {
+      "az/agent/state-directory".text = cfg.stateDirectory;
       "az/agent/check-start".source = startCheck;
       "az/agent/reconcile-holds".source = reconcileHolds;
       "az/agent/resources.json".source = resourceManifest;
@@ -813,7 +822,7 @@ in {
     ];
 
     environment = {
-      systemPackages = [configuredPackage generationPreflight];
+      systemPackages = [configuredPackage generationPreflight relocate];
       etc = agentEtc;
     };
 

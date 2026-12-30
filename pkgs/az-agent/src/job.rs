@@ -404,6 +404,10 @@ impl JobStore {
         self.jobs_dir().join("jobs.lock")
     }
 
+    pub(crate) fn execution_lock_path(&self) -> PathBuf {
+        self.jobs_dir().join("execution.lock")
+    }
+
     fn with_job_lock<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
         self.prepare_directories()?;
         let lock_path = self.job_lock_path();
@@ -415,7 +419,7 @@ impl JobStore {
 
     fn with_execution_lock<T>(&self, operation: impl FnOnce() -> Result<T>) -> Result<T> {
         self.prepare_directories()?;
-        let lock_path = self.jobs_dir().join("execution.lock");
+        let lock_path = self.execution_lock_path();
         let lock = open_lock(&lock_path)?;
         lock.lock()
             .with_context(|| format!("lock job execution {}", lock_path.display()))?;
