@@ -4,6 +4,20 @@ Start with the [plan queue](../plans/TODO.md). Read the owning plan and its TODO
 before editing. Check the working tree for concurrent changes. Only the
 coordinator updates the shared checklist.
 
+## Resume on another host
+
+- Continue from `integrate/az-foundations` in `worktrees/az-foundations`. At
+  handoff the branch was local only. Neither `main` nor `origin/main` had the
+  integrated result. Transfer the signed branch, not the source checkout, its
+  linked worktree metadata or another owner's uncommitted release edits.
+- Check `git status -sb` and `git worktree list` before creating a worktree.
+  Verify the received tip against the sender and confirm `1e5ba13` is an
+  ancestor. Preserve existing branches and worktrees if they differ.
+- All 186 local implementation steps are complete through `a691774`. The Studio
+  walkthrough closed at `1e5ba13`. Only the
+  [seven qualification checks](../plans/local-deployments/TODO.md#remaining-qualification)
+  remain. Changing development hosts does not authorize live tests or cutover.
+
 ## Local AZ work
 
 The [local deployments TODO](../plans/local-deployments/TODO.md) tracks the
