@@ -80,6 +80,23 @@
           // attrs;
       });
   projected = withFleet {inherit (config) deployment;};
+  releases = selected.mkFlake (consumerArgs
+    // {
+      inputs =
+        consumerArgs.inputs
+        // {
+          home-manager = "stable";
+          home-manager-next = "candidate";
+        };
+      overlays = {inputs, ...}: [(_final: _prev: {release = inputs.home-manager;})];
+      fleet = {
+        inherit config;
+        inputSets.next.homeManager = "home-manager-next";
+        hosts = {inputSets, ...}: inputSets;
+        images = {inputSets, ...}: {inherit (inputSets.next) homeManager;};
+      };
+    });
+  release = set: (pkgs.lib.composeManyExtensions set.overlays {} {}).release;
   # The consumer still opts in. Reassembling only schemaVersion and stacks
   # must not accidentally turn its annotated graph into an executable one.
   annotated = repositoryConfig (pkgs.lib.recursiveUpdate deployment {
@@ -143,6 +160,10 @@ in
   assert !(consumer ? nixosConfigurations || consumer ? formatter || consumer ? nixbot || consumer ? az);
   assert !((withFleet {}).az ? fleet);
   assert projected.az ? serviceBindingsFor && projected.nixbot ? plans;
+  assert release releases.nixosConfigurations.default == "stable";
+  assert release releases.nixosConfigurations.next == "candidate";
+  assert releases.nixosConfigurations.next.nixpkgs.outPath == inputs.nixpkgs.outPath;
+  assert releases.nixosImages.homeManager == "candidate";
   assert !(config.scopeStacks.production-live ? deployment);
   assert !((withFleet {config = annotated;}).az ? fleet);
   assert rich.az.fleet.inspectionOnly && rich.az.fleet == annotated.deployment;

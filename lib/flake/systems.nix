@@ -6,7 +6,7 @@
   inputs,
   inventory,
   lib,
-  nixosModules,
+  nixosModulesFor,
   overlaysFor,
   projectionDomains,
   runtimeProjectionCloseouts,
@@ -17,7 +17,7 @@
   inputSets = ab.repo.inputSets {lib = lib;} {
     inherit inputs overlaysFor;
     definitions =
-      fleet.inputSets or {
+      {
         default = {
           nixpkgs = "nixpkgs";
           homeManager = "home-manager";
@@ -25,7 +25,8 @@
           disko = "disko";
           vscodeExt = "vscode-ext";
         };
-      };
+      }
+      // (fleet.inputSets or {});
   };
   repoModules = ab.repo.modules {
     inherit lib stacks;
@@ -57,6 +58,7 @@
       overlays = inputSet.overlays;
     };
     host = hostFor hostPkgs;
+    nixosModules = nixosModulesFor hostPkgs;
     selectedAccounts =
       if stack == null
       then config.shared.accounts or null
@@ -131,5 +133,5 @@
         ++ modules;
     };
 in {
-  inherit machineProfiles mkNixosSystem stacks;
+  inherit inputSets machineProfiles mkNixosSystem stacks;
 }

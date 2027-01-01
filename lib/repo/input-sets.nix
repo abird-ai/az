@@ -3,13 +3,11 @@
   definitions,
   overlaysFor,
 }: let
-  mkInputSet = name: inputNames: let
-    selected = builtins.mapAttrs (_: inputName: inputs.${inputName}) inputNames;
-    inputSetInputs =
-      inputs
-      // lib.mapAttrs'
-      (profileKey: inputName: lib.nameValuePair inputName selected.${profileKey})
-      inputNames;
+  # The default set names the canonical flake inputs seen by modules and overlays.
+  defaults = definitions.default or {};
+  mkInputSet = name: overrides: let
+    selected = builtins.mapAttrs (_: inputName: inputs.${inputName}) (defaults // overrides);
+    inputSetInputs = inputs // lib.mapAttrs' (key: value: lib.nameValuePair (defaults.${key} or key) value) selected;
   in
     selected
     // {

@@ -757,6 +757,32 @@ Component `testing` attributes are for integration tests.
   Omit `fleet.deployment` to export no graph. See
   [fleet assembly](lib/flake/fleet.nix).
 
+`fleet.hosts` and `fleet.images` receive `inputSets`. Select a set **before**
+module evaluation. For example, inside `mkFlake`:
+
+```nix
+{
+  fleet.inputSets.next = {
+    nixpkgs = "nixpkgs-next";
+    homeManager = "home-manager-next";
+  };
+  fleet.hosts = { mkNixosSystem, inputSets, ... }: {
+    edge = mkNixosSystem {
+      hostName = "edge";
+      inputSet = inputSets.next;
+      modules = [ ./edge ];
+    };
+  };
+}
+```
+
+Omitting `inputSet` selects `inputSets.default`. `fleet.inputSets.default` maps
+logical keys to canonical flake input names (e.g. `homeManager` to
+`home-manager`). Other sets inherit omitted keys. AZ rebinds `inputs` for host
+overlays, NixOS and Home Manager, not the root flake outputs. Declare the
+alternate inputs and their `follows` edges in the consumer flake, including any
+other packages or modules that must follow the selected Nixpkgs.
+
 To try tracked edits from a local checkout, add
 `--override-input az git+file:///absolute/path/to/az --no-write-lock-file` to
 the consumer's root flake check. Append `?rev=<full-commit>` for a fixed

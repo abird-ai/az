@@ -80,5 +80,6 @@ in
   // lib.optionalAttrs (devShells != null) {devShells = forSystems devShells;}
   // lib.optionalAttrs (extendedChecks != null) {extendedChecks = forSystems extendedChecks;}
   // lib.optionalAttrs (fleet != null) (import ./fleet.nix {
-    inherit ab fleet hostFor inputs lib nixosModules overlaysFor;
+    inherit ab fleet hostFor inputs lib overlaysFor;
+    nixosModulesFor = pkgs: (flake.withPkgs pkgs).nixosModules;
   })

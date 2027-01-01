@@ -186,6 +186,12 @@ checkout, not AZ.
 
 - [Registry](../../lib/default.nix): bind reusable builders and services to a
   package set. Consumers extend the registry locally.
+- [Host construction](../../lib/flake/systems.nix): `fleet.hosts` and
+  `fleet.images` receive `inputSets`. `mkNixosSystem` binds the chosen set's
+  Nixpkgs, overlays, package modules and shared module arguments together.
+  [Input names](../../lib/repo/input-sets.nix) come from the default set;
+  consumer flakes own alternate sources and `follows`. Root exports stay on root
+  inputs.
 - [Image inventory](../../lib/repo/update/README.md#input-owned-image-defaults)
   follows the evaluated deployment and its selected Compose manifest. The
   standard task reports AZ-owned defaults and edits consumer pins without a

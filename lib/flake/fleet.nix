@@ -4,7 +4,7 @@
   hostFor,
   inputs,
   lib,
-  nixosModules,
+  nixosModulesFor,
   overlaysFor,
 }: let
   inherit (fleet) config;
@@ -43,7 +43,7 @@
       else null;
   };
   systems = import ./systems.nix {
-    inherit ab config fleet hostFor inputs inventory lib nixosModules overlaysFor projectionDomains runtimeProjectionCloseouts stacks;
+    inherit ab config fleet hostFor inputs inventory lib nixosModulesFor overlaysFor projectionDomains runtimeProjectionCloseouts stacks;
   };
   nixosConfigurations = fleet.hosts systems;
 
