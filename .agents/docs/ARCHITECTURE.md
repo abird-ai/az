@@ -192,6 +192,10 @@ checkout, not AZ.
   [Input names](../../lib/repo/input-sets.nix) come from the default set;
   consumer flakes own alternate sources and `follows`. Root exports stay on root
   inputs.
+- [Mutter scaling](../../lib/system/desktop/mutter-scaling.nix): GNOME and GDM
+  share the selected host's scaling flags. Mutter 51 removed the
+  `experimental-features` key. Omit it at the source without replacing consumer
+  overrides or other greeter databases.
 - [Image inventory](../../lib/repo/update/README.md#input-owned-image-defaults)
   follows the evaluated deployment and its selected Compose manifest. The
   standard task reports AZ-owned defaults and edits consumer pins without a

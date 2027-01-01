@@ -34,6 +34,8 @@
   laptop = gpu system.hardware.devices.lenovoLegion5;
   asus = gpu system.hardware.devices.asusFa401wv;
   cachePackage = pkgs.writeShellScriptBin "kache" "exit 0";
+  experimentalScaling = lib.versionOlder pkgs.mutter.version "51";
+  gdmDatabases = enabled.programs.dconf.profiles.gdm.databases;
   enabled = evaluate [
     system.modules.desktop.audio
     system.modules.desktop.base
@@ -76,6 +78,8 @@ in
   assert !enabled.services.pulseaudio.enable;
   assert enabled.services.displayManager.gdm.enable;
   assert enabled.services.desktopManager.gnome.enable;
+  assert lib.hasInfix "experimental-features=" enabled.services.desktopManager.gnome.extraGSettingsOverrides == experimentalScaling;
+  assert builtins.any (db: db ? settings."org/gnome/mutter".experimental-features) gdmDatabases == experimentalScaling;
   assert enabled.services.flatpak.enable;
   assert enabled.services.printing.enable;
   assert enabled.services.avahi.enable;

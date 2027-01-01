@@ -2,7 +2,9 @@
   lib,
   pkgs,
   ...
-}: {
+}: let
+  scaling = import ./mutter-scaling.nix {inherit lib pkgs;};
+in {
   security = {
     rtkit.enable = true;
     polkit.enable = true;
@@ -12,15 +14,9 @@
   services = {
     desktopManager.gnome = {
       enable = true;
-      extraGSettingsOverrides = let
-        mutterExperimentalFeatures = [
-          "scale-monitor-framebuffer"
-          "xwayland-native-scaling"
-        ];
-      in ''
-        [org.gnome.mutter]
-        experimental-features=[${lib.concatMapStringsSep ", " (feature: "'${feature}'") mutterExperimentalFeatures}]
-      '';
+      extraGSettingsOverrides = lib.mkIf (scaling != {}) (lib.generators.toDconfINI {
+        "org.gnome.mutter" = scaling;
+      });
     };
     gnome = {
       core-apps.enable = true;
