@@ -1,4 +1,10 @@
-{config, ...}: {
+{
+  config,
+  options,
+  ...
+}: let
+  fdLimit = toString config.x.fdLimit;
+in {
   config = {
     systemd = {
       settings.Manager = {
@@ -11,13 +17,13 @@
           else "off";
         # HW watchdog reset limit during shutdown/reboot
         RebootWatchdogSec = "5min";
-        DefaultLimitNOFILE = toString config.x.fdLimit;
+        DefaultLimitNOFILE = fdLimit;
       };
 
-      # user conf
-      user.extraConfig = ''
-        DefaultLimitNOFILE=${toString config.x.fdLimit}
-      '';
+      user =
+        if options.systemd.user ? settings.Manager
+        then {settings.Manager.DefaultLimitNOFILE = fdLimit;}
+        else {extraConfig = "DefaultLimitNOFILE=${fdLimit}\n";};
 
       # Misc systemd
       targets.machines.enable = true;
