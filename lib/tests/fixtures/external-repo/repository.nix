@@ -4,6 +4,11 @@
   tasks = {
     fmtScript = ./fmt.sh;
     lintScript = ./lint.sh;
+    update.policy = {
+      sourceRoots = {};
+      childFlakes = null;
+      images = {};
+    };
   };
 
   checksFor = {

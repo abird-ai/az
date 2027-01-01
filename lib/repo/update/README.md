@@ -3,14 +3,15 @@
 Reusable source-maintenance engine for flake inputs, external source units and
 image pins. It belongs to `ab-repo`, not the runtime or an application package.
 
-The repository enables the task by supplying:
+An AZ fleet enables the task with its policy alone:
 
 ```nix
-tasks.update = {
-  policy = import ./update-policy.nix;
-  imageQuery = ./update-images.nix;
-};
+tasks.update.policy = import ./update-policy.nix;
 ```
+
+The [default query](image-query.nix) reads the target's `nixosConfigurations`.
+Local image pins are editable. AZ Compose defaults are checked and reported, not
+edited by the consumer. No per-service allowlist or copied query is needed.
 
 On the bound repository, `ab.repo.tasks.update` is the executable derivation and
 `ab.repo.tasks.apps.update` is the flake app. Neither exists without an update
@@ -52,12 +53,12 @@ The three sections are:
   rejected. Set `childFlakes = null;` to update only the root flake.
 - `images.sharedRoot` (optional), `releaseTags`, `evenMinorStable`, and
   `sameMajor`: tracked shared Compose source root and explicit image-version
-  policy. The image query is a separate Nix function over `nixosConfigurations`,
-  returning the source locations, rendered declarations, ownership and holds
-  required by the updater. A repository with only reusable defaults can set
-  `images.sharedOnly = true;`, supply `images.sharedRoot` and bind
-  `imageQuery = null;`. Never use this on a deployed fleet: its inventory query
-  (including holds) is required and a failed query is not a fallback.
+  policy. The bound `update.imageQuery` exposes the selected query path.
+  Override `tasks.update.imageQuery` only for a different inventory contract,
+  such as a nonstandard framework input name. A repository with only reusable
+  defaults can set `images.sharedOnly = true;`, supply `images.sharedRoot` and
+  bind `imageQuery = null;`. Never use this on a deployed fleet: its inventory
+  query (including holds) is required and a failed query is not a fallback.
 
 The installed task uses its bound policy and query even when `--repo PATH`
 selects another checkout. `scripts/update.sh` runs its own checkout's `.#update`
@@ -142,7 +143,10 @@ deployment inventory and use the ordinary Nix update.
 
 ### Input-owned image defaults
 
-The deployment query can name inputs per host alongside `repoSource`:
+The default query uses the configuration key for each deployment, even when
+replicas share a hostname. It reads the consumer root from `inputs.self` and
+identifies AZ from each configuration’s evaluated `inputs.az`, including under a
+candidate lock. Custom queries can declare inputs alongside `repoSource`:
 
 ```nix
 imageInputs.az = {
@@ -161,10 +165,14 @@ imageInputs.az = {
   `sharedRoot`. Duplicate service pins and unresolved holds stop the update.
 - Use a distinct host identity for each replica. Two deployments with the same
   stack, host, Podman stack and instance cannot share an inventory entry.
-- Reports show `[input: az@REV]` (or `[input: az]` without a revision). These
-  uses keep their version checks and lock holds but receive no local edits. A
-  local use of the same image remains independent. A selected manifest never
-  falls back to a matching literal in the importing module.
+- Local rows and the edit summary come first. The final informational section
+  for each input lists each distinct image reference once, including current
+  pins. Newer versions are not local edits or holds. Actual holds appear under
+  the image with their deployment and reason. Registry failures still fail the
+  check.
+- Update shared pins in the owning repository, then advance the consumer input.
+  A local use of the same image stays independently editable. An unknown
+  manifest never falls back to a lookalike literal in the importing module.
 
 ### Replacement safety
 

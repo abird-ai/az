@@ -25,7 +25,6 @@ latest_known_tag = partial(podman_image_updater.latest_known_tag, policy=POLICY)
 inspect_images = partial(podman_image_updater.inspect_images, policy=POLICY)
 build_inventory = partial(podman_image_updater.build_inventory, shared_root=SHARED_ROOT)
 plan_updates = partial(podman_image_updater.plan_updates, shared_root=SHARED_ROOT)
-print_inventory = partial(podman_image_updater.print_inventory, shared_root=SHARED_ROOT)
 format_context = partial(podman_image_updater.format_context, shared_root=SHARED_ROOT)
 
 
@@ -927,7 +926,7 @@ class PodmanImageUpdaterTest(unittest.TestCase):
         }
 
         with mock.patch("builtins.print") as output:
-            print_inventory(contexts, checks, False)
+            podman_image_updater.print_local_images(contexts, checks, False)
 
         rendered = "\n".join(call.args[0] for call in output.call_args_list)
         self.assertIn("5.26.26-community -> 2026.08.1-community", rendered)
@@ -1101,12 +1100,29 @@ class PodmanImageUpdaterTest(unittest.TestCase):
             }
             contexts, files = podman_image_updater.build_inventory({"edge": host}, root)
             checks = {ref: podman_image_updater.ImageCheck(ref, "web", "1.0", "1.1", "update")}
-            with mock.patch("builtins.print") as output:
-                print_inventory(contexts, checks, False)
-            report = "\n".join(call.args[0] for call in output.call_args_list)
-            self.assertIn("1.0 -> 1.1", report)
-            self.assertEqual(report.count("[input: framework@abc]"), 2)
-            self.assertIn("[held: review]", report)
+            policy = root / "policy.json"
+            policy.write_text('{"images": {}}')
+            args = podman_image_updater.parse_args([
+                "--policy", str(policy), "--query", "fixture.nix", "--dry-run", "--color=never",
+            ])
+            with (
+                mock.patch.object(podman_image_updater, "parse_args", return_value=args),
+                mock.patch.object(podman_image_updater, "repository_root", return_value=root),
+                mock.patch.object(podman_image_updater, "run_nix_eval", return_value={"edge": host}),
+                mock.patch.object(podman_image_updater, "inspect_images", return_value=checks),
+                mock.patch("sys.stdout", new_callable=io.StringIO) as output,
+            ):
+                self.assertEqual(podman_image_updater.main(), 0)
+            report = output.getvalue().strip().splitlines()
+            self.assertEqual(report, [
+                "- local | web: 1.0 -> 1.1",
+                "",
+                "Would update 1 image pin(s) in 1 file(s).",
+                "",
+                "Images from framework@abc (informational)",
+                "- web: 1.0 (1.1 available)",
+                "  edge | app | held | web [held: review]",
+            ])
             edits, originals, errors = plan_updates(contexts, files, checks)
             self.assertEqual(errors, [])
             self.assertEqual([edit.path for edit in edits], [local])

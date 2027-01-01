@@ -186,6 +186,10 @@ checkout, not AZ.
 
 - [Registry](../../lib/default.nix): bind reusable builders and services to a
   package set. Consumers extend the registry locally.
+- [Image inventory](../../lib/repo/update/README.md#input-owned-image-defaults)
+  follows the evaluated deployment and its selected Compose manifest. The
+  standard task reports AZ-owned defaults and edits consumer pins without a
+  service list. A matching tag alone never establishes ownership.
 - [Named flake updates](../../lib/repo/update/images.py) select a direct root
   input, not a lock node ID. Compare all other input paths and `follows` edges
   before replacing the lock. Check deployed image holds against the exact old

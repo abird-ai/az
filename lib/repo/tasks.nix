@@ -89,7 +89,8 @@
     // pkgs.lib.optionalAttrs (updateConfig != null) {
       update = import ./update {
         inherit pkgs;
-        inherit (updateConfig) policy imageQuery;
+        inherit (updateConfig) policy;
+        imageQuery = updateConfig.imageQuery or ./update/image-query.nix;
       };
     };
 in

@@ -105,6 +105,40 @@
   dependent = packageSet.dependent;
   packageOpsManifest = fixture.tasks.packageOps.manifest.packages;
   repoCheck = fixture.checks.external-repository;
+
+  # No consumer query or per-service owner declarations.
+  machine = holds: {
+    _module.specialArgs = {
+      stack.name = "fleet";
+      inputs.self.outPath = "/consumer";
+      inputs.az = {
+        outPath = "/framework";
+        rev = "abc";
+      };
+    };
+    options.services.podman-compose.definitionsWithLocations = [
+      {
+        file = "/consumer/host.nix";
+        value.apps.instances.local = {};
+      }
+    ];
+    config.networking.hostName = "edge";
+    config.services.podman-compose.apps.instances = {
+      direct.source = /framework/web/compose.yaml;
+      rendered = {
+        source = "template";
+        renderedSource.services.web.image = "example/web:1";
+        imageUpdateManifest = /framework/proxy/compose.yaml;
+        imageUpdateHolds = holds;
+      };
+      local.source.services.web.image = "example/web:1";
+    };
+  };
+  inventory = import fixture.tasks.update.imageQuery {
+    primary = machine {web = "review";};
+    replica = machine {};
+  };
+  apps = inventory.primary.podmanSources.apps;
 in
   assert !(consumer ? nixosConfigurations || consumer ? formatter || consumer ? nixbot || consumer ? az);
   assert !((withFleet {}).az ? fleet);
@@ -171,8 +205,29 @@ in
   assert builtins.all (entry: entry.path == "base") packageOpsManifest;
   assert builtins.length fixture.tasks.packageOps.runtimeInputs == 1;
   assert (builtins.head fixture.tasks.packageOps.runtimeInputs).drvPath == fixture.pkgs.hello.drvPath;
-  assert builtins.attrNames fixture.tasks.apps == ["fmt" "lint"];
-  assert builtins.attrNames fixture.tasks.packages == ["fmt" "lint"];
+  assert !((selected.forPkgs {pkgs = pkgs;}).repo.tasks ? update);
+  assert builtins.attrNames fixture.tasks.apps == ["fmt" "lint" "update"];
+  assert builtins.attrNames fixture.tasks.packages == ["fmt" "lint" "update"];
+  assert inventory.primary.hostName == "primary" && inventory.replica.hostName == "replica";
+  assert inventory.primary.stackName == "fleet" && inventory.primary.repoSource == "/consumer";
+  assert inventory.primary.imageInputs.az
+  == {
+    root = "/framework";
+    rev = "abc";
+  };
+  assert apps.direct.sourcePath == "/framework/web/compose.yaml";
+  assert apps.rendered.sourcePath == "/framework/proxy/compose.yaml";
+  assert apps.rendered.source.services.web.image == apps.local.source.services.web.image;
+  assert apps.rendered.imageUpdateHolds.web == "review";
+  assert inventory.replica.podmanSources.apps.rendered.imageUpdateHolds == {};
+  assert apps.local.sourcePath == null;
+  assert inventory.primary.definitions
+  == [
+    {
+      file = "/consumer/host.nix";
+      instances.apps = ["local"];
+    }
+  ];
   assert repoCheck.name == "ab-external-repository-check";
     pkgs.runCommand "abird-external-repo-fixture" {
       nativeBuildInputs = [pkgs.ripgrep];
@@ -186,6 +241,7 @@ in
 
       test "$(${fixture.tasks.apps.fmt.program})" = "external-repo-fmt"
       test "$(${fixture.tasks.apps.lint.program})" = "external-repo-lint"
+      test -x ${fixture.tasks.apps.update.program}
 
       bash ${./audit-component-source.sh} ${repoSource}
 

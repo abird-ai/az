@@ -1158,7 +1158,38 @@ def inspect_images(contexts, jobs, *, policy=None):
     return dict(zip(refs, checks, strict=True))
 
 
-def print_inventory(contexts, checks, color, shared_root=None):
+def group_for_report(contexts):
+    """Keep local deployment rows; list each input pin once per owner."""
+    local = {}
+    inputs = {}
+    for context, instances in contexts.items():
+        for instance, images in instances.items():
+            for image in images:
+                if not isinstance(image, ImageUse) or not image.input_owner:
+                    local.setdefault(context, {}).setdefault(instance, []).append(image)
+                    continue
+                holds = inputs.setdefault(image.input_owner, {}).setdefault(image.ref, [])
+                if image.hold:
+                    location = " | ".join(filter(None, (*context, instance, image.service)))
+                    holds.append((location, image.hold))
+    return local, inputs
+
+
+def print_input_images(inputs, checks, color):
+    for owner, pins in sorted(inputs.items()):
+        print()
+        print(title_line(f"Images from {owner} (informational)", color))
+        for ref, holds in sorted(pins.items()):
+            check = checks[ref]
+            if check.state == "update":
+                print(f"- {check.display_name}: {check.current} ({check.latest} available)")
+            else:
+                print(format_image_check(check, color))
+            for location, reason in sorted(holds):
+                print(f"  {location} [held: {reason}]")
+
+
+def print_local_images(contexts, checks, color, shared_root=None):
     first_context = True
     for context in sorted(contexts, key=image_context_key):
         header = format_context(context, shared_root)
@@ -1171,8 +1202,6 @@ def print_inventory(contexts, checks, color, shared_root=None):
             for image in images:
                 ref = image_ref(image)
                 line = format_image_check(checks[ref], color)
-                if isinstance(image, ImageUse) and image.input_owner:
-                    line = f"{line} [input: {image.input_owner}]"
                 hold = image_hold(image)
                 if hold:
                     line = f"{line} [held: {hold}]"
@@ -1427,15 +1456,21 @@ def main():
         print(error, file=sys.stderr)
         return 1
     checks = inspect_images(contexts, args.jobs, policy=policy)
-    print_inventory(contexts, checks, color, shared_root)
-
+    local, inputs = group_for_report(contexts)
+    print_local_images(local, checks, color, shared_root)
     failed = [check for check in checks.values() if check.state == "failed"]
+    status = 0
+    if not failed and not args.report:
+        # Plan from the full inventory, not the display groups.
+        status = update_local_images(contexts, source_files, checks, shared_root, args.dry_run)
+    print_input_images(inputs, checks, color)
     if failed:
         print_failed_image_checks(contexts, failed, args.report)
         return 1
-    if args.report:
-        return 0
+    return status
 
+
+def update_local_images(contexts, source_files, checks, shared_root, dry_run):
     edits, originals, errors = plan_updates(contexts, source_files, checks, shared_root)
     if errors:
         print("", file=sys.stderr)
@@ -1443,16 +1478,16 @@ def main():
             print(f"Update error: {error}", file=sys.stderr)
         return 1
     if not edits:
-        print("\nNo Podman image updates.")
+        print("\nNo local Podman image updates.")
         return 0
 
     try:
-        changed_files = apply_updates(edits, originals, args.dry_run)
+        changed_files = apply_updates(edits, originals, dry_run)
     except (OSError, RuntimeError) as error:
         print(f"Update error: {error}", file=sys.stderr)
         return 1
 
-    action = "Would update" if args.dry_run else "Updated"
+    action = "Would update" if dry_run else "Updated"
     print(f"\n{action} {len(edits)} image pin(s) in {changed_files} file(s).")
     return 0
 

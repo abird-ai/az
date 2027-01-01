@@ -16,7 +16,7 @@ in
   pkgs.writeShellApplication {
     passthru = {
       inherit (resources) bash stagedPackage;
-      inherit support unit;
+      inherit imageQuery support unit;
     };
     name = "update";
     runtimeInputs = with pkgs; [
