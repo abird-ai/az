@@ -2035,12 +2035,14 @@ class PodmanComposeHelperTest(unittest.TestCase):
         status_file = self.state_dir / "return-code"
         self._write_executable(self.fake_bin / "podman-owner-images", f"#!{shutil.which('bash')}\n" +
                                '[[ ! -v CONTAINER_HOST && ! -v CONTAINERS_STORAGE_CONF && ! -v NOTIFY_SOCKET ]] || exit 77\n' +
+                               '[[ $NIX_PODMAN_PREPARE_SYSTEM == /test/active ]] || exit 78\n' +
                                f'printf "%s|%s|%s|%s\\n" "$PWD" "$HOME" "$XDG_RUNTIME_DIR" "$*" >>{self.podman_history_file}\n' +
                                f'exit "$(<{status_file})"\n')
         script = textwrap.dedent(f"""
             set -Eeuo pipefail
             plan={shlex.quote(str(plan))}
             owner_engine_path={shlex.quote(str(self.fake_bin))}
+            active_system=/test/active
             source lib/runtime/podman/image-helper.sh
             runtime_dir_for_uid() {{ printf '%s\n' {shlex.quote(str(self.runtime_dir))}; }}
             home_for_user() {{ printf '%s\n' {shlex.quote(str(self.work_dir))}; }}
@@ -2235,6 +2237,7 @@ class PodmanComposeHelperTest(unittest.TestCase):
                   "${{NIX_PODMAN_COMPOSE_RUNTIME_PREFLIGHT_METADATA:-}}" \
                   "${{NIX_PODMAN_COMPOSE_IMAGE_PULL_PREFLIGHT_POLICY:-}}" \
                   >>"$TEST_HELPER_CALLS"
+                [[ $NIX_PODMAN_PREPARE_SYSTEM == /test/active ]] || exit 78
                 if [ "$1" = image-pull ]; then
                   printf '%s\\n' deferred >"$NIX_PODMAN_COMPOSE_IMAGE_PULL_STATUS_FILE"
                 fi
@@ -2268,6 +2271,7 @@ class PodmanComposeHelperTest(unittest.TestCase):
                 textwrap.dedent(
                     f"""
                     plan={shlex.quote(str(plan))}
+                    active_system=/test/active
                     source lib/runtime/podman/image-helper.sh
                     runtime_dir_for_uid() {{
                       printf '%s\n' {shlex.quote(str(self.runtime_dir))}

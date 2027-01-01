@@ -12,10 +12,29 @@ from pathlib import Path
 
 EMPTY, MISSING = 10, 11
 DEFAULT_VARIANT = {"arm64": "v8", "amd64": "v1"}
+PODMAN, SKOPEO = "podman", "skopeo"
+
+
+def prepare_tools(system):
+    # Podman 6 interprets Podman 5's system graphroot/runroot as rootless too.
+    # Only the store tools follow the active generation, never the resolver.
+    deployment = system / "share/podman-compose"
+    tools = deployment / "image-tools"
+    if os.path.lexists(tools):
+        return tools / "podman", tools / "skopeo"
+
+    # Earlier generations installed Podman but not necessarily Skopeo.
+    binaries = system / "sw/bin"
+    podman, skopeo = binaries / "podman", binaries / "skopeo"
+    if os.path.lexists(podman):
+        return podman, skopeo if os.path.lexists(skopeo) else SKOPEO
+    if not binaries.is_dir() or deployment.exists():
+        sys.exit(f"active Podman engine unavailable in {system}")
+    return PODMAN, SKOPEO  # First installation.
 
 
 def matches(ref, platform):
-    inspect = ["podman", "image", "inspect", "--", ref]
+    inspect = [PODMAN, "image", "inspect", "--", ref]
     found = subprocess.run(inspect, capture_output=True, text=True)
     if found.returncode:
         return False
@@ -28,7 +47,7 @@ def matches(ref, platform):
     # Podman 5.8 inspect omits Variant. Read the selected ID's OCI config,
     # never a registry reference; ordinary os/arch requirements need no read.
     config = subprocess.check_output(
-        ["skopeo", "inspect", "--config", "containers-storage:@" + image["Id"]]
+        [SKOPEO, "inspect", "--config", "containers-storage:@" + image["Id"]]
     )
     actual = json.loads(config).get("variant") or DEFAULT_VARIANT.get(arch)
     return variant == [actual]
@@ -38,14 +57,14 @@ def cached(ref, platform, native):
     # Common case: one local inspect, no subprocess per container replica.
     if platform == native and matches(ref, platform):
         return True
-    status = subprocess.run(["podman", "image", "exists", "--", ref]).returncode
+    status = subprocess.run([PODMAN, "image", "exists", "--", ref]).returncode
     if status == 1:
         return False
     if status:
         sys.exit(f"cannot query owner image store for {ref} (status {status})")
     # Select the manifest instance locally. An architecture mismatch can be a
     # Podman warning rather than an error, so verify the selected ID as well.
-    select = ["podman", "pull", "--policy=never", f"--platform={platform}", "--", ref]
+    select = [PODMAN, "pull", "--policy=never", f"--platform={platform}", "--", ref]
     found = subprocess.run(select, capture_output=True, text=True)
     if not found.returncode and matches(found.stdout.strip(), platform):
         return True
@@ -110,7 +129,7 @@ def acquire(action, remote, item=""):
                 )
             flags = [] if platform == native else [f"--platform={platform}"]
             if subprocess.run(
-                ["podman", "pull", "--policy=missing", *flags, "--", *refs]
+                [PODMAN, "pull", "--policy=missing", *flags, "--", *refs]
             ).returncode:
                 return 1
     for ref, platform in targets:
@@ -326,6 +345,9 @@ def main(metadata, action, args):
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == "--prepare":
+        PODMAN, SKOPEO = prepare_tools(Path(sys.argv[2]))
+        del sys.argv[1:3]
     if sys.argv[1] in {"--ensure-native", "--verify-native"}:
         action = "ensure" if sys.argv[1] == "--ensure-native" else "probe"
         status = acquire(

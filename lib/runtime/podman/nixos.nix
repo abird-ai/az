@@ -2462,6 +2462,8 @@
     text = ''
       plan="''${NIX_PODMAN_COMPOSE_IMAGE_PULL_PLAN:-/run/current-system/share/podman-compose/image-pulls.json}"
       owner_engine_path="${projectTools.nativeImages}/bin:${projectTools.ownerPath}"
+      # Pin one generation across owners, probes and pulls, not the moving link.
+      active_system=$(readlink -e /run/current-system)
       source ${scripts.imageHelper}
       main "$@"
     '';
@@ -3799,6 +3801,7 @@ in {
         systemBuilderCommands = ''
           install -Dm0444 ${lib.escapeShellArg controlRegistryFile} "$out/share/podman-compose/control-registry.json"
           install -Dm0444 ${lib.escapeShellArg imagePullPlanFile} "$out/share/podman-compose/image-pulls.json"
+          ln -s ${projectTools.imageTools} "$out/share/podman-compose/image-tools"
         '';
         build = {
           podmanComposeControlRegistry = controlRegistryFile;

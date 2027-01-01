@@ -19,7 +19,12 @@
     case "$mode" in
       provider) set -- ${python}/bin/python ${script} "$metadata" "''${legacy}provider" ${pkgs.podman-compose}/bin/podman-compose "$@" ;;
       inventory) set -- ${python}/bin/python ${script} "$metadata" "''${legacy}inventory" ;;
-      images) set -- ${python}/bin/python ${script} "$metadata" "$@" ;;
+      images)
+        set -- "$metadata" "$@"
+        if [[ ''${NIX_PODMAN_COMPOSE_IMAGE_PULL_PREFLIGHT_POLICY-} == prepare ]]; then
+          set -- --prepare "''${NIX_PODMAN_PREPARE_SYSTEM:?}" "$@"
+        fi
+        set -- ${python}/bin/python ${script} "$@" ;;
       engine) set -- ${pkgs.podman}/bin/podman "$@" ;;
       *) echo 'expected provider, inventory, images or engine' >&2; exit 2 ;;
     esac
@@ -41,6 +46,11 @@
   '';
 in {
   inherit ownerPath project;
+  # Access an active store with its own containers/storage implementation.
+  imageTools = pkgs.linkFarm "podman-image-tools" {
+    podman = "${pkgs.podman}/bin/podman";
+    skopeo = "${pkgs.skopeo}/bin/skopeo";
+  };
   verifyNative = pkgs.writeShellScript "podman-verify-native-image" ''
     unset NOTIFY_SOCKET WATCHDOG_PID WATCHDOG_USEC
     export PATH=${ownerPath} NIX_PODMAN_NATIVE_PLATFORM=${nativePlatform}
@@ -54,6 +64,6 @@ in {
     exec 6>"$locks/rootless-lifecycle-v1.lock"
     ${pkgs.util-linux}/bin/flock -x -w 1 -E 75 6
     export NIX_PODMAN_NATIVE_PLATFORM=${nativePlatform}
-    exec ${pkgs.python3}/bin/python ${script} --ensure-native "$@"
+    exec ${pkgs.python3}/bin/python ${script} --prepare "''${NIX_PODMAN_PREPARE_SYSTEM:?}" --ensure-native "$@"
   '';
 }

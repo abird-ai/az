@@ -196,6 +196,14 @@ checkout, not AZ.
   share the selected host's scaling flags. Mutter 51 removed the
   `experimental-features` key. Omit it at the source without replacing consumer
   overrides or other greeter databases.
+- [Podman image preparation](../../lib/runtime/podman/compose-image-plan.py):
+  Compose and Quadlet use the candidate's plan and resolver, but access the
+  owner's store with the active generation's `share/podman-compose/image-tools`.
+  Older generations supply `sw/bin/podman`. Podman 6 treats Podman 5's common
+  `graphroot` and `runroot` as rootless settings too. Do not switch engines,
+  rewrite storage or migrate containers during prepare. Activation uses the
+  candidate tools and NixOS storage configuration. Check SQLite, pasta and
+  firewall readiness separately before a 5→6 cutover.
 - [Image inventory](../../lib/repo/update/README.md#input-owned-image-defaults)
   follows the evaluated deployment and its selected Compose manifest. The
   standard task reports AZ-owned defaults and edits consumer pins without a

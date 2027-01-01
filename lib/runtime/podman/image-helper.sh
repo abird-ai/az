@@ -117,6 +117,7 @@ pull_compose_entry() {
 		"ABIRD_IMAGE_ITEM=${image_item-}"
 		"NIX_PODMAN_COMPOSE_IMAGE_PULL_STATUS_FILE=$status_file"
 		"NIX_PODMAN_COMPOSE_IMAGE_PULL_PREFLIGHT_POLICY=prepare"
+		"NIX_PODMAN_PREPARE_SYSTEM=${active_system-}"
 	)
 	if [ -n "$preflight_metadata" ]; then
 		helper_env+=("NIX_PODMAN_COMPOSE_RUNTIME_PREFLIGHT_METADATA=$preflight_metadata")
@@ -176,6 +177,7 @@ pull_entry() {
 			cd -- "$home" || exit 1
 			run_as_owner "$owner" "$uid" "$runtime_dir" "$home" \
 				env -i HOME="$home" USER="$owner" LOGNAME="$owner" XDG_RUNTIME_DIR="$runtime_dir" \
+				NIX_PODMAN_PREPARE_SYSTEM="${active_system-}" \
 				ABIRD_IMAGE_ITEM="${image_item-}" PATH="${owner_engine_path:?missing owner engine path}" podman-owner-images "${images[@]}"
 		) || status="$?"
 		if [ "$status" -eq 75 ]; then
