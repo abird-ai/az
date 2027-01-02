@@ -210,6 +210,10 @@ checkout, not AZ.
   share the selected host's scaling flags. Mutter 51 removed the
   `experimental-features` key. Omit it at the source without replacing consumer
   overrides or other greeter databases.
+- [Pi Web](../../lib/services/pi-web/nixos.nix) resolves agent tools through
+  `/etc/profiles/per-user/<user>` and `/run/current-system/sw`. Profile updates
+  leave the unit unchanged. `ExecStart` still pins the server package so NixOS
+  restarts it when that package or the service configuration changes.
 - [Podman image preparation](../../lib/runtime/podman/compose-image-plan.py):
   Compose and Quadlet use the candidate's plan and resolver, but access the
   owner's store with the active generation's `share/podman-compose/image-tools`.

@@ -24,6 +24,10 @@
     defaultUser = "tester";
   });
   defaults = evaluate {};
+  changedProfiles = evaluate {
+    system.configurationRevision = "another-revision";
+    users.users.tester.packages = [pkgs.gitMinimal];
+  };
   explicit = evaluateWith (piWeb.nixos {}) {
     services.pi-web = {
       package = pkgs.hello;
@@ -65,8 +69,10 @@ in
   assert !(off.systemd.services ? pi-web);
   assert rejected missingTailnet;
   assert rejected badBind;
-  assert defaults.systemd.services.pi-web.path == defaults.users.users.tester.packages ++ [defaults.system.path];
+  assert defaults.systemd.services.pi-web.path == ["/etc/profiles/per-user/tester" "/run/current-system/sw"];
   assert !defaults.systemd.services.pi-web.enableDefaultPath;
+  assert defaults.systemd.services.pi-web.restartIfChanged;
+  assert defaults.systemd.units."pi-web.service".text == changedProfiles.systemd.units."pi-web.service".text;
     pkgs.runCommand "pi-web-module-test" {} ''
       touch "$out"
     ''

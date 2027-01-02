@@ -1012,7 +1012,13 @@ in
   };
   assert piWebSystem.config.systemd.services.pi-web.serviceConfig.User == "tester";
   assert plainPkgs.lib.hasInfix "--hostname 127.0.0.1 --port 30141" piWebSystem.config.systemd.services.pi-web.serviceConfig.ExecStart;
-  assert piWebSystem.config.systemd.services.pi-web.path == [plainPkgs.git piWebSystem.config.system.path];
+  assert piWebSystem.config.systemd.services.pi-web.environment.PATH
+  == builtins.concatStringsSep ":" [
+    "/etc/profiles/per-user/tester/bin"
+    "/run/current-system/sw/bin"
+    "/etc/profiles/per-user/tester/sbin"
+    "/run/current-system/sw/sbin"
+  ];
   assert builtins.attrNames servicesAb.services.postgresExtensions == ["mkRunner" "mkTimescalePolicy" "release"];
   assert builtins.attrNames servicesAb.services.postgresExtensions.release == ["mkRunner" "release"];
   assert builtins.attrNames servicesAb.services.stalwart == ["mkApplyScript" "mkDataStoreConfig" "mkUserdataProvisioning"];
