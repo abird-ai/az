@@ -256,6 +256,15 @@
       }
     ];
   };
+  lxcWithGetty = runtimeLxcProfileSystem.extendModules {
+    modules = [
+      (
+        if runtimeLxcProfileSystem.options.services.getty ? enable
+        then {services.getty.enable = true;}
+        else {console.enable = true;}
+      )
+    ];
+  };
   runtimeVmProfileSystem = runtimeEvalConfig {
     system = plainPkgs.stdenv.hostPlatform.system;
     pkgs = plainPkgs;
@@ -823,6 +832,8 @@ in
   assert incusImageProbe.machineProfile.name == "probe-profile";
   assert incusImageProbe.modules == ["probe-module"];
   assert runtimeLxcProfileSystem.config.boot.isContainer;
+  assert !(runtimeLxcProfileSystem.config.systemd.services.console-getty.enable or false);
+  assert lxcWithGetty.config.systemd.services.console-getty.enable;
   assert runtimeLxcProfileSystem.config.systemd.services.nixos-lxc-boot-system-links.wantedBy == ["sysinit.target"];
   assert runtimeLxcProfileSystem.config.systemd.network.networks."10-eth0".DHCP == "yes";
   assert runtimeVmProfileSystem.config.virtualisation.incus.agent.enable;

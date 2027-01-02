@@ -195,6 +195,10 @@ checkout, not AZ.
   [Input names](../../lib/repo/input-sets.nix) come from the default set;
   consumer flakes own alternate sources and `follows`. Root exports stay on root
   inputs.
+- [Incus LXC](../../lib/runtime/incus/profiles/lxc.nix): Getty follows
+  `console.enable` by default across the 26.11 option split. Headless guests
+  need no host virtual terminal. Where available, `services.getty.enable`
+  explicitly overrides this default; VM and physical profiles are unchanged.
 - [Mutter scaling](../../lib/system/desktop/mutter-scaling.nix): GNOME and GDM
   share the selected host's scaling flags. Mutter 51 removed the
   `experimental-features` key. Omit it at the source without replacing consumer

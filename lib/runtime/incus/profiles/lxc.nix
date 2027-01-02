@@ -3,6 +3,7 @@
   lib,
   pkgs,
   modulesPath,
+  options,
   ...
 }: {
   imports = [
@@ -15,6 +16,12 @@
     isContainer = true;
     specialFileSystems = lib.mkForce {};
     enableContainers = false;
+  };
+
+  # NixOS 26.11 decoupled getty from console.enable. In headless LXC,
+  # systemd can resolve /dev/console to a host VT absent from the guest.
+  services.getty = lib.optionalAttrs (options.services.getty ? enable) {
+    enable = lib.mkDefault config.console.enable;
   };
 
   systemd.services = {
