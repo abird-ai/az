@@ -2630,6 +2630,26 @@
     builtins.filter
     (user: builtins.any (service: service.backend == "compose" && service.systemdUser == user) resolvedServices)
     rootlessStackUsersWithConfig;
+  # User-manager shutdown stops transient conmon and pause scopes alongside
+  # our units. Drain first, while the manager can still service Podman. One
+  # transaction preserves systemd's reverse ordering, including manual starts.
+  userManagerDrain = user: let
+    uid = userUidString user;
+    units =
+      map (service: "${service.systemdServiceName}.service")
+      (builtins.filter (service: service.systemdUser == user) resolvedServices);
+  in {
+    name = "user@${uid}.service";
+    value = {
+      overrideStrategy = "asDropin";
+      text = ''
+        [Service]
+        X-RestartIfChanged=false
+        ExecStop=${pkgs.coreutils}/bin/env XDG_RUNTIME_DIR=/run/user/%i ${pkgs.systemd}/bin/systemctl --user stop -- ${lib.escapeShellArgs units}
+        TimeoutStopSec=5min
+      '';
+    };
+  };
   rootlessStackUserNeedsNetworkOnline = user:
     builtins.any (
       service:
@@ -2644,20 +2664,31 @@
   runtimePreflightMetadataPathForUser = user: "/etc/podman-compose/runtime-preflight/${serviceNameUserKey user}.json";
   managedTargetNameForUser = user: "${serviceNameUserKey user}-managed";
   managedTargetUnits = map (user: "${managedTargetNameForUser user}.target") stackUsers;
-  # ConditionUser filters a job after dependency expansion. Install the root
-  # edge in the owning manager only, both at login and on daemon-reload.
+  # ConditionUser filters jobs after dependency expansion. Install edges only
+  # in the owning manager, both at login and on daemon-reload.
   autoStartUsers = builtins.filter (user: autoStartServicesForUser user != []) stackUsers;
-  ownerGenerator = pkgs.writeShellScript "podman-compose-managed" ''
-    set -eu
-    case "$UID" in
-      ${lib.concatMapStringsSep "\n" (user: ''
-        ${userUidString user}) target=${lib.escapeShellArg "${managedTargetNameForUser user}.target"} ;;
+  ownerGraph = pkgs.runCommand "podman-compose-owner-graph" {} ''
+    ${lib.concatMapStringsSep "\n" (user: let
+        target = "${managedTargetNameForUser user}.target";
+      in ''
+        mkdir -p "$out/${userUidString user}/default.target.wants"
+        ln -s ${lib.escapeShellArg "/etc/systemd/user/${target}"} "$out/${userUidString user}/default.target.wants/"
       '')
       autoStartUsers}
-      *) exit 0 ;;
-    esac
-    ${pkgs.coreutils}/bin/mkdir -p "$1/default.target.wants"
-    ${pkgs.coreutils}/bin/ln -s "/etc/systemd/user/$target" "$1/default.target.wants/$target"
+    # RequiredBy pulls containers in at startup but cannot propagate a
+    # spontaneous exit. Bind the public unit to the compiler's exact units.
+    ${lib.concatMapStringsSep "\n" (service: ''
+      dir="$out/${userUidString service.systemdUser}/"${lib.escapeShellArg "${service.systemdServiceName}.service.d"}
+      mkdir -p "$dir"
+      ${pkgs.jq}/bin/jq -r '"[Unit]", (.units[] | select(.kind == "container") | "BindsTo=\(.unit)")' \
+        ${service.nativeBundle}/report.json > "$dir/50-podman-containers.conf"
+    '') (builtins.filter (service: service.backend == "quadlet") resolvedServices)}
+  '';
+  ownerGenerator = pkgs.writeShellScript "podman-compose-managed" ''
+    set -eu
+    graph=${ownerGraph}/$UID
+    [ -d "$graph" ] || exit 0
+    ${pkgs.coreutils}/bin/cp -R --no-preserve=mode "$graph/." "$1/"
   '';
   quadletGeneratorCheck =
     if nativeQuadletUsers == []
@@ -3861,6 +3892,7 @@ in {
         rootlessStackUsers);
 
       systemd = {
+        units = lib.listToAttrs (map userManagerDrain rootlessStackUsersWithConfig);
         tmpfiles.rules = lib.concatLists (
           lib.mapAttrsToList
           (_: stack: [
@@ -3870,7 +3902,7 @@ in {
         );
 
         user = {
-          generators.podman-compose-managed = lib.mkIf (autoStartUsers != []) ownerGenerator;
+          generators.podman-compose-managed = lib.mkIf (autoStartUsers != [] || nativeQuadletUsers != []) ownerGenerator;
           services = lib.listToAttrs (
             (map
               (s: {

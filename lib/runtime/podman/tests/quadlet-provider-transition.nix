@@ -83,7 +83,10 @@ in {
       timeoutReadySeconds = 60;
 
       instances = {
-        provider.source.services.provider = mkService "mixed-provider";
+        provider = {
+          source.services.provider = mkService "mixed-provider";
+          preStop = ["-systemctl --user is-active --quiet default.target && touch /home/tester/drained"];
+        };
         broken = {
           backend = "quadlet";
           autoStart = false;
@@ -184,6 +187,28 @@ in {
 
     wait_active(root, provider, provider_ready, consumer, consumer_ready)
 
+    with subtest("shutdown drains Compose while the owner's runtime is still active"):
+        machine.shutdown()
+        machine.start()
+        machine.wait_for_unit("user@${toString uid}.service")
+        wait_active(root, provider, provider_ready, consumer, consumer_ready)
+        machine.succeed("test -f /home/tester/drained")
+
+    with subtest("recreate an interrupted project with an exited app requiring a database"):
+        image = machine.succeed(f"{podman} inspect mixed-provider | jq -r '.[0].Image'").strip()
+        machine.succeed(f"{ctl} stop {consumer}")
+        run = (f"{podman} run --network=none --label com.docker.compose.project=consumer "
+               "--label com.docker.compose.project.working_dir=/srv/mixed/consumer")
+        machine.succeed(f"{run} -d --name stale-db {image}")
+        machine.fail(f"{run} --name stale-app --requires=stale-db {image} /bin/false")
+        machine.succeed(f"{podman} inspect stale-app | jq -e '.[0].State.ExitCode == 1'")
+        machine.succeed(f"{podman} stop --time 1 stale-db")
+        machine.succeed(f"{ctl} start {consumer_ready}")
+        wait_active(consumer, consumer_ready)
+        for name in ("stale-db", "stale-app"):
+            machine.fail(f"{podman} container exists {name}")
+        machine.succeed(f"{podman} container exists {consumer_container}")
+
     with subtest("a late deployment login never pulls another UID's graph"):
         machine.succeed("systemctl start user@1236.service")
         foreign = "systemctl --user -M deployer@"
@@ -205,10 +230,12 @@ in {
         machine.fail(f"test -e {broken_config}.tmp")
         machine.succeed(f"{ctl} reset-failed {broken} {broken_stage}")
 
-    with subtest("failed native health readiness leaves the graph restartable"):
+    with subtest("an unhealthy container exit unwinds its project without a manual stop"):
         machine.fail(f"{ctl} start {partial_ready}")
-        machine.succeed(f"{ctl} is-active --quiet {partial}")
-        machine.succeed(f"{ctl} stop {partial}")
+        machine.wait_until_succeeds(
+            f'test "$({ctl} show --property=ActiveState --value {partial})" = inactive',
+            timeout=30,
+        )
         machine.wait_until_succeeds(
             f"! {ctl} is-active --quiet {partial_good}",
             timeout=30,
@@ -221,6 +248,7 @@ in {
             f"! {ctl} is-active --quiet {partial_network}",
             timeout=30,
         )
+        assert show(partial_bad, "Result") == "exit-code"
         machine.fail(f"test -e {partial_config}")
         machine.fail(f"test -e {partial_config}.tmp")
         machine.fail(f"{podman} container inspect mixed-partial-good")
@@ -284,6 +312,7 @@ in {
         assert show(private_network, "UnitFileState") == "generated"
         assert show(consumer_stage, "ActiveState") == "active"
         assert private_container in show(consumer, "Requires").split()
+        assert private_container in show(consumer, "BindsTo").split()
         assert "podman-runtime-preflight-tester.service" not in show(
             consumer, "Requires"
         ).split()

@@ -45,6 +45,8 @@ init_vars() {
 	compose_provider_timeout_seconds="${NIX_PODMAN_COMPOSE_PROVIDER_TIMEOUT_SECONDS:-}"
 	bootstrap_timeout_seconds=300
 	compose_up_no_progress_seconds="${NIX_PODMAN_COMPOSE_UP_NO_PROGRESS_SECONDS:-60}"
+	# A failed cleanup with only stopped, project-owned containers is local.
+	compose_cleanup_stopped_status=3
 	compose_start_stuck_exit_status=75
 	compose_start_project_dns_reloadable_exit_status=77
 	compose_dns_indeterminate_exit_status=79
@@ -306,10 +308,8 @@ unlock_lifecycle_shared() {
 }
 
 close_lifecycle_fds_for_child() {
-	exec 6>&- 2>/dev/null || true
-	exec 7>&- 2>/dev/null || true
-	exec 8>&- 2>/dev/null || true
-	exec 9>&- 2>/dev/null || true
+	# exec redirections persist: close only the lock FDs, never stderr.
+	exec 6>&- 7>&- 8>&- 9>&-
 }
 
 flock_timeout() {
@@ -1575,7 +1575,7 @@ compose_command_supervised() {
 	done
 
 	wait "$compose_pid" || status="$?"
-	exec {compose_output_fd}<&- 2>/dev/null || true
+	exec {compose_output_fd}<&-
 	clear_active_supervised_compose
 
 	if [ "$timeout_seen" -eq 1 ]; then
@@ -1723,7 +1723,7 @@ compose_up_supervised() {
 	done
 
 	wait "$compose_up_pid" || status="$?"
-	exec {compose_output_fd}<&- 2>/dev/null || true
+	exec {compose_output_fd}<&-
 	clear_active_supervised_compose
 
 	if [ "$fatal_seen" -eq 1 ]; then
@@ -1763,7 +1763,7 @@ compose_project_container_ids() {
 		cd /
 		podman_no_notify_timeout "$compose_monitor_timeout_seconds" ps -a \
 			--filter "label=com.docker.compose.project.working_dir=${project_dir:-$working_dir}" "${project_label_filter[@]}" \
-			--format '{{.ID}}'
+			--no-trunc --format '{{.ID}}'
 	)
 }
 
@@ -1856,26 +1856,24 @@ running_container_pid_missing() {
 }
 
 compose_running_container_pids_missing() {
-	local container found_stale=1
-
+	local container container_ids
+	if ! container_ids="$(compose_project_container_ids)"; then
+		printf 'cannot query podman containers for %s\n' "$podman_compose_service_name" >&2
+		return 2
+	fi
 	while IFS= read -r container; do
 		[ -n "$container" ] || continue
-		if running_container_pid_missing "$container"; then
-			found_stale=0
-		fi
-	done < <(compose_project_container_ids)
-
-	return "$found_stale"
+		running_container_pid_missing "$container" && return 0
+	done <<<"$container_ids"
+	return 1
 }
 
 compose_project_has_failed_containers() {
 	local state_json failing_states
 
 	[ "$long_running" = "true" ] || return 1
-	if ! state_json="$(compose_state_json 2>/dev/null)"; then
-		return 1
-	fi
-	failing_states="$(printf '%s' "$state_json" | failing_states_report)"
+	state_json="$(compose_state_json)" || return 2
+	failing_states="$(failing_states_report <<<"$state_json")" || return 2
 	[ -n "$failing_states" ] || return 1
 
 	printf '%s\n' "podman compose project has non-running containers before start; forcing recreate for ${podman_compose_service_name}" >&2
@@ -2100,17 +2098,39 @@ remove_anonymous_volume_target() {
 	return 1
 }
 
+# Only the label-selected IDs are ours. Dependencies determine order, never
+# membership: --depend could recursively delete a different owner's workload.
+container_removal_order() {
+	local graph
+	graph="$(podman_no_notify_timeout "$compose_monitor_timeout_seconds" inspect --type container \
+		--format '{{.Id}} {{join .Dependencies " "}}' "$@")" || return 1
+	awk '
+		FILENAME != "-" { owned[$1] = 1; print $1, $1; next }
+		$1 in owned { for (i = 2; i <= NF; i++) if ($i in owned) print $1, $i }
+	' <(printf '%s\n' "$@") - <<<"$graph" | tsort
+}
+
 remove_container_targets_and_anonymous_volumes() {
-	local container volume failed=0 anonymous_volumes=()
-	local -a containers=("$@")
+	local container volume order failed=0 anonymous_volumes=()
+	local -a containers=("$@") pending=()
 
 	[ "${#containers[@]}" -gt 0 ] || return 0
+	if [ "$#" -gt 1 ] && order="$(container_removal_order "$@")"; then
+		mapfile -t containers <<<"$order"
+	fi
 	while IFS= read -r volume; do
 		[ -n "$volume" ] || continue
 		anonymous_volumes+=("$volume")
 	done < <(anonymous_volume_names_for_containers "${containers[@]}")
-	for container in "${containers[@]}"; do
-		remove_container_target "$container" || failed=1
+	# Stale records may not be inspectable. Retry only while the original
+	# set shrinks; a persistent engine refusal must not cause a busy loop.
+	while [ "${#containers[@]}" -gt 0 ]; do
+		pending=()
+		for container in "${containers[@]}"; do
+			remove_container_target "$container" || pending+=("$container")
+		done
+		[ "${#pending[@]}" -lt "${#containers[@]}" ] || return 1
+		containers=("${pending[@]}")
 	done
 	for volume in "${anonymous_volumes[@]}"; do
 		remove_anonymous_volume_target "$volume" || failed=1
@@ -2153,6 +2173,8 @@ rollback_failed_compose_start() {
 			install -d -m 0750 "${failed_start_cleanup_complete_path%/*}"
 			: >"$failed_start_cleanup_complete_path"
 		fi
+		rollback_rootless_mutation_clean
+	elif [ "$?" -eq "$compose_cleanup_stopped_status" ]; then
 		rollback_rootless_mutation_clean
 	else
 		leave_rootless_runtime_dirty "failed Compose start status ${original_status}; rollback postcondition was indeterminate"
@@ -2237,8 +2259,11 @@ finish_stop_mutation() {
 		*) return 1 ;;
 		esac
 		return 0
+	elif [ "$?" -eq "$compose_cleanup_stopped_status" ]; then
+		rollback_rootless_mutation_clean
+	else
+		leave_rootless_runtime_dirty "$reason"
 	fi
-	leave_rootless_runtime_dirty "$reason"
 	return 1
 }
 
@@ -2400,18 +2425,16 @@ post_stop_should_cleanup_failed_start() {
 }
 
 compose_start_plan() {
-	local force_recreate=0 mode=normal
-	if compose_running_container_pids_missing; then
-		force_recreate=1
-	fi
-	if compose_project_has_failed_containers; then
-		force_recreate=1
-	fi
-	if [ "$force_recreate" -eq 1 ] || should_force_recreate; then
-		force_recreate=1
-		mode=force
-	fi
-	printf '%s\t%s\n' "$mode" "$force_recreate"
+	local check
+	for check in compose_running_container_pids_missing compose_project_has_failed_containers should_force_recreate; do
+		if "$check"; then
+			printf '%s\n' force
+			return 0
+		else
+			[ "$?" -eq 1 ] || return 2
+		fi
+	done
+	printf '%s\n' normal
 }
 
 validate_compose_provider_inventory() {
@@ -2436,7 +2459,7 @@ admit_compose_start() {
 }
 
 compose_start_transaction() {
-	local requested_mode mode force_recreate status=0
+	local requested_mode mode status=0
 	requested_mode="${1:-auto}"
 	if [ "${#compose_file_args[@]}" -gt 0 ]; then
 		load_compose_inventory || return 1
@@ -2448,12 +2471,14 @@ compose_start_transaction() {
 	if [ "$status" -eq 0 ]; then
 		case "$requested_mode" in
 		auto)
-			IFS=$'\t' read -r mode force_recreate < <(compose_start_plan)
+			if ! mode="$(compose_start_plan)"; then
+				# No provider call yet. An inventory error must not trigger teardown.
+				rollback_rootless_mutation_clean
+				return 1
+			fi
 			;;
 		normal | force)
 			mode="$requested_mode"
-			force_recreate=0
-			[ "$mode" = force ] && force_recreate=1
 			;;
 		*)
 			printf '%s\n' "unsupported podman compose start mode: $requested_mode" >&2
@@ -2468,7 +2493,8 @@ compose_start_transaction() {
 		validate_compose_provider_inventory || status="$?"
 	fi
 	if [ "$status" -eq 0 ]; then
-		compose_start_force_recreate="$force_recreate"
+		compose_start_force_recreate=0
+		[ "$mode" != force ] || compose_start_force_recreate=1
 		commit_rootless_mutation
 		return 0
 	fi
@@ -2988,7 +3014,6 @@ load_runtime_preflight_service_entry() {
 	load_project_context
 	working_dir="$(jq -r '.workingDir' "$metadata_file")"
 	adoption_stamp="$(jq -r '.adoptionStamp // ""' "$metadata_file")"
-	long_running="$(jq -r 'if has("longRunning") then .longRunning else true end' "$metadata_file")"
 	generated_dir="$working_dir/.podman-compose"
 	state_path="$generated_dir/state.json"
 	start_in_progress_path="$generated_dir/start-in-progress"
@@ -3005,37 +3030,13 @@ load_runtime_preflight_service_entry() {
 }
 
 runtime_preflight_project_recreate_status() {
-	local container container_ids state_json failing_states recreate=1
-
 	if [ "$backend" = quadlet ]; then
 		quadlet_runtime_preflight_recreate_status
 		return
 	fi
-
-	if ! container_ids="$(compose_project_container_ids)"; then
-		printf '%s\n' "cannot query podman containers during runtime preflight for ${podman_compose_service_name}" >&2
-		return 2
-	fi
-	while IFS= read -r container; do
-		[ -n "$container" ] || continue
-		if running_container_pid_missing "$container"; then
-			recreate=0
-		fi
-	done <<<"$container_ids"
-
-	if ! state_json="$(compose_state_json)"; then
-		printf '%s\n' "cannot query podman project state during runtime preflight for ${podman_compose_service_name}" >&2
-		return 2
-	fi
-	if [ "$long_running" = "true" ]; then
-		failing_states="$(printf '%s' "$state_json" | failing_states_report)"
-		if [ -n "$failing_states" ]; then
-			printf '%s\n' "podman compose project has non-running containers during runtime preflight for ${podman_compose_service_name}" >&2
-			printf '%s\n' "$failing_states" >&2
-			recreate=0
-		fi
-	fi
-	return "$recreate"
+	# An exited process, even after SIGTERM, is not a broken runtime.
+	# Its own locked start decides whether to recreate the project.
+	compose_running_container_pids_missing
 }
 
 runtime_preflight_project_cleanup_complete() {
@@ -3053,6 +3054,14 @@ runtime_preflight_project_cleanup_complete() {
 	if [ -n "$container_ids" ]; then
 		printf '%s\n' "podman project containers remain after runtime preflight cleanup for ${podman_compose_service_name}:" >&2
 		printf '%s\n' "$container_ids" >&2
+		# Never waive the service's cleanup failure. Only release siblings if
+		# the same label-scoped inventory is provably stopped, not unknown.
+		if compose_state_json | jq -e --arg ids "$container_ids" '
+			(map(.Id // .ID) | sort) == ($ids | split("\n") | sort)
+			and all(.[]; .State == "exited")
+		' >/dev/null; then
+			return "$compose_cleanup_stopped_status"
+		fi
 		return 1
 	fi
 	if ! normal_names="$(podman_no_notify container list --all --format '{{.Names}}')"; then
@@ -3119,6 +3128,8 @@ runtime_preflight_reconcile_projects() {
 					printf '%s\n' "podman runtime preflight cleanup reported transient errors but reached a clean project state for ${podman_compose_service_name}"
 				fi
 				runtime_preflight_repaired=1
+			elif [ "$?" -eq "$compose_cleanup_stopped_status" ]; then
+				printf 'deferring stopped project to its own start: %s\n' "$podman_compose_service_name" >&2
 			else
 				failed=1
 			fi

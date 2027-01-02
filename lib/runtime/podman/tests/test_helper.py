@@ -910,6 +910,38 @@ class PodmanComposeHelperTest(unittest.TestCase):
         self.assertFalse((self.runtime_dir / "podman-compose/runtime-preflight-required").exists())
         self.assertTrue((self.runtime_dir / "podman-compose/runtime-preflight.stamp").exists())
 
+    def test_exit_after_shutdown_is_reconciled_at_project_start_only(self):
+        metadata = self.write_service_metadata("service.json", expectedComposeServices=["web"])
+        preflight = self.write_runtime_preflight_metadata(metadata)
+        result = self.run_helper(
+            """
+            cmd_runtime_preflight
+            compose_start_plan
+            """,
+            NIX_PODMAN_COMPOSE_RUNTIME_PREFLIGHT_METADATA=str(preflight),
+            NIX_PODMAN_COMPOSE_SERVICE_NAME="podman-runtime-preflight-tester",
+            XDG_RUNTIME_DIR=str(self.runtime_dir),
+            TEST_PODMAN_PS_IDS="web",
+            TEST_PODMAN_INSPECT_STATE_JSON='{"Running":false}',
+            TEST_PODMAN_COMPOSE_PS_JSON='[{"Id":"web","State":"exited","ExitCode":143}]',
+        )
+        self.assertEqual("force", result.stdout.strip())
+        self.assertNotIn("rm -f", self.podman_history_file.read_text())
+
+    def test_stopped_residue_fails_its_service_but_not_other_projects(self):
+        result = self.run_helper(
+            """
+            begin_rootless_mutation stop
+            if finish_stop_mutation delete uncertain; then exit 42; fi
+            test ! -e "$rootless_runtime_dirty_path"
+            test ! -e "$rootless_mutation_marker_path"
+            test "$podman_rootless_lifecycle_lock_depth" = 0
+            """,
+            TEST_PODMAN_PS_IDS="db",
+            TEST_PODMAN_COMPOSE_PS_JSON='[{"Id":"db","State":"exited","ExitCode":0}]',
+        )
+        self.assertIn("project containers remain", result.stderr)
+
     def test_runtime_preflight_rejects_residual_container_after_cleanup_error(self):
         service_metadata = self.write_service_metadata(
             "runtime-preflight-service.json",
@@ -1048,7 +1080,7 @@ class PodmanComposeHelperTest(unittest.TestCase):
         )
 
         self.assertNotEqual(0, result.returncode)
-        self.assertIn("cannot query podman containers during runtime preflight", result.stderr)
+        self.assertIn("cannot query podman containers for test-compose", result.stderr)
         self.assertTrue((self.runtime_dir / "podman-compose/runtime-preflight-required").exists())
         self.assertFalse((self.runtime_dir / "podman-compose/runtime-preflight.stamp").exists())
 
@@ -2677,7 +2709,7 @@ class PodmanComposeHelperTest(unittest.TestCase):
             [
                 "ps -a --filter label=com.docker.compose.project.working_dir="
                 + str(self.compose_dir)
-                + " --format {{.ID}}",
+                + " --no-trunc --format {{.ID}}",
                 "compose down",
             ],
             self.podman_history_file.read_text(encoding="utf-8").splitlines(),
@@ -3995,7 +4027,7 @@ class PodmanComposeHelperTest(unittest.TestCase):
         )
 
         history = self.podman_history_file.read_text(encoding="utf-8").splitlines()
-        self.assertIn("ps -a --filter label=com.docker.compose.project.working_dir=" + str(self.compose_dir) + " --format {{.ID}}", history)
+        self.assertIn("ps -a --filter label=com.docker.compose.project.working_dir=" + str(self.compose_dir) + " --no-trunc --format {{.ID}}", history)
         self.assertIn("rm -f -v abc123", history)
         self.assertNotIn("rm -f -v compose_web_1", history)
         self.assertNotIn("rm -f -v compose_worker_1", history)
@@ -4166,6 +4198,33 @@ class PodmanComposeHelperTest(unittest.TestCase):
             (self.runtime_dir / "podman-compose/rootless-mutations/test-compose").exists()
         )
 
+    def test_cleanup_orders_owned_dependents_before_prerequisites(self):
+        result = self.run_helper(
+            """
+            compose_project_container_ids() { printf '%s\\n' db app worker; }
+            podman_no_notify_timeout() { printf '%s\\n' 'db foreign' 'app worker db' 'worker db'; }
+            remove_container_target() { echo "remove $1"; }
+            remove_compose_project_containers
+            """,
+        )
+        self.assertEqual(["remove app", "remove worker", "remove db"], result.stdout.splitlines()[1:])
+
+    def test_cleanup_without_graph_stops_retrying_when_no_progress(self):
+        result = self.run_helper(
+            """
+            compose_project_container_ids() { printf '%s\\n' db web; }
+            podman_no_notify_timeout() { return 125; }
+            remove_container_target() {
+              echo "attempt $1" >&2
+              [ "$1" = web ]
+            }
+            remove_compose_project_containers
+            """,
+            check=False, timeout=5,
+        )
+        self.assertEqual(1, result.returncode)
+        self.assertEqual(["attempt db", "attempt web", "attempt db"], result.stderr.splitlines())
+
     def test_remove_compose_project_containers_removes_anonymous_volumes(self):
         anonymous_volume = "a" * 64
 
@@ -4291,7 +4350,7 @@ class PodmanComposeHelperTest(unittest.TestCase):
         self.assertIn(
             "ps -a --filter label=com.docker.compose.project.working_dir="
             + str(self.compose_dir)
-            + " --format {{.ID}}",
+            + " --no-trunc --format {{.ID}}",
             history,
         )
 
@@ -4327,11 +4386,11 @@ class PodmanComposeHelperTest(unittest.TestCase):
             [
                 "ps -a --filter label=com.docker.compose.project.working_dir="
                 + str(self.compose_dir)
-                + " --format {{.ID}}",
+                + " --no-trunc --format {{.ID}}",
                 "compose down",
                 "ps -a --filter label=com.docker.compose.project.working_dir="
                 + str(self.compose_dir)
-                + " --format {{.ID}}",
+                + " --no-trunc --format {{.ID}}",
             ],
             self.podman_history_file.read_text(encoding="utf-8").splitlines(),
         )
@@ -4463,7 +4522,7 @@ class PodmanComposeHelperTest(unittest.TestCase):
             [
                 "ps -a --filter label=com.docker.compose.project.working_dir="
                 + str(self.compose_dir)
-                + " --format {{.ID}}",
+                + " --no-trunc --format {{.ID}}",
                 "compose down",
             ],
             history,
@@ -4539,7 +4598,7 @@ class PodmanComposeHelperTest(unittest.TestCase):
 
         history = self.podman_history_file.read_text(encoding="utf-8").splitlines()
         self.assertIn(
-            "ps -a --filter label=com.docker.compose.project.working_dir=" + str(self.compose_dir) + " --format {{.ID}}",
+            "ps -a --filter label=com.docker.compose.project.working_dir=" + str(self.compose_dir) + " --no-trunc --format {{.ID}}",
             history,
         )
         self.assertIn("inspect --format {{json .State}} stale123", history)
