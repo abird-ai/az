@@ -207,6 +207,16 @@ checkout, not AZ.
   rewrite storage or migrate containers during prepare. Activation uses the
   candidate tools and NixOS storage configuration. Check SQLite, pasta and
   firewall readiness separately before a 5→6 cutover.
+- [Rootless Podman lifecycle](../../lib/runtime/podman/nixos.nix): the owner's
+  `user@` stop hook drains the declared units before the manager tears down its
+  transient scopes. Shared preflight repairs stale runtime PIDs; an application
+  exit is handled under that project's start lock. [Cleanup](../../lib/runtime/podman/compose-helper.sh)
+  orders only label-owned IDs by engine dependencies. Proven stopped leftovers
+  fail the project; unknown state still blocks shared mutations. [Health](../../lib/runtime/podman/composectl.sh)
+  samples inventory before bounded probes, never starts readiness targets and
+  leaves startup retries to the verifier units. The owner generator binds each
+  public Quadlet service to its compiled containers so a private exit unwinds
+  the public graph, even without an explicit systemd stop job.
 - [Image inventory](../../lib/repo/update/README.md#input-owned-image-defaults)
   follows the evaluated deployment and its selected Compose manifest. The
   standard task reports AZ-owned defaults and edits consumer pins without a

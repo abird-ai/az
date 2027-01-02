@@ -398,7 +398,7 @@ resolve_compose_expectations() {
 }
 
 expected_compose_runtime() {
-	local bus_path encoded entries entry excluded_units home owner probe_pid runtime_dir service_name state_json uid
+	local bus_path encoded entries entry excluded_units home owner probe_pid report runtime_dir service_name state_json uid
 	local -a probe_pids=() verify_command=()
 	owner="$1"
 	shift
@@ -437,7 +437,7 @@ expected_compose_runtime() {
 		return 1
 	fi
 
-	jq -r --slurpfile project_documents <(printf '%s\n' "$entries") '
+	report="$(jq -r --slurpfile project_documents <(printf '%s\n' "$entries") '
 		def compose_service:
 			.Labels["io.podman.compose.service"]
 			// .Labels["com.docker.compose.service"]
@@ -479,8 +479,16 @@ expected_compose_runtime() {
 			"starting service=\($project.serviceName) \($expectation.field)=\($expectation.name)"
 		  else empty
 		  end
-	' <<<"$state_json"
+	' <<<"$state_json")" || return 1
+	# A failed inventory already answers the health question. In particular,
+	# do not wait for the origin of a missing container to become reachable.
+	if [ -n "$report" ]; then
+		printf '%s\n' "$report"
+		return 0
+	fi
 
+	# The verify unit owns startup retries. Bound this parallel sample even
+	# for custom commands and older generated probes with their own deadlines.
 	while IFS= read -r encoded; do
 		[ -n "$encoded" ] || continue
 		entry="$(base64 -d <<<"$encoded")"
@@ -489,7 +497,7 @@ expected_compose_runtime() {
 		mapfile -t verify_command < <(jq -r '.verifyCommand[]' <<<"$entry")
 		(
 			if ! run_as_owner "$owner" "$uid" "$runtime_dir" "$bus_path" \
-				env HOME="$home" "${verify_command[@]}" >/dev/null 2>&1; then
+				env HOME="$home" timeout -k 1s 5s "${verify_command[@]}" >/dev/null 2>&1; then
 				printf '%s\n' "probe-failed service=$service_name"
 			fi
 		) &
@@ -527,8 +535,8 @@ expected_quadlet_runtime() {
 				env HOME="$home" systemctl --user is-active --quiet "$unit"; then
 				printf '%s\n' "inactive-unit service=$service_name unit=$unit"
 			elif ! run_as_owner "$owner" "$uid" "$runtime_dir" "$bus_path" \
-				env HOME="$home" systemctl --user start "$ready_unit" >/dev/null 2>&1; then
-				printf '%s\n' "probe-failed service=$service_name"
+				env HOME="$home" systemctl --user is-active --quiet "$ready_unit"; then
+				printf '%s\n' "inactive-unit service=$service_name unit=$ready_unit"
 			elif ! runtime_units="$(quadlet_runtime_units "$owner" "$uid" "$runtime_dir" "$bus_path" "$home" "$service_name" "$unit")"; then
 				printf '%s\n' "graph-query-failed service=$service_name"
 			else

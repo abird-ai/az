@@ -826,7 +826,7 @@ class PodmanComposeCtlTest(unittest.TestCase):
                       shift 4
                       case "$*" in
                         *' is-active --quiet native.service') return 0 ;;
-                        *' start native-ready.target') return 0 ;;
+                        *' is-active --quiet native-ready.target') return 0 ;;
                         *' list-dependencies '*)
                           printf '%s\n' \
                             native-stage.service \
@@ -975,6 +975,7 @@ class PodmanComposeCtlTest(unittest.TestCase):
                             "uid": str(os.getuid()),
                             "serviceName": "stack",
                             "workingDir": "/srv/stack",
+                            "verifyCommand": ["must-not-run"],
                             "expectedComposeServices": [
                                 "healthy",
                                 "starting",
@@ -1032,7 +1033,12 @@ class PodmanComposeCtlTest(unittest.TestCase):
                     source "$2"
                     require_runtime_dir() { :; }
                     getent() { printf '%s\n' 'test:x:1:1::/:/bin/sh'; }
-                    run_as_owner() { printf '%s\n' "$TEST_CONTAINERS_JSON"; }
+                    run_as_owner() {
+                      case "$*" in
+                        *' podman ps -a --format json') printf '%s\n' "$TEST_CONTAINERS_JSON" ;;
+                        *) return 64 ;;
+                      esac
+                    }
                     main expected-runtime "$3"
                     """,
                     "podman-composectl-test",

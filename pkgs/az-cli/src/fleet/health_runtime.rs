@@ -1304,6 +1304,9 @@ fi
 const HEALTH_COLLECTOR: &str = r#"base64_bin=/run/current-system/sw/bin/base64
 control=/run/current-system/sw/bin/podman-composectl
 registry=/run/current-system/share/podman-compose/control-registry.json
+# Older control packages can wait for full readiness. Reserve time within
+# the 20s remote read for unit diagnostics, shared across all owners.
+runtime_deadline=$((SECONDS + 12))
 emit() {
     local kind="$1" value encoded
     shift
@@ -1405,7 +1408,12 @@ while IFS= read -r user; do
     args=(expected-runtime "$user")
     while IFS= read -r unit; do [ -z "$unit" ] || args+=(--exclude-unit "$unit"); done <<<"$held_units"
     if [ "$manager" = active ]; then
-        if [ ! -x "$control" ] || ! runtime_output="$($control "${args[@]}" 2>/dev/null)"; then runtime_status=error; fi
+        remaining=$((runtime_deadline - SECONDS))
+        if [ ! -x "$control" ] || [ "$remaining" -le 0 ] ||
+            ! runtime_output="$(timeout -k 1s "${remaining}s" "$control" "${args[@]}" 2>/dev/null)"; then
+            runtime_status=error
+            runtime_output=
+        fi
     else
         runtime_status=skipped
     fi
@@ -1703,6 +1711,40 @@ id() { echo 1000; }; getent() { :; }; systemctl() { :; }; setpriv() { :; }; podm
                 (r"reader@foo\x2dbar.service".into(), RolloutMode::Ignore),
             ])
         );
+    }
+
+    #[test]
+    fn slow_runtime_query_preserves_unit_diagnostics_not_partial_output() {
+        let root = tempfile::tempdir().unwrap();
+        let fixture = r#"
+mkdir -p run/current-system/sw/bin
+control=run/current-system/sw/bin/podman-composectl
+printf '#!%s\nexit 0\n' "$BASH" > "$control"
+chmod +x "$control"
+id() { echo 1000; }; getent() { :; }; systemctl() { :; }; podman() { :; }
+timeout() { echo private-partial; return 124; }
+setpriv() { case "$*" in *'list-units --failed'*) echo 'app.service failed' ;; esac; }
+"#;
+        let script = managed_health_command(&[]).args[1]
+            .replace("/run/current-system/sw/bin/base64", "base64")
+            .replace("/etc/", "\"$PWD\"/etc/")
+            .replace("/run/", "\"$PWD\"/run/");
+        let output = Command::new("bash")
+            .args([
+                "-ec",
+                &format!("{fixture}\n{script}"),
+                "--",
+                "app\theld.service",
+            ])
+            .current_dir(root.path())
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{:?}", output.stderr);
+        let sample = parse_observation(std::str::from_utf8(&output.stdout).unwrap()).unwrap();
+        let app = &sample.users["app"];
+        assert!(!app.runtime_query_ok);
+        assert!(app.runtime_lines.is_empty());
+        assert_eq!(app.failed, ["app.service failed"]);
     }
 
     #[test]
