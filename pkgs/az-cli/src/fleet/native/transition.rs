@@ -130,7 +130,7 @@ impl NativeFleetEffects<'_> {
         run_step(&scope, SnapshotStep::Transition, |task| {
             let output = self.host_runtime.execute_remote_root_command_bounded(
                 target,
-                &deploy::observation_command_for(self.invocation.options.force_admission),
+                &deploy::observation_command_for(self.force_admission_for(host)),
                 EffectKind::ReadOnly,
                 InternalTask::child(task.name().to_owned(), task),
             )?;
@@ -222,6 +222,7 @@ impl NativeFleetEffects<'_> {
                 host,
                 configuration: self.invocation.options.configuration_for(host),
                 deploy: entry.deploy,
+                force_admission: self.force_admission_for(host),
                 dependencies: &entry.deps,
                 parent: entry.parent.as_deref(),
                 desired: desired_for(host),

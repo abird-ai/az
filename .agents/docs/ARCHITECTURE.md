@@ -90,11 +90,12 @@
   permits only fresh admission on the unchanged preimage, never a replay or a
   success verdict.
 - [Forced admission](../../pkgs/az-cli/README.md#force-admission-for-a-fresh-switch)
-  authorizes one direct, required switch, not a resume or an agent override.
-  Ignore prior outcomes but bind the latest checkpoint (including absence) and
-  both generation paths to a fresh snapshot. Recheck with writer exclusion
-  before superseding `latest`. Keep generation admission and verification; never
-  assume the starting state is a rollback target.
+  applies to directly selected, deployable hosts, not implicit dependencies. Use
+  normal selection, exclusions and waves. Treat each forced target as required.
+  Ignore prior outcomes but bind each host's latest checkpoint (including
+  absence) and both generation paths to its own snapshot. Recheck with writer
+  exclusion before superseding `latest`. Keep generation admission and
+  verification; never assume the starting state is a rollback target.
 - [Host jobs and holds](../../pkgs/az-agent/README.md#durable-operations)
   outlive the caller. After a lost response, reconcile with the target's
   recorded attempt and actual state before another mutation. Reusing a

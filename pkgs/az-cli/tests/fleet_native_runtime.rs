@@ -1027,7 +1027,7 @@ esac
 }
 
 #[test]
-fn acquire_overlaps_levels_but_a_required_rejection_blocks_the_entire_deploy() {
+fn parent_and_child_share_an_acquisition_barrier_but_not_forced_admission() {
     let temporary = tempdir();
     let repo = temporary.path().join("repo");
     let tools = temporary.path().join("tools");
@@ -1062,7 +1062,12 @@ fn acquire_overlaps_levels_but_a_required_rejection_blocks_the_entire_deploy() {
         r#"#!/bin/sh
 set -eu
 case "$*" in
-  *'.#nixbot.deployDependencies'*|*'.#. --apply outputs:'*) echo '{}' ;;
+  *'.#nixbot.deployDependencies'*) echo '{}' ;;
+  *'.#. --apply outputs:'*)
+    if [ -n "$FORCED" ]; then
+      echo '{"slow":{"schemaVersion":1,"agent":null,"controller":null},"child":{"schemaVersion":1,"agent":null,"controller":null}}'
+    else echo '{}'; fi ;;
+  *'.#nixosConfigurations.'*'.config.boot.isContainer') echo true ;;
   *'--file '*'hosts.nix'*) echo '{"hosts":{
     "slow":{"target":"slow.invalid"},
     "child":{"target":"child.invalid","parent":"slow","parentSettleCommand":"settle-child"}
@@ -1070,8 +1075,13 @@ case "$*" in
   *'.#nixbot.plans --apply builtins.attrNames') echo '["slow","child"]' ;;
   *'.#nixbot.plans.'*'.drvPath') echo /nix/store/aaaaaaaa-system.drv ;;
   build*) echo /nix/store/aaaaaaaa-nixos-system-test ;;
-  copy*'@slow.invalid '*) timeout 5 sh -c 'read -r msg < "$GATE"; echo "$msg" > "$GATE.proof"' ;;
-  copy*'@child.invalid '*) test -f "$GATE.ready" && timeout 5 sh -c 'echo child > "$GATE"' ;;
+  copy*)
+    [ -z "$FORCED" ] || exit 0
+    case "$*" in
+      *'@slow.invalid '*) timeout 5 sh -c 'read -r msg < "$GATE"; echo "$msg" > "$GATE.proof"' ;;
+      *'@child.invalid '*) test -f "$GATE.ready" && timeout 5 sh -c 'echo child > "$GATE"' ;;
+      *) exit 91 ;;
+    esac ;;
   *) echo "unexpected nix argv: $*" >&2; exit 91 ;;
 esac
 "#,
@@ -1085,6 +1095,23 @@ input=$(cat)
 if [ "$ACTION" = deploy ]; then
   argv=$(printf '%s\n' "$input" | awk '/^done <<.*NIXBOT_ARGV/{p=1;next} /^NIXBOT_ARGV$/{p=0} p' |
     while IFS= read -r arg; do printf '%s' "$arg" | base64 -d; printf '\n'; done)
+  if [ -n "$FORCED" ]; then
+    case "$*" in *slow.invalid*) name=slow; token=1 ;; *child.invalid*) name=child; token=2 ;; *) exit 92 ;; esac
+    system=/nix/store/aaaaaaaa-nixos-system-test
+    case "$argv" in
+      *'AZ-OBSERVE '*)
+        case "$argv" in *'check_writers()'*) touch "$GATE.$FORCED.$name.observed" ;; esac
+        printf 'AZ-OBSERVE %s\n' "$system" "$system" - - false false ;;
+      *'AZ-PROFILE-DRIFT'*)
+        case "$argv" in *'check_writers()'*) printf 'AZ-ADMISSION-FENCE %064d\n' "$token" ;; esac
+        echo "$system" ;;
+      *systemd-run*nixbot-switch*)
+        case "$argv" in *"$(printf '%064d' "$token")"*) echo "$name" >> "$GATE.$FORCED.switch" ;; *) exit 93 ;; esac ;;
+      *'healthcheck_unit()'*) touch "$GATE.$FORCED.$name.verified"; echo status-absent ;;
+      *'hold list'*) echo hold-absent ;;
+    esac
+    exit 0
+  fi
   case "$* $argv" in
     *systemd-run*nixbot-switch*) touch "$GATE.activated"; exit 91 ;;
     *AZ-PROFILE-DRIFT*) echo /nix/store/bbbbbbbb-nixos-system-old ;;
@@ -1101,12 +1128,15 @@ esac
 "#,
     )
     .unwrap();
-    let fleet = |action: &str| {
-        Command::new(env!("CARGO_BIN_EXE_nixbot"))
-            .current_dir(&repo)
+    let fleet = |action: &str, forced: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_az"));
+        cmd.current_dir(&repo).args(["fleet", action]);
+        cmd.arg(format!("--hosts={}", forced.unwrap_or("slow,child")));
+        if forced.is_some() {
+            cmd.arg("--force-admission");
+        }
+        cmd.env("FORCED", forced.unwrap_or_default())
             .args([
-                action,
-                "--hosts=slow,child",
                 "--jobs=2",
                 "--jobs-per-domain=2",
                 "--build-host=local",
@@ -1130,7 +1160,7 @@ esac
             .output()
             .unwrap()
     };
-    let output = fleet("prepare");
+    let output = fleet("prepare", None);
     assert!(
         output.status.success(),
         "{}",
@@ -1143,7 +1173,7 @@ esac
 
     // A cheap plan without facts cannot notice a binding change at acquisition.
     // The parent is ready, but must not switch ahead of the child's exact veto.
-    let rejected = fleet("deploy");
+    let rejected = fleet("deploy", None);
     let stderr = String::from_utf8_lossy(&rejected.stderr);
     assert!(
         !rejected.status.success() && stderr.contains("generation admission failed for child"),
@@ -1151,6 +1181,19 @@ esac
     );
     assert!(gate.with_extension("admitted").exists(), "{stderr}");
     assert!(!gate.with_extension("activated").exists());
+
+    // Both systems already match. Only direct targets switch, each with its
+    // own fence, and the parent still precedes the child in the explicit set.
+    for (selectors, switches) in [("child", "child\n"), ("child,slow", "slow\nchild\n")] {
+        let output = fleet("deploy", Some(selectors));
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{stderr}");
+        let event = |name: &str| gate.with_extension(format!("{selectors}.{name}"));
+        assert_eq!(fs::read_to_string(event("switch")).unwrap(), switches);
+        assert_eq!(event("slow.observed").exists(), selectors.contains("slow"));
+        assert!(event("child.observed").exists());
+        assert!(event("slow.verified").exists() && event("child.verified").exists());
+    }
 }
 
 #[test]
@@ -2732,6 +2775,10 @@ printf 'AZ-OBSERVE %s\n' "$CLOSURE" "$CLOSURE" legacy - true false
             let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
             assert_eq!(report["result"]["hosts"][0]["configuration"], "app");
             assert_eq!(report["result"]["force_admission"] == true, forced);
+            assert_eq!(
+                report["result"]["hosts"][0]["force_admission"] == true,
+                forced
+            );
             assert_eq!(report["ok"], action == "status", "{report} {stderr}");
             assert_eq!(
                 report["result"]["hosts"][0]["transition"],

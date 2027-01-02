@@ -94,6 +94,9 @@ impl FleetProgress {
             DeployMode::Skip if !skipped => metadata.push_str(" · deploy disabled"),
             _ => (),
         }
+        if host.force_admission {
+            metadata.push_str(" · forced admission");
+        }
         if host.configuration != host.host {
             metadata.push_str(&format!(" · config {}", host.configuration));
         }

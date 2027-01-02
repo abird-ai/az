@@ -831,27 +831,28 @@ fn run_native_workflow(
                     )?;
                     let selection = select_for_execution(&inventory, &invocation)?;
                     if invocation.options.force_admission {
-                        let host = invocation
-                            .options
-                            .host
-                            .as_ref()
-                            .context("missing admission target")?;
+                        let mut forced = Vec::new();
+                        for host in &selection.ordered {
+                            if !selection.direct.contains(host) {
+                                continue;
+                            }
+                            let target = inventory
+                                .hosts
+                                .get_mut(host)
+                                .context("missing admission host")?;
+                            if target.deploy != DeployMode::Skip {
+                                // Never report an optional recovery failure as success.
+                                target.deploy = DeployMode::Strict;
+                                forced.push(host.as_str());
+                            }
+                        }
                         anyhow::ensure!(
-                            selection.ordered == std::slice::from_ref(host),
-                            "--force-admission requires exactly {host}; selection expands or skips the target"
+                            !forced.is_empty(),
+                            "no deployable hosts directly selected for --force-admission"
                         );
-                        let target = inventory
-                            .hosts
-                            .get_mut(host)
-                            .context("missing admission host")?;
-                        anyhow::ensure!(
-                            target.deploy != DeployMode::Skip,
-                            "deployment disabled for {host}"
-                        );
-                        // A requested recovery must never report an optional skip as success.
-                        target.deploy = DeployMode::Strict;
                         eprintln!(
-                            "{host}: forced admission · fresh switch · no automatic rollback"
+                            "Forced admission: {} · no automatic rollback",
+                            forced.join(", ")
                         );
                     }
                     let mut effects = NativeFleetEffects::new_with_diagnostics(

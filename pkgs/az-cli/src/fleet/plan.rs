@@ -507,6 +507,8 @@ pub(super) struct HostPlan<'a> {
     pub host: &'a str,
     pub configuration: &'a str,
     pub deploy: DeployMode,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub force_admission: bool,
     pub dependencies: &'a [String],
     pub parent: Option<&'a str>,
     pub desired: Option<&'a TransitionContract>,

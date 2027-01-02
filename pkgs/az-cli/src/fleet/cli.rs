@@ -313,7 +313,7 @@ fn fleet_command() -> Command {
         Arg::new("force-admission")
             .long("force-admission")
             .action(ArgAction::SetTrue)
-            .help("Ignore prior attempt outcomes for a fresh switch on one --host; keep locks, ownership and health checks, no automatic rollback")
+            .help("Ignore prior attempt outcomes on directly selected hosts (--host, --hosts or --group); keep locks, ownership and health checks, no automatic rollback")
     };
 
     Command::new("fleet")
@@ -798,8 +798,13 @@ impl Invocation {
         if let Some(("deploy" | "plan", args)) = matches.subcommand()
             && args.get_flag("force-admission")
         {
-            if matches.get_many::<String>("host").map(|hosts| hosts.len()) != Some(1) {
-                bail!("--force-admission requires one explicit --host");
+            let explicit = matches.contains_id("host")
+                || matches.contains_id("hosts")
+                || (matches.contains_id("group") && !options.groups.is_empty());
+            if !explicit {
+                bail!(
+                    "--force-admission requires an explicit --host, --hosts or --group; use --hosts=all for the whole fleet"
+                );
             }
             options.force_admission = true;
             options.no_override = true;
@@ -1231,8 +1236,6 @@ fn validate(action: &Action, options: &Options) -> Result<()> {
     if options.force_admission
         && (!matches!(action, Action::Plan | Action::Deploy)
             || options.goal != ActivationGoal::Switch
-            || options.host.is_none()
-            || !options.groups.is_empty()
             || options.strategy == Strategy::Agent
             || options.ci_trigger
             || options.use_repo_script
@@ -1244,7 +1247,7 @@ fn validate(action: &Action, options: &Options) -> Result<()> {
             || options.config_override.is_some())
     {
         bail!(
-            "--force-admission requires a direct single-host switch with normal locks, snapshots, configuration and verification"
+            "--force-admission requires a direct switch with normal locks, snapshots, configuration and verification"
         );
     }
     if options.restart_managed {
@@ -1427,7 +1430,7 @@ mod tests {
     }
 
     #[test]
-    fn forced_admission_requires_a_direct_named_verified_switch() {
+    fn forced_admission_uses_explicit_fleet_selectors_and_verified_switches() {
         let parse = |extra: &[&str]| {
             Invocation::parse_canonical(
                 ["fleet", "deploy", "--force-admission"]
@@ -1436,12 +1439,20 @@ mod tests {
             )
         };
         assert!(parse(&[]).is_err());
+        for selector in [
+            "--host=one",
+            "--hosts=one",
+            "--hosts=one,two",
+            "--hosts=all,-db",
+            "--group=web",
+        ] {
+            assert!(parse(&[selector]).unwrap().options.force_admission);
+        }
         let forced = parse(&["--host=one", "--bootstrap"]).unwrap();
         assert!(forced.options.force_admission && !forced.options.automatic_rollback());
         assert!(forced.options.no_override);
         assert!(!forced.options.no_rollback && !forced.options.no_verify);
         for arg in [
-            "--host=two",
             "--goal=boot",
             "--no-rollback",
             "--no-verify",

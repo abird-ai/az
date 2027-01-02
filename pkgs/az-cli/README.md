@@ -1109,9 +1109,9 @@ rejection or authorize reversal; inspect `az fleet status` before retrying.
 ### Force admission for a fresh switch
 
 ```console
-az fleet status --host app --verbose
-az fleet plan --host app --force-admission
-az fleet deploy --host app --force-admission
+az fleet status --hosts app,worker --verbose
+az fleet plan --hosts app,worker --force-admission
+az fleet deploy --hosts app,worker --force-admission
 ```
 
 Use `--force-admission` when you have inspected the host and want a **new**
@@ -1122,17 +1122,23 @@ or prior attempt is required. The flag also works on initialized NixOS hosts
 with no history. For initial SSH access, `deploy` can additionally use
 `--bootstrap` with the configured operator. It does not install a bare host.
 
-- Direct native `switch` only. Name one `--host`; no expanded roster, inventory
-  override, skipped target or optional success. `plan` checks this policy
-  without granting permission or bootstrapping access. `--force` alone does not
-  clear a prior attempt block.
+- Use `--host`, `--hosts` (one name, a list, patterns or `all`) or `--group`.
+  The usual exclusions and dependency order apply. Only directly selected,
+  deployable hosts get forced admission; include a parent explicitly to force it
+  too. Dependencies added by AZ keep normal admission and unchanged-system
+  skips. Skipped hosts stay skipped. A forced target's failure is never
+  optional.
+- Direct native `switch` only, without inventory overrides. `plan` identifies
+  the forced targets without granting permission or bootstrapping access.
+  `--force` alone does not clear a prior attempt block.
 - AZ ignores the old outcome, not active or queued writers. It takes a fresh
   snapshot and rechecks the running system, profile and latest checkpoint under
   lock. The new attempt supersedes `latest` but keeps old records and logs. It
   runs even when both paths already match the candidate.
 - Authority, generation admission, NixOS pre-switch checks, health and final
-  path verification still apply. **No automatic rollback:** the starting state
-  may be broken. Inspect the host again after a failure or lost reply.
+  path verification still apply per host. **No automatic rollback for this
+  run:** the starting state may be broken. Inspect the affected hosts again
+  after a failure or lost reply.
 
 ### Prepare before deployment
 

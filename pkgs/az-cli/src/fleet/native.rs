@@ -524,6 +524,13 @@ impl<'a> NativeFleetEffects<'a> {
         })
     }
 
+    // A dependency joins the deployment, not the operator's admission override.
+    fn force_admission_for(&self, host: &str) -> bool {
+        self.invocation.options.force_admission
+            && self.selection.direct.iter().any(|name| name == host)
+            && self.inventory.hosts[host].deploy != DeployMode::Skip
+    }
+
     /// Root workflow boundary; worker construction never installs input handlers.
     /// The retained handoff, not UI state, selects the execution authority.
     pub fn execute(&mut self) -> Result<()> {
@@ -2417,7 +2424,7 @@ impl<'a> NativeFleetEffects<'a> {
                             worker.host_runtime.snapshot_for_deploy(
                                 &target,
                                 task,
-                                worker.invocation.options.force_admission,
+                                worker.force_admission_for(&host),
                             )
                         })
                     })();
