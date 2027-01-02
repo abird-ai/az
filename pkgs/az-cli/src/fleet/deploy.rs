@@ -100,12 +100,17 @@ impl SystemGeneration {
     }
 }
 
+/// Only a direct forced-admission snapshot can authorize superseding history.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdmissionFence(String);
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GenerationSnapshot {
     NotRequested,
     Captured {
         current: SystemGeneration,
         profile: Option<SystemGeneration>,
+        admission_fence: Option<AdmissionFence>,
     },
     Missing,
 }
@@ -113,10 +118,27 @@ pub enum GenerationSnapshot {
 impl GenerationSnapshot {
     /// Extract exactly one NixOS system path while tolerating diagnostic lines.
     pub fn parse(output: &str) -> Result<Self> {
+        Self::parse_for_deploy(output, false)
+    }
+
+    pub(super) fn parse_for_deploy(output: &str, force_admission: bool) -> Result<Self> {
         let mut current = None;
         let mut profile = None;
+        let mut admission_fence = None;
         for line in output.lines() {
-            if let Some(path) = line.strip_prefix("AZ-PROFILE-DRIFT") {
+            if let Some(token) = line.strip_prefix("AZ-ADMISSION-FENCE ") {
+                anyhow::ensure!(
+                    force_admission
+                        && token.len() == 64
+                        && token.bytes().all(|b| b.is_ascii_hexdigit()),
+                    "invalid forced admission fence"
+                );
+                set_once(
+                    &mut admission_fence,
+                    AdmissionFence(token.into()),
+                    "admission fence",
+                )?;
+            } else if let Some(path) = line.strip_prefix("AZ-PROFILE-DRIFT") {
                 set_once(&mut profile, path.trim(), "profile")?;
             } else if let Ok(generation) = SystemGeneration::parse(line) {
                 set_once(&mut current, generation, "generation")?;
@@ -130,13 +152,22 @@ impl GenerationSnapshot {
             Some("-") => None,
             Some(path) => Some(SystemGeneration::parse(path)?),
         };
-        Ok(Self::Captured { current, profile })
+        anyhow::ensure!(
+            !force_admission || admission_fence.is_some(),
+            "missing forced admission fence"
+        );
+        Ok(Self::Captured {
+            current,
+            profile,
+            admission_fence,
+        })
     }
 
     pub fn captured(current: SystemGeneration) -> Self {
         Self::Captured {
             profile: Some(current.clone()),
             current,
+            admission_fence: None,
         }
     }
 
@@ -165,13 +196,21 @@ impl GenerationSnapshot {
             Self::NotRequested => DeployDecision::Deploy {
                 rollback_generation: None,
             },
-            Self::Captured { current, profile }
-                if if_changed
-                    && desired.compare(current, profile.as_ref())
-                        == GenerationChange::Unchanged =>
+            Self::Captured {
+                current,
+                profile,
+                admission_fence: None,
+            } if if_changed
+                && desired.compare(current, profile.as_ref()) == GenerationChange::Unchanged =>
             {
                 DeployDecision::SkipUnchanged
             }
+            Self::Captured {
+                admission_fence: Some(_),
+                ..
+            } => DeployDecision::Deploy {
+                rollback_generation: None,
+            },
             Self::Captured { current, .. } => DeployDecision::Deploy {
                 rollback_generation: Some(current.clone()),
             },
@@ -202,6 +241,10 @@ pub enum DeployDecision {
 /// A bounded read of installed facts only. Do not run candidate programs or
 /// reconcile a parent, create credentials or enter the activation lock.
 pub(super) fn observation_command() -> CommandSpec {
+    observation_command_for(false)
+}
+
+pub(super) fn observation_command_for(force_admission: bool) -> CommandSpec {
     let observe = r#"set -eu
 emit() { printf 'AZ-OBSERVE %s\n' "$1"; }
 binding() {
@@ -220,7 +263,9 @@ waiter=etc/systemd/user/az-agent-holds-ready.service
 if [[ -e /$waiter || -L /$waiter || -e $current/$waiter || -L $current/$waiter ]]; then emit true; else emit false; fi
 if [[ ( -d $current/etc/az/agent || -e $current/sw/bin/az-agent || -e $current/sw/bin/abird-host-agent ) && ! -x $current/sw/bin/az-agent-generation-preflight ]]; then emit true; else emit false; fi
 latest=/var/lib/nixbot/activation-results/latest
-if [[ -e $latest || -L $latest ]]; then
+admission_writer=
+"#;
+    let attempt = r#"if [[ -e $latest || -L $latest ]]; then
     read_receipt
     unit=${receipt[DeploymentUnit]}
     for key in "${!receipt[@]}"; do
@@ -230,11 +275,19 @@ if [[ -e $latest || -L $latest ]]; then
     printf 'AZ-RESULT ActiveState=%s\n' "$active"
     [[ $(readlink "$latest") == "$unit.result" ]]
 fi
-[[ $(readlink -e /run/current-system) == "$current" ]]
 "#;
+    let history = if force_admission {
+        FORCE_ADMISSION
+    } else {
+        attempt
+    };
+    let end = r#"[[ $(readlink -e /run/current-system) == "$current" ]]"#;
     CommandSpec::new(
         SYSTEM_BASH,
-        ["-c".to_owned(), [READ_RECEIPT, observe].concat()],
+        [
+            "-c".to_owned(),
+            [READ_RECEIPT, observe, history, end].concat(),
+        ],
     )
 }
 
@@ -266,10 +319,15 @@ writer_idle() {
     local active
     active=$(writer_state) && [[ $active == inactive || $active == failed ]]
 }
-read_receipt() {
-    local name file record line key review
+receipt_name() {
+    local name
     name=$(readlink "$latest") || return 1
     [[ $name =~ ^nixbot-(switch|rollback)-to-configuration-[a-fA-F0-9]{32}-[a-f0-9]{16}\.result$ ]] || return 1
+    printf '%s\n' "$name"
+}
+read_receipt() {
+    local name file record line key review
+    name=$(receipt_name) || return 1
     file=${latest%/*}/$name
     [[ -f $file && ! -L $file && -s $file ]] || return 1
     # Reject embedded NULs and an unterminated last field, even after a valid prefix.
@@ -317,7 +375,54 @@ if [[ -e $latest || -L $latest ]]; then
 fi
 "#;
 
+// Trust live exclusion, not the previous attempt's outcome. Bind even an
+// incomplete checkpoint to this snapshot; a newer attempt needs a fresh decision.
+const FORCE_ADMISSION: &str = r#"
+set -o pipefail
+check_writers() {
+    local units jobs unit load active rest
+    local -a patterns=('nixbot-switch-to-configuration-*.service' 'nixbot-rollback-to-configuration-*.service')
+    units=$(/run/current-system/sw/bin/systemctl list-units --all --no-legend --plain --full --no-pager "${patterns[@]}") || return 1
+    while read -r unit load active rest; do
+        [[ -z $unit || $unit == "$admission_writer" || $active == inactive || $active == failed ]] || return 1
+    done <<<"$units"
+    jobs=$(/run/current-system/sw/bin/systemctl list-jobs --no-legend --plain --full --no-pager "${patterns[@]}") || return 1
+    [[ -z $jobs ]] || return 1
+    if [[ -e /run/nixos/switch-to-configuration.lock ]]; then
+        (exec 7</run/nixos/switch-to-configuration.lock && /run/current-system/sw/bin/flock -n 7) || return 1
+    fi
+}
+prior_attempt() {
+    local name file
+    if [[ ! -L $latest ]]; then
+        [[ ! -e $latest ]] || return 1
+        printf 'absent\n'
+        return
+    fi
+    name=$(receipt_name) || return 1
+    file=${latest%/*}/$name
+    printf '%s\n' "$name"
+    [[ ! -L $file ]] || return 1
+    if [[ -e $file ]]; then
+        [[ -f $file ]] || return 1
+        /run/current-system/sw/bin/sha256sum <"$file"
+    fi
+}
+check_writers || { echo 'forced admission: deployment writer active, queued or unknown' >&2; exit 1; }
+admission_fence=$(prior_attempt | /run/current-system/sw/bin/sha256sum)
+admission_fence=${admission_fence%% *}
+"#;
+
 pub fn snapshot_command() -> CommandSpec {
+    snapshot_command_for(false)
+}
+
+pub(super) fn snapshot_command_for(force_admission: bool) -> CommandSpec {
+    let check = if force_admission {
+        FORCE_ADMISSION
+    } else {
+        CHECK_PRIOR_ATTEMPT
+    };
     let script = format!(
         r#"set -eu
 if [[ -d {ACTIVATION_RESULT_DIR} ]]; then
@@ -325,10 +430,13 @@ if [[ -d {ACTIVATION_RESULT_DIR} ]]; then
     {SYSTEM_FLOCK} -s -n 9
 fi
 latest={ACTIVATION_RESULT_DIR}/latest
+admission_writer=
+admission_fence=
 previous=$({SYSTEM_READLINK} -e {CURRENT_SYSTEM})
 profile=$({SYSTEM_READLINK} -e {SYSTEM_PROFILE} || true)
 {READ_RECEIPT}
-{CHECK_PRIOR_ATTEMPT}
+{check}
+if [[ -n ${{admission_fence-}} ]]; then printf 'AZ-ADMISSION-FENCE %s\n' "$admission_fence"; fi
 [[ $profile == "$previous" ]] || printf 'AZ-PROFILE-DRIFT %s\n' "${{profile:--}}"
 printf '%s\n' "$previous"
 "#
@@ -936,12 +1044,14 @@ profile=$({SYSTEM_READLINK} -e {SYSTEM_PROFILE} || true)
 checkpoint() {{
     {{
         printf 'OutcomeSource=marker\nSchemaVersion=2\nDeploymentUnit={unit}\nGoal={goal_name}\nRequestedSystemPath={system}\nPromotion={promotion}\n'
+        if [[ -n ${{admission_writer-}} ]]; then printf 'ForcedAdmission=1\n'; fi
         printf 'PreviousSystemPath=%s\nPreviousProfilePath=%s\nPhase=%s\nAdmitted=%s\n' "$previous" "$profile" "$1" "$2"
         if [[ $1 == complete ]]; then printf 'Result=success\nExecMainStatus=0\n'; else printf 'Result=running\nExecMainStatus=255\n'; fi
     }} >{result}.tmp
     {SYSTEM_MV} -Tf {result}.tmp {result}
 }}
 latest={ACTIVATION_RESULT_DIR}/latest
+admission_writer=
 {READ_RECEIPT}
 "#
     );
@@ -953,7 +1063,9 @@ latest={ACTIVATION_RESULT_DIR}/latest
     );
     body.push_str(&admission);
     match snapshot {
-        GenerationSnapshot::Captured { current, profile } => {
+        GenerationSnapshot::Captured {
+            current, profile, ..
+        } => {
             let current = shell_single_quote(current.as_str());
             let profile = shell_single_quote(profile.as_ref().map_or("", SystemGeneration::as_str));
             body.push_str(&format!("[[ $previous == {current} && $profile == {profile} ]] || reject_generation_admission 'running system or profile changed after snapshot'\n"));
@@ -967,6 +1079,7 @@ latest={ACTIVATION_RESULT_DIR}/latest
         let forward = unit.replacen("nixbot-rollback-", "nixbot-switch-", 1);
         body.push_str(&format!(r#"
 read_receipt && [[ ${{receipt[DeploymentUnit]}} == {forward} ]] || reject_generation_admission 'rollback attempt is no longer current'
+[[ ! -v receipt[ForcedAdmission] ]] || reject_generation_admission 'forced admission has no trusted rollback target'
 # NixOS can return 4 after switching, before AZ promotes the profile.
 # Require the actual transition and unchanged original profile in that case.
 [[ ${{receipt[Result]}} != running && ${{receipt[PreviousSystemPath]}} == "$system_path" &&
@@ -980,7 +1093,20 @@ read_receipt && [[ ${{receipt[DeploymentUnit]}} == {forward} ]] || reject_genera
 "#));
     }
     if admission_mode == ActivationAdmissionMode::Normal {
-        body.push_str(CHECK_PRIOR_ATTEMPT);
+        if let GenerationSnapshot::Captured {
+            admission_fence: Some(fence),
+            ..
+        } = snapshot
+        {
+            body.push_str(&format!(r#"
+[[ $goal == switch ]] || reject_generation_admission 'forced admission requires switch'
+admission_writer={unit}.service
+{FORCE_ADMISSION}
+[[ $admission_fence == {} ]] || reject_generation_admission 'prior activation changed after snapshot'
+"#, fence.0));
+        } else {
+            body.push_str(CHECK_PRIOR_ATTEMPT);
+        }
     }
     body.push_str(&format!(
         r#"

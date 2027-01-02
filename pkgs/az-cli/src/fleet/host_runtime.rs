@@ -1797,14 +1797,23 @@ impl<R: ProcessRunner> HostRuntime<R> {
         target: &HostExecutionTarget,
         task: Arc<dyn Task>,
     ) -> Result<GenerationSnapshot> {
+        self.snapshot_for_deploy(target, task, false)
+    }
+
+    pub(super) fn snapshot_for_deploy(
+        &mut self,
+        target: &HostExecutionTarget,
+        task: Arc<dyn Task>,
+        force_admission: bool,
+    ) -> Result<GenerationSnapshot> {
         let output = self.execute_remote_root_command_bounded(
             target,
-            &deploy::snapshot_command(),
+            &deploy::snapshot_command_for(force_admission),
             EffectKind::ReadOnly,
             task,
         )?;
         if output.succeeded() {
-            GenerationSnapshot::parse(&output.stdout)
+            GenerationSnapshot::parse_for_deploy(&output.stdout, force_admission)
         } else {
             Ok(GenerationSnapshot::missing())
         }

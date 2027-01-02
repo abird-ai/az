@@ -2414,7 +2414,11 @@ impl<'a> NativeFleetEffects<'a> {
                         let target = worker.execution_target(&resolved)?;
                         let scope: Arc<dyn TaskScope> = progress.host_scope(&host);
                         run_step(&scope, SnapshotStep::Capture, |task| {
-                            worker.host_runtime.snapshot(&target, task)
+                            worker.host_runtime.snapshot_for_deploy(
+                                &target,
+                                task,
+                                worker.invocation.options.force_admission,
+                            )
                         })
                     })();
                     (host, policy, snapshot)
@@ -3414,7 +3418,7 @@ impl<'a> NativeFleetEffects<'a> {
                     if result.is_err()
                         && policy == DeployMode::Optional
                         && worker.pending_rollback.contains(&host)
-                        && !invocation.options.no_rollback
+                        && invocation.options.automatic_rollback()
                         && let Err(rollback) = worker.rollback_activated()
                     {
                         result = Err(anyhow!(

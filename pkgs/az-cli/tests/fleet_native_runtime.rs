@@ -2666,11 +2666,13 @@ fn inspection_separates_optional_issues_from_required_blockers() {
 
 #[test]
 fn deployment_plan_blocks_a_polling_predecessor_without_build_or_acquisition() {
-    for (action, json) in [
-        ("plan", true),
-        ("deploy", false),
-        ("deploy", true),
-        ("status", true),
+    for (action, json, forced) in [
+        ("plan", true, false),
+        ("plan", true, true),
+        ("deploy", false, false),
+        ("deploy", true, false),
+        ("deploy", true, true),
+        ("status", true, false),
     ] {
         let root = tempdir();
         let root = root.path();
@@ -2689,6 +2691,12 @@ printf 'AZ-OBSERVE %s\n' "$CLOSURE" "$CLOSURE" legacy - true false
             serde_json::json!({"app":{"schemaVersion":1,"agent":"a".repeat(64),"controller":null}})
                 .to_string(),
         );
+        if forced {
+            command.arg("--force-admission");
+            if action == "deploy" {
+                command.arg("--bootstrap");
+            }
+        }
         if json {
             let mut az = json_fleet(&command);
             az.args(command.get_args());
@@ -2703,6 +2711,13 @@ printf 'AZ-OBSERVE %s\n' "$CLOSURE" "$CLOSURE" legacy - true false
         );
         if action == "deploy" {
             assert!(stderr.contains("polling readiness predecessor"), "{stderr}");
+            if forced {
+                let ssh = fs::read_to_string(root.join("ssh.log")).unwrap();
+                assert!(
+                    ssh.contains("operator@app.invalid") && !ssh.contains("root@app.invalid"),
+                    "{ssh}"
+                );
+            }
             if json {
                 let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
                 assert_eq!(report["ok"], false);
@@ -2716,6 +2731,7 @@ printf 'AZ-OBSERVE %s\n' "$CLOSURE" "$CLOSURE" legacy - true false
         } else {
             let report: serde_json::Value = serde_json::from_slice(&result.stdout).unwrap();
             assert_eq!(report["result"]["hosts"][0]["configuration"], "app");
+            assert_eq!(report["result"]["force_admission"] == true, forced);
             assert_eq!(report["ok"], action == "status", "{report} {stderr}");
             assert_eq!(
                 report["result"]["hosts"][0]["transition"],
@@ -3094,6 +3110,8 @@ fn fleet_cache_publishes_verified_switches_and_exact_snapshot_hits() {
     });
     for (case, batches) in [
         ("unchanged", 2),
+        ("forced", 2),
+        ("forced-unhealthy", 1),
         ("unhealthy", 1),
         ("drift", 1),
         ("switch", 2),
@@ -3113,18 +3131,29 @@ case "$*" in *'root@app.invalid'*) ;; *) exit 92 ;; esac
 argv=$(awk '/^done <<.*NIXBOT_ARGV/{p=1;next} /^NIXBOT_ARGV$/{p=0} p' |
   while IFS= read -r arg; do printf '%s' "$arg" | base64 -d; printf ' '; done)
 case "$argv" in
+  *'AZ-OBSERVE '*) printf 'AZ-OBSERVE %s\n' "$CLOSURE" "$CLOSURE" - - false false ;;
+  *'systemd-run'*'--unit=nixbot-rollback-'*) touch "$FIXTURE/rollback" ;;
+  *'systemd-run'*'--unit=nixbot-switch-'*) touch "$FIXTURE/switched" ;;
   *'AZ-PROFILE-DRIFT'*)
+    case "$argv" in
+      *'check_writers()'*) printf 'AZ-ADMISSION-FENCE %064d\n' 1 ;;
+    esac
     if [ "$CASE" = drift ] && [ -e "$FIXTURE/checked" ]; then
       echo 'AZ-PROFILE-DRIFT /nix/store/aaaa-nixos-system-old'
     fi
     printf '%s\n' "$CLOSURE" ;;
-  *'healthcheck_unit()'*) touch "$FIXTURE/checked"; test "$CASE" != unhealthy || exit 1; printf 'status-absent\n' ;;
+  *'healthcheck_unit()'*) touch "$FIXTURE/checked"; case "$CASE" in *unhealthy) exit 1 ;; esac; printf 'status-absent\n' ;;
   *'hold list'*) printf 'hold-absent\n' ;;
 esac
 "#,
         );
         let mut config = config.clone();
         match case {
+            "forced" | "forced-unhealthy" => {
+                command.arg("--force-admission")
+                    .env("FLEET_APP", r#"{"target":"app.invalid","user":"root","port":2222,"knownHosts":"app.invalid ssh-ed25519 AAAA","deploy":"optional"}"#)
+                    .env("TRANSITIONS", r#"{"app":{"schemaVersion":1,"agent":null,"controller":null}}"#);
+            }
             "no-url" => config["repoUrl"] = serde_json::Value::Null,
             "disabled" => {
                 command.env("CACHE_STATUS", "127");
@@ -3148,7 +3177,7 @@ esac
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert_eq!(
             output.status.success(),
-            !matches!(case, "unhealthy" | "drift"),
+            !matches!(case, "unhealthy" | "forced-unhealthy" | "drift"),
             "{case}: {stderr}"
         );
         assert_eq!(
@@ -3163,7 +3192,11 @@ esac
         );
         let log = fs::read_to_string(root.join("cache")).unwrap_or_default();
         let args = log.lines().collect::<Vec<_>>();
-        if matches!(case, "unhealthy" | "drift") {
+        if case.starts_with("forced") {
+            assert!(root.join("switched").exists(), "{stderr}");
+            assert!(!root.join("rollback").exists(), "{stderr}");
+        }
+        if matches!(case, "unhealthy" | "forced-unhealthy" | "drift") {
             // A finish with no eligible host discards the temporary pin.
             assert_eq!(args.len(), 6 + 4, "{log}\n{stderr}");
             assert_eq!(args[7], "finish");

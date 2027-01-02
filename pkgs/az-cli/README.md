@@ -1106,6 +1106,34 @@ path alone does not justify a skip, promotion or rollback. Activation logs are
 diagnostic only. A missing or contradictory failure frame cannot establish
 rejection or authorize reversal; inspect `az fleet status` before retrying.
 
+### Force admission for a fresh switch
+
+```console
+az fleet status --host app --verbose
+az fleet plan --host app --force-admission
+az fleet deploy --host app --force-admission
+```
+
+Use `--force-admission` when you have inspected the host and want a **new**
+switch from its actual state, not a continuation of the previous attempt. Check
+the journal and running services independently if the record is missing or
+incomplete. Stop competing deployments first. No particular failure, exit code
+or prior attempt is required. The flag also works on initialized NixOS hosts
+with no history. For initial SSH access, `deploy` can additionally use
+`--bootstrap` with the configured operator. It does not install a bare host.
+
+- Direct native `switch` only. Name one `--host`; no expanded roster, inventory
+  override, skipped target or optional success. `plan` checks this policy
+  without granting permission or bootstrapping access. `--force` alone does not
+  clear a prior attempt block.
+- AZ ignores the old outcome, not active or queued writers. It takes a fresh
+  snapshot and rechecks the running system, profile and latest checkpoint under
+  lock. The new attempt supersedes `latest` but keeps old records and logs. It
+  runs even when both paths already match the candidate.
+- Authority, generation admission, NixOS pre-switch checks, health and final
+  path verification still apply. **No automatic rollback:** the starting state
+  may be broken. Inspect the host again after a failure or lost reply.
+
 ### Prepare before deployment
 
 ```console

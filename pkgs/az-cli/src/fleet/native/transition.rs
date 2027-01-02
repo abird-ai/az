@@ -115,6 +115,10 @@ impl NativeFleetEffects<'_> {
     // Unlike execution_target(), inspection must never provision transport.
     fn inspection_target(&mut self, host: &str) -> Result<HostExecutionTarget> {
         let resolved = resolve_host(self.inventory, host, &self.invocation.options)?;
+        // The primary login may not exist until explicit bootstrap runs.
+        if self.invocation.options.bootstrap && !self.local_target(&resolved)? {
+            return self.operator_target(&resolved);
+        }
         self.execution_target_for_resolved(&resolved)
     }
 
@@ -126,7 +130,7 @@ impl NativeFleetEffects<'_> {
         run_step(&scope, SnapshotStep::Transition, |task| {
             let output = self.host_runtime.execute_remote_root_command_bounded(
                 target,
-                &deploy::observation_command(),
+                &deploy::observation_command_for(self.invocation.options.force_admission),
                 EffectKind::ReadOnly,
                 InternalTask::child(task.name().to_owned(), task),
             )?;
@@ -245,10 +249,13 @@ impl NativeFleetEffects<'_> {
         let blockers = hosts.iter().filter(|host| host.blocks_required()).count();
         let goal = deploy_goal(self.invocation.options.goal).as_str();
         if let Some((revision, source)) = report {
-            let result = serde_json::json!({
+            let mut result = serde_json::json!({
                 "revision": revision, "source": source, "goal": goal,
                 "levels": self.selection.levels, "hosts": hosts, "summary": {"required_blockers": blockers}
             });
+            if self.invocation.options.force_admission {
+                result["force_admission"] = true.into();
+            }
             if blockers > 0 {
                 return Err(BlockedPlan(result).into());
             }

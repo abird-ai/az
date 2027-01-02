@@ -21,7 +21,7 @@ use super::ci_runtime::{
 };
 use super::cli::{Action, Invocation};
 use super::environment::Environment;
-use super::inventory::Inventory;
+use super::inventory::{DeployMode, Inventory};
 use super::maintenance::{CleanMode as MaintenanceCleanMode, clean_roots, missing_programs};
 use super::native::NativeFleetEffects;
 use super::plan::{Phase, WorkflowPlan};
@@ -286,6 +286,9 @@ pub fn run(invocation: Invocation, runtime: RuntimeConfig) -> Result<()> {
 
 pub(super) fn run_nix(invocation: Invocation, runtime: RuntimeConfig) -> Result<()> {
     invocation.validate_execution_support()?;
+    if invocation.options.force_admission && inventory_routing::managed_execution_context()? {
+        bail!("--force-admission requires a direct operator");
+    }
     if !invocation.options.ci_trigger {
         // The controller, not the forwarding client, resolves CI availability.
         invocation.require_nix_pipeline()?;
@@ -819,7 +822,7 @@ fn run_native_workflow(
                             .uses_build_strategy()
                             .then_some(ExecutionStrategy::Nix),
                     );
-                    let inventory = load_inventory_from_pinned(
+                    let mut inventory = load_inventory_from_pinned(
                         &invocation,
                         &runtime,
                         &workspace.root,
@@ -827,6 +830,30 @@ fn run_native_workflow(
                         &pinned_inventory,
                     )?;
                     let selection = select_for_execution(&inventory, &invocation)?;
+                    if invocation.options.force_admission {
+                        let host = invocation
+                            .options
+                            .host
+                            .as_ref()
+                            .context("missing admission target")?;
+                        anyhow::ensure!(
+                            selection.ordered == std::slice::from_ref(host),
+                            "--force-admission requires exactly {host}; selection expands or skips the target"
+                        );
+                        let target = inventory
+                            .hosts
+                            .get_mut(host)
+                            .context("missing admission host")?;
+                        anyhow::ensure!(
+                            target.deploy != DeployMode::Skip,
+                            "deployment disabled for {host}"
+                        );
+                        // A requested recovery must never report an optional skip as success.
+                        target.deploy = DeployMode::Strict;
+                        eprintln!(
+                            "{host}: forced admission · fresh switch · no automatic rollback"
+                        );
+                    }
                     let mut effects = NativeFleetEffects::new_with_diagnostics(
                         &invocation,
                         &runtime.nix_program,

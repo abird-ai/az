@@ -231,6 +231,8 @@ fn generation_id(generation: &SystemGeneration) -> &str {
 fn attempt_label(attempt: &Attempt) -> &str {
     if attempt.rollback {
         "rollback"
+    } else if attempt.forced_admission {
+        "switch (forced admission)"
     } else {
         &attempt.goal
     }

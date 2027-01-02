@@ -131,6 +131,9 @@ pub struct Options {
     pub deploy_jobs_per_domain_explicit: bool,
     pub verify_jobs: usize,
     pub force: bool,
+    // Direct operator decision, never inherited from a worker request or environment.
+    #[serde(skip)]
+    pub force_admission: bool,
     pub restart_managed: bool,
     pub bootstrap: bool,
     pub control_plane_first: bool,
@@ -196,6 +199,7 @@ impl Default for Options {
             deploy_jobs_per_domain_explicit: false,
             verify_jobs: 16,
             force: false,
+            force_admission: false,
             restart_managed: false,
             bootstrap: false,
             control_plane_first: false,
@@ -305,6 +309,13 @@ fn fleet_command() -> Command {
             .help(help)
     };
 
+    let force_admission = || {
+        Arg::new("force-admission")
+            .long("force-admission")
+            .action(ArgAction::SetTrue)
+            .help("Ignore prior attempt outcomes for a fresh switch on one --host; keep locks, ownership and health checks, no automatic rollback")
+    };
+
     Command::new("fleet")
         .bin_name("az fleet")
         .about("Build, deploy, verify, and maintain the managed host fleet")
@@ -321,6 +332,7 @@ fn fleet_command() -> Command {
         .subcommand(Command::new("run").about("Run infrastructure and host deployment phases"))
         .subcommand(
             Command::new("plan")
+                .arg(force_admission())
                 .about("Inspect deployment transitions without building or activating")
                 .after_help("Use --verbose for full system paths and activation details.\nFor local NixOS derivations without host access: az fleet plan --flake DIR --help"),
         )
@@ -331,6 +343,7 @@ fn fleet_command() -> Command {
         )
         .subcommand(
             Command::new("deploy")
+                .arg(force_admission().conflicts_with_all(["resume", "acknowledge-rejection"]))
                 .about("Build, acquire, deploy, and verify hosts")
                 .arg(
                     Arg::new("resume")
@@ -639,6 +652,11 @@ impl Options {
             .unwrap_or(host)
     }
 
+    pub(super) fn automatic_rollback(&self) -> bool {
+        // A forced switch must capture the preimage, not trust it as a fallback.
+        !self.no_rollback && !self.force_admission
+    }
+
     /// Omit implicit auto for old controllers; preserve every explicit choice.
     pub fn forwarded_strategy(&self) -> Option<Strategy> {
         (self.strategy_explicit || self.strategy != Strategy::Auto).then_some(self.strategy)
@@ -777,6 +795,15 @@ impl Invocation {
         };
         let mut action = canonical_action(&matches)?;
         let mut options = apply_canonical_options(&matches, options, jobs_per_domain_explicit)?;
+        if let Some(("deploy" | "plan", args)) = matches.subcommand()
+            && args.get_flag("force-admission")
+        {
+            if matches.get_many::<String>("host").map(|hosts| hosts.len()) != Some(1) {
+                bail!("--force-admission requires one explicit --host");
+            }
+            options.force_admission = true;
+            options.no_override = true;
+        }
         let recovery = matches.subcommand_matches("deploy").and_then(|args| {
             ["resume", "acknowledge-rejection"]
                 .into_iter()
@@ -1201,6 +1228,25 @@ fn validate(action: &Action, options: &Options) -> Result<()> {
             "plan, status and recovery do not accept --ci-trigger, --bootstrap, --dry and --use-repo-script"
         );
     }
+    if options.force_admission
+        && (!matches!(action, Action::Plan | Action::Deploy)
+            || options.goal != ActivationGoal::Switch
+            || options.host.is_none()
+            || !options.groups.is_empty()
+            || options.strategy == Strategy::Agent
+            || options.ci_trigger
+            || options.use_repo_script
+            || options.dry_run
+            || options.skip_global_lock
+            || options.no_verify
+            || options.no_rollback
+            || options.nix_config.is_some()
+            || options.config_override.is_some())
+    {
+        bail!(
+            "--force-admission requires a direct single-host switch with normal locks, snapshots, configuration and verification"
+        );
+    }
     if options.restart_managed {
         if !matches!(action, Action::Run | Action::Deploy) {
             bail!("--restart-managed requires the run or deploy action");
@@ -1378,6 +1424,38 @@ mod tests {
         assert_eq!(parsed.options.dirty_staged_base.as_deref(), Some("abc123"));
         assert!(parsed.options.dirty_staged_patch_stdin);
         assert!(parsed.options.use_repo_script);
+    }
+
+    #[test]
+    fn forced_admission_requires_a_direct_named_verified_switch() {
+        let parse = |extra: &[&str]| {
+            Invocation::parse_canonical(
+                ["fleet", "deploy", "--force-admission"]
+                    .into_iter()
+                    .chain(extra.iter().copied()),
+            )
+        };
+        assert!(parse(&[]).is_err());
+        let forced = parse(&["--host=one", "--bootstrap"]).unwrap();
+        assert!(forced.options.force_admission && !forced.options.automatic_rollback());
+        assert!(forced.options.no_override);
+        assert!(!forced.options.no_rollback && !forced.options.no_verify);
+        for arg in [
+            "--host=two",
+            "--goal=boot",
+            "--no-rollback",
+            "--no-verify",
+            "--skip-global-lock",
+            "--ci-trigger",
+            "--strategy=agent",
+            "--dry",
+            "--use-repo-script",
+        ] {
+            assert!(parse(&["--host=one", arg]).is_err(), "{arg}");
+        }
+        let normal =
+            Invocation::parse_canonical(["fleet", "deploy", "--host=one", "--force"]).unwrap();
+        assert!(!normal.options.force_admission && normal.options.automatic_rollback());
     }
 
     #[test]

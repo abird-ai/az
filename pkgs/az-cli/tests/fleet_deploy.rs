@@ -1068,6 +1068,10 @@ fn supervisor_fences_the_snapshot_and_only_reverses_its_own_completed_switch() {
             .replace("/nix/var/nix/profiles/system", &local("profile"))
             .replace("/var/lib/nixbot/activation-results", &local("results"))
             .replace(deploy::HOST_LOCAL_ACTIVATION_LOCK, &local("host-lock"))
+            .replace(
+                "/run/nixos/switch-to-configuration.lock",
+                &local("switch-lock"),
+            )
             .replace("/etc/systemd/user/", &local("unused/"))
             .replace(generation("old").as_str(), &local("old"))
             .replace(generation("new").as_str(), &local("new"));
@@ -1083,12 +1087,12 @@ fn supervisor_fences_the_snapshot_and_only_reverses_its_own_completed_switch() {
             .unwrap()
     };
     let timeout = Duration::from_secs(5);
-    let switch = |id: &str, expected: &str| {
+    let switch_from = |id: &str, snapshot| {
         activation_command(ActivationCommand {
             run_id: id.repeat(32),
             host: "app".into(),
             attempt: 1,
-            snapshot: GenerationSnapshot::captured(generation(expected)),
+            snapshot,
             generation: generation("new"),
             goal: ActivationGoal::Switch,
             boot_environment: BootEnvironment::Container,
@@ -1098,6 +1102,9 @@ fn supervisor_fences_the_snapshot_and_only_reverses_its_own_completed_switch() {
             lock_wait: timeout,
             acquire_host_lock: false,
         })
+    };
+    let switch = |id: &str, expected: &str| {
+        switch_from(id, GenerationSnapshot::captured(generation(expected)))
     };
     let rollback = |id: &str| {
         rollback_command(
@@ -1112,6 +1119,10 @@ fn supervisor_fences_the_snapshot_and_only_reverses_its_own_completed_switch() {
         )
     };
     let latest = dir.join("results/latest");
+    let bootstrap = run(&deploy::snapshot_command_for(true).args[1]);
+    assert!(bootstrap.status.success());
+    assert!(String::from_utf8_lossy(&bootstrap.stdout).starts_with("AZ-ADMISSION-FENCE "));
+    assert!(!dir.join("results").exists());
     assert!(!run(&switch("a", "new").script).status.success());
     assert!(!latest.exists());
     let lock = fs::File::open(dir.join("results")).unwrap();
@@ -1353,6 +1364,83 @@ echo "$NIXOS_INSTALL_BOOTLOADER" >>boots
     );
     assert_eq!(run(&switch("1", "old").script).status.code(), Some(2));
     assert!(!run(&rollback("1").script).status.success());
+
+    // Failed switch, drifted profile, then incomplete history. Admission is
+    // tied to the snapshot, not a recognized previous exit code.
+    let prior = fs::canonicalize(&latest).unwrap();
+    let capture = || {
+        let out = run(&deploy::snapshot_command_for(true).args[1]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let output = String::from_utf8(out.stdout)
+            .unwrap()
+            .replace(&local("old"), generation("old").as_str())
+            .replace(&local("new"), generation("new").as_str());
+        assert!(GenerationSnapshot::parse(&output).is_err());
+        GenerationSnapshot::parse_for_deploy(&output, true).unwrap()
+    };
+    let stale = capture();
+    fs::write(&prior, "interrupted\n").unwrap();
+    assert!(!run(&switch_from("7", stale).script).status.success());
+    assert!(!run(&snapshot_command().args[1]).status.success());
+    let forced = capture();
+    for (id, body) in [
+        (
+            "8",
+            "if [ \"$1\" = list-jobs ]; then echo '21 old.service start waiting'; fi",
+        ),
+        (
+            "9",
+            "if [ \"$1\" = list-units ]; then echo 'other.service loaded active running'; fi",
+        ),
+        ("0", "exit 1"),
+    ] {
+        executable(&dir.join("systemctl"), &format!("#!/bin/sh\n{body}\n"));
+        assert!(
+            !run(&switch_from(id, forced.clone()).script)
+                .status
+                .success()
+        );
+        assert_eq!(fs::canonicalize(&latest).unwrap(), prior);
+    }
+    executable(&dir.join("systemctl"), "#!/bin/sh\nexit 0\n");
+    let lock = fs::File::create(dir.join("switch-lock")).unwrap();
+    lock.lock().unwrap();
+    assert!(
+        !run(&deploy::snapshot_command_for(true).args[1])
+            .status
+            .success()
+    );
+    drop(lock);
+    let dispatcher = dir.join("new/sw/bin/az-agent-generation-preflight");
+    executable(&dispatcher, "#!/bin/sh\nexit 42\n");
+    assert_eq!(
+        run(&switch_from("A", forced.clone()).script).status.code(),
+        Some(42)
+    );
+    assert_eq!(fs::canonicalize(&latest).unwrap(), prior);
+    executable(&dispatcher, "#!/bin/sh\nexit 0\n");
+    executable(
+        &dir.join("new/bin/switch-to-configuration"),
+        "#!/bin/sh\ntest \"$1\" = switch\n",
+    );
+    let recovered = run(&switch_from("5", forced).script);
+    assert!(
+        recovered.status.success(),
+        "{}",
+        String::from_utf8_lossy(&recovered.stderr)
+    );
+    assert_eq!(fs::read_to_string(&prior).unwrap(), "interrupted\n");
+    let record = fs::read_to_string(&latest).unwrap();
+    assert!(record.contains("ForcedAdmission=1") && record.contains("Phase=complete"));
+    assert!(run(&snapshot_command().args[1]).status.success());
+    assert_eq!(
+        fs::canonicalize(dir.join("profile")).unwrap(),
+        dir.join("new")
+    );
 }
 
 #[test]

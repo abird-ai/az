@@ -121,7 +121,7 @@ fn run_phases(
                 matches!(failure.phase, Phase::Deploy | Phase::Health).then_some(failure.phase)
             };
             if let Some(rollback_phase) = failed_rollback_phase
-                && !invocation.options.no_rollback
+                && invocation.options.automatic_rollback()
             {
                 let rollback = if interrupted.is_some() {
                     effects.rollback_interrupted(rollback_phase)
@@ -212,7 +212,7 @@ fn stop_after_interruption(
     interrupted: anyhow::Error,
 ) -> Result<()> {
     if let Some(phase) = rollback_phase
-        && !invocation.options.no_rollback
+        && invocation.options.automatic_rollback()
         && let Err(rollback) = effects.rollback_interrupted(phase)
     {
         return Err(anyhow!(

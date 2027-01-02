@@ -147,6 +147,7 @@ impl Observation {
         Ok(super::deploy::GenerationSnapshot::Captured {
             current: self.current.clone(),
             profile: self.profile.clone(),
+            admission_fence: None,
         })
     }
 
@@ -214,6 +215,8 @@ pub(super) struct Attempt {
     pub result: String,
     pub writer: String,
     pub rollback: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub forced_admission: bool,
     pub requested: SystemGeneration,
     pub previous: SystemGeneration,
     pub previous_profile: Option<SystemGeneration>,
@@ -245,6 +248,7 @@ impl Attempt {
             && self.previous == prior.previous
             && self.previous_profile == prior.previous_profile
             && self.profile_only == prior.profile_only
+            && self.forced_admission == prior.forced_admission
             && match prior.recovery {
                 Recovery::Reattach => rank(&self.phase) >= rank(&prior.phase),
                 Recovery::ResumePromotion | Recovery::Verify => self.recovery == Recovery::Verify,
@@ -373,6 +377,7 @@ impl Attempt {
             result: result.into(),
             writer: active.into(),
             rollback,
+            forced_admission: record.get("ForcedAdmission") == Some(&"1"),
             recovery,
         }))
     }
