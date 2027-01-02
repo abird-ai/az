@@ -34,7 +34,10 @@ in
     tailscale = check ../services/tailscale/tests;
 
     az-agent = productCheck ../services/az-agent/tests/az-agent.nix;
-    az-agent-generation = productCheck ../services/az-agent/tests/az-agent-generation.nix;
+    az-agent-generation = import ../services/az-agent/tests/az-agent-generation.nix {
+      pkgs = productPkgs;
+      fleetAdmission = ../../pkgs/az-cli/src/fleet/generation-admission.bash;
+    };
     az-agent-transfer = productCheck ../services/az-agent/tests/az-agent-transfer.nix;
     az-controller = productCheck ../services/az/tests/module.nix;
     build-executor-control = productCheck ../services/az-agent/tests/build-executor-control.nix;

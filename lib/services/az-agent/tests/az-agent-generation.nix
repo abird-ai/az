@@ -1,4 +1,7 @@
-{pkgs}: let
+{
+  pkgs,
+  fleetAdmission,
+}: let
   lib = pkgs.lib;
   root = "/tmp/agent-generation-boundary-test";
   agent = pkgs.writeShellScriptBin "az-agent" ''
@@ -168,7 +171,7 @@ in
         for dir in modern upgrade; do printf '%064d' 1 >"$dir/etc/az/agent/authority"; done
         registry=modern/etc/az/agent/generation-admission-registry.json
         jq 'del(.deferred_boot_version)' ${registry} >"$registry"
-        substitute ${../../../../pkgs/az-cli/src/fleet/generation-admission.bash} ./fleet-admit \
+        substitute ${fleetAdmission} ./fleet-admit \
           --replace-fail /nix/var/nix/profiles/system "$PWD/profile"
         source ./fleet-admit
         # A successful dispatcher without proof is insufficient.
