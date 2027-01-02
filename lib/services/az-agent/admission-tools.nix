@@ -53,5 +53,7 @@ in
       "@CONFIGURATION_DIRECTORIES@" = lib.escapeShellArgs configurationDirectories;
       "@HAS_DECLARED_STATE@" = lib.boolToString hasDeclaredState;
     };
-    statefulServicePlacement = preflight "az-agent-stateful-service-placement-preflight" ./stateful-service-placement-preflight.sh {};
+    statefulServicePlacement = preflight "az-agent-stateful-service-placement-preflight" ./stateful-service-placement-preflight.sh {
+      "@CMP@" = lib.getExe' pkgs.diffutils "cmp";
+    };
   }

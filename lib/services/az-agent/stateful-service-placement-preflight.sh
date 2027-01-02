@@ -266,10 +266,36 @@ EOF_VIOLATIONS
 	exit 1
 fi
 
+# A rebuild may replace copy tools, not the resource, transfer or placement
+# contracts. Only a quiescent, already registered projection can wait for boot.
+boot_safe=false
+if [[ ${AZ_AGENT_DEFERRED_BOOT-} == 1 ]]; then
+	if [[ $mode != normal || $transition != present || $has_complete_current != true ]] ||
+		! @CMP@ -s "$current_dir/state-directory" "$incoming_dir/state-directory" ||
+		! @CMP@ -s "$current_placement" "$incoming_placement" ||
+		! @CMP@ -s "$current_desired" "$incoming_desired" ||
+		! @JQ@ -se 'length == 1 and .[0].moves == {}' "$incoming_placement" >/dev/null ||
+		! @JQ@ -se '. == [{schema_version: 1, resources: []}]' "$incoming_desired" >/dev/null ||
+		! @JQ@ -se '
+		  def contract: del(.configuration_revision, .rsync_program, .tar_program);
+		  length == 2 and all(.[];
+		    .schema_version == 1 and (.resources | type == "array")
+		    and (.configuration_revision | type == "string" and length > 0)
+		    and (.rsync_program | test("^/nix/store/[0-9a-z]{32}-[a-zA-Z0-9+._?=-]+/bin/rsync$"))
+		    and (.tar_program | test("^/nix/store/[0-9a-z]{32}-[a-zA-Z0-9+._?=-]+/bin/tar$")))
+		  and (.[0] | contract) == (.[1] | contract)
+		' "$current_resources" "$incoming_resources" >/dev/null; then
+		echo 'deferred boot requires unchanged service placement and resources, no moves and empty desired states' >&2
+		exit 1
+	fi
+	@HOST_AGENT@ --json _reconcile idle-for-boot >/dev/null
+	boot_safe=true
+fi
+
 # Pre-agent retirement already proves pristine runtime state and empty desired
 # authority. Validate both real documents without the complete-authority reader,
 # which would create a state lock merely to enumerate an empty hold store.
-if [ "$mode" = rollback ] && [ "$retiring_to_pre_agent" != true ]; then
+if [[ $boot_safe == true || ( $mode == rollback && $retiring_to_pre_agent != true ) ]]; then
 	set -- --require-complete-authority
 else
 	set --
@@ -316,7 +342,8 @@ fi
 	--arg transition "$transition" \
 	--argjson authority_evidence "$authority_evidence" \
 	--slurpfile desired "$desired_input" \
-	--argjson admission "$resource_admission" '
+	--argjson admission "$resource_admission" \
+	--argjson boot_safe "$boot_safe" '
   ($desired[0].resources
    | map({key: .id, value: .})
    | from_entries) as $desired_by_id
@@ -363,4 +390,5 @@ fi
         }
       }
     }
+  | if $boot_safe then .result.deferred_boot_safe = true else . end
 '

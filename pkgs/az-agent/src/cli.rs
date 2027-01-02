@@ -430,6 +430,8 @@ enum ResourceCommand {
 
 #[derive(Debug, Subcommand)]
 enum ReconcileCommand {
+    /// Check the installed store before deferring an OS upgrade to boot.
+    IdleForBoot,
     /// Prove a generation boundary has no retained state, without creating it.
     PristineDirectory {
         #[arg(long)]
@@ -946,6 +948,7 @@ pub fn execute(cli: Cli) -> Result<CommandOutput> {
             | Command::Job { .. }
             | Command::Reconcile {
                 command: ReconcileCommand::Hold { .. }
+                    | ReconcileCommand::IdleForBoot
                     | ReconcileCommand::Jobs
                     | ReconcileCommand::DesiredResourceStates { .. }
                     | ReconcileCommand::DesiredResourceHolds { .. }
@@ -977,7 +980,13 @@ pub fn execute(cli: Cli) -> Result<CommandOutput> {
             || crate::state::binding_present(Path::new(&installed))?
             || crate::state::binding_present(&cli.state_dir)?)
     {
-        Some(crate::state::lease_directory(&cli.state_dir, false)?)
+        let exclusive = matches!(
+            cli.command,
+            Command::Reconcile {
+                command: ReconcileCommand::IdleForBoot
+            }
+        );
+        Some(crate::state::lease_directory(&cli.state_dir, exclusive)?)
     } else {
         None
     };
@@ -1078,6 +1087,13 @@ pub fn execute(cli: Cli) -> Result<CommandOutput> {
             execute_data(command, &resource_manifest, &ssh_host_ed25519_public_key)
         }
         Command::Reconcile { command } => match command {
+            ReconcileCommand::IdleForBoot => {
+                crate::state::require_idle_for_boot(store.root())?;
+                Ok(CommandOutput {
+                    human: "Host-agent state is idle".to_owned(),
+                    value: json!({"schema_version": 1, "idle": true}),
+                })
+            }
             ReconcileCommand::PristineDirectory {
                 path,
                 allow_state_lock,

@@ -84,6 +84,7 @@ impl FleetProgress {
             }
             if let Some(attempt) = &facts.attempt
                 && attempt.phase == "complete"
+                && attempt.recovery != Recovery::PendingReboot
             {
                 metadata.push_str(&format!(" · last {} complete", attempt_label(attempt)));
             }
@@ -132,7 +133,17 @@ impl FleetProgress {
 
     fn observation_details(&self, facts: &Observation, status: bool, verbose: bool) {
         let reporter = &self.reporter;
-        if facts.profile.as_ref() != Some(&facts.current) {
+        if let Some(attempt) = &facts.attempt
+            && attempt.recovery == Recovery::PendingReboot
+        {
+            reporter.message_tone(
+                Tone::Active,
+                format!(
+                    "    ● profile {} staged · pending reboot",
+                    generation_id(&attempt.requested)
+                ),
+            );
+        } else if facts.profile.as_ref() != Some(&facts.current) {
             let detail = match &facts.profile {
                 Some(profile) if generation_id(profile) == generation_id(&facts.current) => {
                     "profile differs from running system despite matching short IDs".to_owned()
@@ -178,6 +189,7 @@ impl FleetProgress {
                 Recovery::Reattach => "writer active; resume to follow it",
                 Recovery::ResumePromotion => "profile promotion can resume",
                 Recovery::Verify => "resume checks health without switching",
+                Recovery::PendingReboot => "verify health after reboot; no switch to resume",
                 Recovery::RetryPreparation => {
                     "preparation stopped before switch; start a new deployment"
                 }

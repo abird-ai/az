@@ -141,14 +141,20 @@ validate_registry() {
 }
 
 validate_registry "$incoming_registry" incoming
-# A physical switch refreshes the loader after promotion. This is not a
-# deferred switch: all three names must identify the already running system.
-# Fall through to the full admission checks even on a refresh.
-if [ "$action" = boot ] && @JQ@ -e '.domains | length > 0' >/dev/null <"$incoming_registry" &&
-	! [[ $incoming -ef /run/current-system && $current_system -ef /run/current-system &&
-		$incoming -ef /nix/var/nix/profiles/system ]]; then
-	echo "boot activation cannot guarantee projection admission at the later reboot; use switch, test, or dry-activate" >&2
-	exit 1
+# A switch refreshes the loader after promotion. A deferred boot instead
+# checks the same transition both before and after profile promotion.
+unset AZ_AGENT_DEFERRED_BOOT
+if [ "$action" = boot ] && @JQ@ -e '.domains | length > 0' >/dev/null <"$incoming_registry"; then
+	profile=/nix/var/nix/profiles/system
+	if [[ ! $current_system -ef /run/current-system ]] ||
+		[[ ! $profile -ef $incoming && ! $profile -ef $current_system ]] ||
+		[[ ! $incoming -ef $current_system && ( $mode != normal || ! -f $current_registry ) ]]; then
+		echo 'boot activation cannot guarantee projection admission: unexpected generation or profile' >&2
+		exit 1
+	fi
+	if [[ ! $incoming -ef $current_system ]]; then
+		export AZ_AGENT_DEFERRED_BOOT=1
+	fi
 fi
 # Framework absence is stricter than registry absence. An unregistered agent
 # still owns its predecessor documents; an agent-free OS never had that contract.
@@ -359,6 +365,10 @@ validate_adapter_result() {
 	  | @tsv
   ' >"$domains_file"
 while IFS="$(printf '\t')" read -r domain adapter program domain_schema transition current_domain authority_paths; do
+	if [[ -n ${AZ_AGENT_DEFERRED_BOOT-} && $current_domain != present ]]; then
+		echo "boot activation cannot introduce projection domain $domain" >&2
+		exit 1
+	fi
 	if [ ! -x "$program" ]; then
 		echo "projection admission adapter $domain has no executable validator: $program" >&2
 		exit 1
@@ -454,6 +464,12 @@ EOF_AUTHORITY_PATHS
 		"$transition" \
 		"$authority_evidence")"; then
 		echo "projection admission adapter $domain returned an invalid result" >&2
+		exit 1
+	fi
+	if [[ -n ${AZ_AGENT_DEFERRED_BOOT-} ]] && ! @JQ@ -e '
+		.result.deferred_boot_safe == true and .result.deferred_resources.count == 0
+	' >/dev/null <<<"$validated_result"; then
+		echo "projection domain $domain did not prove a safe deferred boot" >&2
 		exit 1
 	fi
 	printf '%s\n' "$validated_result" >>"$results_file"

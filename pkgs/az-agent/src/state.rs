@@ -114,6 +114,16 @@ pub(crate) fn lease_directory(path: &Path, exclusive: bool) -> Result<File> {
     Ok(directory)
 }
 
+// A deferred boot keeps the same authority. As for relocation, an idle
+// execution mutex is harmless, but no retained work may cross the boundary.
+pub(crate) fn require_idle_for_boot(directory: &Path) -> Result<()> {
+    let root = directory.symlink_metadata()?;
+    if !root.is_dir() || root.uid() != unsafe { libc::geteuid() } || root.mode() & 0o022 != 0 {
+        bail!("untrusted agent state: {}", directory.display());
+    }
+    lock_pristine_directory(directory, true, Some(&root)).map(drop)
+}
+
 /// The caller binds both paths to the reviewed configurations before relocation.
 pub fn relocate_directory(source: &Path, destination: &Path) -> Result<()> {
     let owner = unsafe { libc::geteuid() };
@@ -153,13 +163,13 @@ pub fn relocate_directory(source: &Path, destination: &Path) -> Result<()> {
 fn lock_pristine_directory(
     directory: &Path,
     allow_state_lock: bool,
-    relocation: Option<&fs::Metadata>,
+    trusted_root: Option<&fs::Metadata>,
 ) -> Result<Vec<(PathBuf, File)>> {
     let mut mutexes = Vec::new();
     if allow_state_lock {
         let jobs = crate::job::JobStore::new(directory);
         mutexes.extend([directory.join("state.lock"), jobs.job_lock_path()]);
-        if relocation.is_some() {
+        if trusted_root.is_some() {
             mutexes.push(jobs.execution_lock_path());
         }
     }
@@ -202,7 +212,7 @@ fn lock_pristine_directory(
                 .metadata()
                 .with_context(|| format!("inspect host-agent state {}", entry.path().display()))?;
             let path = entry.path();
-            if let Some(root) = relocation
+            if let Some(root) = trusted_root
                 && (metadata.uid() != root.uid()
                     || metadata.dev() != root.dev()
                     || metadata.mode() & 0o022 != 0)
@@ -1478,7 +1488,9 @@ mod tests {
         let jobs = crate::job::JobStore::new(&source);
         let execution = File::create(jobs.execution_lock_path()).unwrap();
         assert!(require_pristine_directory(&source, true).is_err());
+        require_idle_for_boot(&source).unwrap();
         execution.lock().unwrap();
+        assert!(require_idle_for_boot(&source).is_err());
         let error = relocate_directory(&source, &temp.path().join("new")).unwrap_err();
         assert!(error.to_string().contains("cannot exclude agent writer at"));
     }

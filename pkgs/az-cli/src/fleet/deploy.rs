@@ -566,6 +566,10 @@ impl ActivationGoal {
         }
     }
 
+    fn switches_current(self) -> bool {
+        matches!(self, Self::Switch | Self::Test)
+    }
+
     pub fn persists_profile(self) -> bool {
         matches!(self, Self::Switch | Self::Boot)
     }
@@ -986,7 +990,9 @@ checkpoint preparation 0
 "#
     ));
     if admission_mode == ActivationAdmissionMode::Normal && goal != ActivationGoal::DryActivate {
-        body.push_str(PRE_SWITCH_PREPARATION_SCRIPT);
+        if goal.switches_current() {
+            body.push_str(PRE_SWITCH_PREPARATION_SCRIPT);
+        }
         body.push_str(&format!(
             "[[ $({SYSTEM_READLINK} -e {CURRENT_SYSTEM}) == \"$previous\" && $({SYSTEM_READLINK} -e {SYSTEM_PROFILE} || true) == \"$profile\" ]] || reject_generation_admission 'generation changed during preparation'\n"
         ));
@@ -995,6 +1001,12 @@ checkpoint preparation 0
     body.push_str(&format!(
         "checkpoint switching 1\nNIXOS_INSTALL_BOOTLOADER=0 {switch} {goal_name}\n"
     ));
+    if goal == ActivationGoal::Boot {
+        // Do not promote over a concurrent change or an unexpected live switch.
+        body.push_str(&format!(
+            "[[ $({SYSTEM_READLINK} -e {CURRENT_SYSTEM}) == \"$previous\" && $({SYSTEM_READLINK} -e {SYSTEM_PROFILE} || true) == \"$profile\" ]]\n"
+        ));
+    }
     if goal.persists_profile() {
         body.push_str(&format!(
             r#"checkpoint promotion 1
@@ -1012,7 +1024,7 @@ fi
             ));
         }
     }
-    if restart_managed {
+    if restart_managed && goal.switches_current() {
         body.push_str(&format!(
             r#"checkpoint managed 1
 control={system}/sw/bin/podman-composectl
@@ -1025,9 +1037,14 @@ fi
 "#
         ));
     }
-    if matches!(goal, ActivationGoal::Switch | ActivationGoal::Test) {
+    if goal.switches_current() || goal == ActivationGoal::Boot {
+        let expected = if goal == ActivationGoal::Boot {
+            "\"$previous\""
+        } else {
+            system
+        };
         body.push_str(&format!(
-            "[[ $({SYSTEM_READLINK} -e {CURRENT_SYSTEM}) == {system} ]]\n"
+            "[[ $({SYSTEM_READLINK} -e {CURRENT_SYSTEM}) == {expected} ]]\n"
         ));
     }
     if goal.persists_profile() {
@@ -1406,6 +1423,7 @@ pub struct ActivationSample {
     pub exec_main_status: Option<u8>,
     pub admitted: Option<bool>,
     pub phase: Option<String>,
+    pub previous_system: Option<SystemGeneration>,
     pub current_system: Option<SystemGeneration>,
     pub system_profile: Option<SystemGeneration>,
 }
@@ -1444,6 +1462,11 @@ impl ActivationSample {
                     };
                     set_once(&mut sample.admitted, admitted, key)?;
                 }
+                "PreviousSystemPath" => set_once(
+                    &mut sample.previous_system,
+                    SystemGeneration::parse(value)?,
+                    key,
+                )?,
                 "CurrentSystemPath" if !value.is_empty() => set_once(
                     &mut sample.current_system,
                     SystemGeneration::parse(value)?,
@@ -1630,7 +1653,10 @@ read_receipt
    ${{receipt[RequestedSystemPath]}} == {system} && ${{receipt[Phase]}} == complete ]]
 current=$({SYSTEM_READLINK} -e {CURRENT_SYSTEM} || true)
 profile=$({SYSTEM_READLINK} -e {SYSTEM_PROFILE} || true)
-case {goal} in switch|test) [[ $current == {system} ]] ;; esac
+case {goal} in
+    switch|test) [[ $current == {system} ]] ;;
+    boot) [[ $current == "${{receipt[PreviousSystemPath]}}" ]] ;;
+esac
 case {goal} in switch|boot) [[ $profile == {system} ]] ;; esac
 {SYSTEM_CAT} "$latest"
 printf 'CurrentSystemPath=%s\nSystemProfilePath=%s\n' "$current" "$profile"
@@ -1662,9 +1688,7 @@ pub fn verify_activation(
     if !sample.settled() {
         return VerificationDecision::Pending;
     }
-    if matches!(goal, ActivationGoal::Switch | ActivationGoal::Test)
-        && sample.current_system.as_ref() != Some(target)
-    {
+    if goal.switches_current() && sample.current_system.as_ref() != Some(target) {
         return VerificationDecision::Failed(format!(
             "activation settled without switching current system to {}",
             target.as_str()
@@ -1679,9 +1703,16 @@ pub fn verify_activation(
     if sample.phase.as_deref() != Some("complete") || sample.admitted != Some(true) {
         return VerificationDecision::Pending;
     }
+    if goal == ActivationGoal::Boot
+        && (sample.previous_system.is_none() || sample.current_system != sample.previous_system)
+    {
+        return VerificationDecision::Failed(
+            "boot staging did not preserve the recorded running system".to_owned(),
+        );
+    }
     if goal.persists_profile() && sample.system_profile.as_ref() != Some(target) {
         return VerificationDecision::Failed(format!(
-            "activation switched current system but did not promote profile to {}",
+            "activation did not promote profile to {}",
             target.as_str()
         ));
     }
@@ -1719,13 +1750,9 @@ pub(super) fn observer_failure(
         // The initial Admitted=0 marker precedes the first named phase.
         Some((false, "unknown" | "preparation")) => BeforeSwitch,
         _ if matches!(code, 124 | 255) || output_indicates_transport_loss(stderr) => VerifyTarget,
-        Some((true, "bootloader" | "managed")) => CheckRollback,
+        Some((true, "bootloader" | "managed")) if goal.switches_current() => CheckRollback,
         // Exit 4 permits the locked reverse check, not reversal by itself.
-        Some((true, "switching"))
-            if code == 4 && matches!(goal, ActivationGoal::Switch | ActivationGoal::Test) =>
-        {
-            CheckRollback
-        }
+        Some((true, "switching")) if code == 4 && goal.switches_current() => CheckRollback,
         _ => Unconfirmed,
     }
 }

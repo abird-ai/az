@@ -2066,6 +2066,9 @@ impl<R: ProcessRunner> HostRuntime<R> {
         )?;
         let activation_status = match activated {
             ActivationExecution::Succeeded | ActivationExecution::SucceededAfterVerification => {
+                if activation_goal == ActivationGoal::Boot {
+                    return Ok(DeployOutcome::Succeeded);
+                }
                 let health = self.post_switch_health(target, health_commands, health_evaluator);
                 if matches!(health, Ok(HealthDecision::Healthy { .. })) {
                     return Ok(DeployOutcome::Succeeded);
@@ -2086,6 +2089,9 @@ impl<R: ProcessRunner> HostRuntime<R> {
                 ..
             } => status,
         };
+        if activation_goal == ActivationGoal::Boot {
+            return Ok(DeployOutcome::FailedAfterActivation(activation_status));
+        }
         let (Some(rollback_factory), Some(rollback_generation)) =
             (rollback_factory, rollback_generation)
         else {

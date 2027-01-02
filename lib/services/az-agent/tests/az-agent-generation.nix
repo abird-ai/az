@@ -32,6 +32,7 @@
   declaredTools = import ../admission-tools.nix (toolArgs // {hasDeclaredState = true;});
   registry = pkgs.writeText "generation-boundary-registry.json" (builtins.toJSON {
     schema_version = 1;
+    deferred_boot_version = 1;
     domains = [
       {
         name = "serviceMoves";
@@ -57,6 +58,9 @@
   resources = pkgs.writeText "generation-boundary-resources.json" (builtins.toJSON {
     schema_version = 1;
     backup_root = toolArgs.backupRoot;
+    configuration_revision = "before";
+    rsync_program = "${pkgs.rsync}/bin/rsync";
+    tar_program = "${pkgs.gnutar}/bin/tar";
     resources = [];
   });
   desired = pkgs.writeText "generation-boundary-desired.json" (builtins.toJSON {
@@ -76,6 +80,7 @@ in
       mkdir -p legacy/etc legacy/sw/bin modern/etc/az/agent
       printf 'pre-agent OS\n' >legacy/etc/nixos-version
       ln -s ${pkgs.runtimeShell} legacy/sw/bin/sh
+      printf '%s' ${root}/state >modern/etc/az/agent/state-directory
       cp ${registry} modern/etc/az/agent/generation-admission-registry.json
       cp ${placement} modern/etc/az/agent/service-placement-contract.json
       cp ${resources} modern/etc/az/agent/resources.json
@@ -137,6 +142,59 @@ in
       reject 'boot activation cannot guarantee projection admission' modern modern boot normal
       ln -sfn modern profile
       admit modern modern boot normal | jq -e '.result.checks | length == 2'
+
+      # Deferred OS upgrade, both sides of profile promotion. The registered
+      # projection is idle even when the revision and copy tools change.
+      cp -a modern upgrade
+      candidate=upgrade/etc/az/agent
+      mkdir -p state/jobs
+      touch state/jobs/execution.lock
+      jq '.configuration_revision = "after" | .tar_program = "${pkgs.busybox}/bin/tar"' ${resources} >"$candidate/resources.json"
+      admit modern upgrade boot normal | jq -e '.result.domains[0].deferred_boot_safe == true'
+
+      # Before boot proofs the running dispatcher forwarded the environment
+      # and returned the incoming adapter's full result. No candidate launcher.
+      (
+        current_system=$PWD/running
+        system_path=$PWD/upgrade
+        goal=boot
+        admission_mode=normal
+        mkdir -p modern/sw/bin
+        ln -s ${lib.getExe pkgs.jq} modern/sw/bin/jq
+        current_generation_preflight=$PWD/modern/sw/bin/az-agent-generation-preflight
+        substitute "$PREFLIGHT" "$current_generation_preflight" \
+          --replace-fail 'unset AZ_AGENT_DEFERRED_BOOT' ':'
+        chmod +x "$current_generation_preflight"
+        for dir in modern upgrade; do printf '%064d' 1 >"$dir/etc/az/agent/authority"; done
+        registry=modern/etc/az/agent/generation-admission-registry.json
+        jq 'del(.deferred_boot_version)' ${registry} >"$registry"
+        substitute ${../../../../pkgs/az-cli/src/fleet/generation-admission.bash} ./fleet-admit \
+          --replace-fail /nix/var/nix/profiles/system "$PWD/profile"
+        source ./fleet-admit
+        # A successful dispatcher without proof is insufficient.
+        printf '#!${pkgs.runtimeShell}\necho {}\n' >"$current_generation_preflight"
+        if (source ./fleet-admit); then exit 1; fi
+        rm -r modern/sw
+        cp ${registry} "$registry"
+      )
+      ln -sfn upgrade profile
+      admit modern upgrade boot normal >/dev/null
+      ln -sfn modern profile
+      reject 'boot activation cannot guarantee projection admission' modern upgrade boot rollback
+      touch state/jobs/pending.json
+      reject 'retained host-agent state' modern upgrade boot normal
+      rm state/jobs/pending.json state/jobs/execution.lock
+      jq '.backup_root += "-moved"' ${resources} >"$candidate/resources.json"
+      reject 'deferred boot requires unchanged' modern upgrade boot normal
+      cp ${resources} "$candidate/resources.json"
+      jq '.placements.fixture.database.role = "other"' ${placement} >"$candidate/service-placement-contract.json"
+      reject 'stateful service placement admission failed' modern upgrade boot normal
+      jq '.moves.active = {}' ${placement} >"$candidate/service-placement-contract.json"
+      reject 'deferred boot requires unchanged' modern upgrade boot normal
+      cp ${placement} "$candidate/service-placement-contract.json"
+      jq '.resources += [{id: "service:db"}]' ${desired} >"$candidate/desired-resource-states.json"
+      reject 'deferred boot requires unchanged' modern upgrade boot normal
+      cp ${desired} "$candidate/desired-resource-states.json"
       reject 'boot activation cannot guarantee projection admission' legacy modern boot normal
       ln -sfn legacy running
       reject 'boot activation cannot guarantee projection admission' modern modern boot normal

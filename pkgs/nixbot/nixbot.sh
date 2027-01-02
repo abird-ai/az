@@ -10720,7 +10720,7 @@ build_pre_switch_preparation_cmd() {
 run_pre_switch_preparation() {
 	local preparation_cmd=""
 
-	if [ "${DRY_RUN}" -eq 1 ]; then
+	if [ "${DRY_RUN}" -eq 1 ] || [ "${GOAL}" = boot ]; then
 		return 0
 	fi
 

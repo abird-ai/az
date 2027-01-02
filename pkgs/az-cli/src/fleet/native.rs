@@ -40,7 +40,7 @@ use super::build_lease::{
 use super::build_runtime::{
     ProtectedBuilder, RemoteBuildTools, UnconfirmedBuild, plan_remote_build, realize_protected,
 };
-use super::cli::{Action, Invocation};
+use super::cli::{Action, ActivationGoal, Invocation};
 use super::engine::{FleetEffects, PhaseFailure};
 use super::environment::{Environment, LocalSelfTarget, Settings};
 use super::host_runtime::{
@@ -680,6 +680,19 @@ impl<'a> NativeFleetEffects<'a> {
             },
             elapsed,
         );
+        if self.invocation.options.goal == ActivationGoal::Boot {
+            for host in &self.successful {
+                let state = match self.snapshots.get(host).and_then(|s| s.generation()) {
+                    Some(current) if current.as_str() == self.closures[host].as_str() => {
+                        "already running"
+                    }
+                    Some(_) => "pending reboot",
+                    None => "staged for next boot",
+                };
+                self.progress
+                    .message(format!("  {host} · {state} · health not checked"));
+            }
+        }
     }
 
     fn verify_candidate_cleanup(&self, result: Result<()>) -> Result<()> {
@@ -3096,6 +3109,7 @@ impl<'a> NativeFleetEffects<'a> {
         let scope: Arc<dyn TaskScope> = self.progress.host_scope(host);
         self.progress
             .detail(format!("Deployment: {host}:{}", self.invocation_id));
+        let boot = self.invocation.options.goal == ActivationGoal::Boot;
         let activation_execution = {
             let goal = deploy_goal(self.invocation.options.goal);
             let boot_environment = self.boot_environment(host)?;
@@ -3138,7 +3152,9 @@ impl<'a> NativeFleetEffects<'a> {
         };
         match activation_execution {
             ActivationExecution::Succeeded | ActivationExecution::SucceededAfterVerification => {
-                self.activated.insert(host.to_owned());
+                if !boot {
+                    self.activated.insert(host.to_owned());
+                }
                 self.successful.insert(host.to_owned());
             }
             ActivationExecution::DryRun => {}
@@ -3148,7 +3164,7 @@ impl<'a> NativeFleetEffects<'a> {
                 diagnostics,
             } => {
                 self.deploy_failed.insert(host.to_owned());
-                if admitted {
+                if admitted && !boot {
                     self.activated.insert(host.to_owned());
                     self.pending_rollback.insert(host.to_owned());
                 }
@@ -3796,6 +3812,10 @@ impl<'a> NativeFleetEffects<'a> {
     }
 
     fn rollback_activated(&mut self) -> Result<()> {
+        // Even forced cancellation cannot authorize a live switch for a boot request.
+        if self.invocation.options.goal == ActivationGoal::Boot {
+            return Ok(());
+        }
         let mut failures = Vec::new();
         let eligible = self.pending_rollback.clone();
         for wave in super::deploy::rollback_waves(&self.selection.levels) {
@@ -4394,6 +4414,13 @@ fn deploy_goal(goal: super::cli::ActivationGoal) -> super::deploy::ActivationGoa
 
 impl FleetEffects for NativeFleetEffects<'_> {
     fn run_phase(&mut self, phase: Phase) -> std::result::Result<(), PhaseFailure> {
+        // Keep the engine's failure/interrupt boundary, but don't report the
+        // running predecessor's health as verification of a staged system.
+        if phase == Phase::Health && self.invocation.options.goal == ActivationGoal::Boot {
+            return self
+                .check_forward_work()
+                .map_err(|error| PhaseFailure::new(phase, format!("{error:#}")));
+        }
         let started = Instant::now();
         let phase_hosts = if phase.uses_hosts() {
             self.selection.ordered.as_slice()

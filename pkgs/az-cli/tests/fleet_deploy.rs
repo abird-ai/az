@@ -1296,6 +1296,57 @@ fn supervisor_fences_the_snapshot_and_only_reverses_its_own_completed_switch() {
         "switch\nswitch\nswitch\n"
     );
 
+    // Both physical boot calls preserve current. Only the second may install
+    // the loader, and it must see the promoted profile.
+    executable(
+        &dir.join("new/bin/switch-to-configuration"),
+        r#"#!/bin/sh
+set -eu
+test "$1" = boot
+test current -ef old
+case "$NIXOS_INSTALL_BOOTLOADER" in
+    0) test profile -ef old ;;
+    1) test profile -ef new ;;
+    *) exit 1 ;;
+esac
+echo "$NIXOS_INSTALL_BOOTLOADER" >>boots
+"#,
+    );
+    let boot = activation_command(ActivationCommand {
+        run_id: "6".repeat(32),
+        host: "app".into(),
+        attempt: 1,
+        snapshot: GenerationSnapshot::captured(generation("old")),
+        generation: generation("new"),
+        goal: ActivationGoal::Boot,
+        boot_environment: BootEnvironment::Physical,
+        restart_managed: false,
+        runtime_max: timeout,
+        stop_timeout: timeout,
+        lock_wait: timeout,
+        acquire_host_lock: false,
+    });
+    assert!(!boot.script.contains("reset-failed"));
+    assert!(!boot.script.contains("loginctl list-users"));
+    let result = run(&boot.script);
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+    assert_eq!(fs::read_to_string(dir.join("boots")).unwrap(), "0\n1\n");
+    assert_eq!(
+        fs::canonicalize(dir.join("current")).unwrap(),
+        dir.join("old")
+    );
+    assert_eq!(
+        fs::canonicalize(dir.join("profile")).unwrap(),
+        dir.join("new")
+    );
+    assert!(!run(&rollback("6").script).status.success());
+    fs::remove_file(dir.join("profile")).unwrap();
+    std::os::unix::fs::symlink(dir.join("old"), dir.join("profile")).unwrap();
+
     executable(
         &dir.join("new/bin/switch-to-configuration"),
         "#!/bin/sh\nln -sfn new current\nexit 2\n",
@@ -1790,7 +1841,8 @@ fn transport_verification_requires_authority_target_state_and_profile_when_persi
         VerificationDecision::Pending
     );
 
-    let booted_later = ActivationSample {
+    let mut booted_later = ActivationSample {
+        previous_system: Some(generation("old")),
         current_system: Some(generation("old")),
         ..success
     };
@@ -1798,6 +1850,11 @@ fn transport_verification_requires_authority_target_state_and_profile_when_persi
         verify_activation(&booted_later, &target, ActivationGoal::Boot),
         VerificationDecision::Succeeded
     );
+    booted_later.current_system = Some(target.clone());
+    assert!(matches!(
+        verify_activation(&booted_later, &target, ActivationGoal::Boot),
+        VerificationDecision::Failed(_)
+    ));
     let probe = activation_verification_command(
         "nixbot-switch-to-configuration-run-host",
         &target,

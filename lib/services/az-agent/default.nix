@@ -94,6 +94,7 @@
   validAdmissions);
   generationAdmissionRegistry = {
     schema_version = 1;
+    deferred_boot_version = 1;
     domains =
       lib.mapAttrsToList (name: admission: {
         inherit name;
@@ -571,6 +572,14 @@
     printf '%s\n' "$producer" >"$instance"
     ${pkgs.coreutils}/bin/chmod 0444 "$instance"
     ${pkgs.coreutils}/bin/mv -Tf "$instance" current
+    ${lib.optionalString (serviceMoveAdmission != {} && effectiveDesiredResourceStates == {} && (servicePlacementAdmission.moves or null) == {}) ''
+      # An empty projection must not silently clear a hold or deferral which
+      # appeared between scheduling a boot and starting this generation.
+      if [[ ''${1-} != --activation ]]; then
+        ${configuredPackage}/bin/az-agent _reconcile desired-resource-states \
+          --manifest ${lib.escapeShellArg desiredResourceStateManifest} --preflight-only --require-complete-authority
+      fi
+    ''}
     ${configuredPackage}/bin/az-agent _reconcile desired-resource-holds --manifest ${lib.escapeShellArg desiredResourceStateManifest}
     ${configuredPackage}/bin/az-agent _reconcile hold apply
     [[ $producer -ef /etc/az/agent/reconcile-holds ]]
@@ -943,6 +952,7 @@ in {
               description = "Resume durable AZ agent jobs";
               wantedBy = lib.optional (!nixbotDeployEnabled) "multi-user.target";
               wants = ["network-online.target"];
+              requires = ["az-agent-holds.service"];
               after = ["az-agent-desired-resource-states.service" "az-agent-holds.service" "network-online.target"];
               unitConfig.ConditionPathExists = "${cfg.stateDirectory}/jobs-wakeup";
               serviceConfig = {

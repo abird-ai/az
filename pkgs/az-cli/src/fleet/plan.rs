@@ -201,6 +201,7 @@ pub(super) enum Recovery {
     RetryAfterRejection,
     ResumePromotion,
     Verify,
+    PendingReboot,
     Blocked,
 }
 
@@ -247,9 +248,10 @@ impl Attempt {
             && match prior.recovery {
                 Recovery::Reattach => rank(&self.phase) >= rank(&prior.phase),
                 Recovery::ResumePromotion | Recovery::Verify => self.recovery == Recovery::Verify,
-                Recovery::Blocked | Recovery::RetryPreparation | Recovery::RetryAfterRejection => {
-                    false
-                }
+                Recovery::Blocked
+                | Recovery::PendingReboot
+                | Recovery::RetryPreparation
+                | Recovery::RetryAfterRejection => false,
             }
     }
 
@@ -283,7 +285,6 @@ impl Attempt {
         let unit = field("DeploymentUnit")?;
         let (id, rollback) = deployment_identity(unit, host)?;
         let requested = SystemGeneration::parse(field("RequestedSystemPath")?)?;
-        let previous = SystemGeneration::parse(field("PreviousSystemPath")?)?;
         let previous_profile = match field("PreviousProfilePath")? {
             "" => None,
             path => Some(SystemGeneration::parse(path)?),
@@ -309,6 +310,9 @@ impl Attempt {
                     || (result == "running" && sample.exec_main_status == Some(255))),
             "inconsistent activation result"
         );
+        let previous = sample
+            .previous_system
+            .context("missing previous system in activation result")?;
         let original_profile = previous_profile.as_ref().map(SystemGeneration::as_str);
         let reviewable_rejection = matches!(active, "inactive" | "failed")
             && !rollback
@@ -333,6 +337,15 @@ impl Attempt {
             Recovery::RetryPreparation
         } else if reviewable_rejection && record.get("RejectionReview") == Some(&"confirmed") {
             Recovery::RetryAfterRejection
+        } else if goal == "boot"
+            && phase == "complete"
+            && !rollback
+            && !profile_only
+            && previous != requested
+            && current == previous.as_str()
+            && profile == Some(requested.as_str())
+        {
+            Recovery::PendingReboot
         } else if current != requested.as_str() || goal != "switch" {
             Recovery::Blocked
         } else if phase == "complete" && profile == Some(requested.as_str()) {
@@ -566,6 +579,11 @@ mod tests {
             .replace("Phase=promotion", "Phase=complete")
             .replace("Result=running", "Result=success")
             .replace("Status=255", "Status=0");
+        let boot = completed
+            .replace("Goal=switch", "Goal=boot")
+            .replace("profile-only", "supervisor");
+        assert_eq!(recover(&boot, OLD, Some(NEW)), Recovery::PendingReboot);
+        assert_eq!(recover(&boot, OLD, Some(OLD)), Recovery::Blocked);
         // A still-active writer can settle, but a stale promotion report
         // must not send the controller back behind a completed switch.
         let read = |raw: &str| Attempt::parse("app", raw, NEW, Some(NEW)).unwrap().unwrap();

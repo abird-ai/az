@@ -106,9 +106,12 @@
   [Reversal](../../pkgs/az-cli/docs/state-cutover.md#move-an-idle-nixos-agent-online)
   uses the same command. Controller bindings and retirement rules do not change.
 - [Generation admission](../../lib/services/az-agent/generation-preflight.sh)
-  rejects deferred projection changes. A physical bootloader refresh still runs
-  admission and requires the target, running system and persistent profile to
-  agree.
+  rejects deferred projection changes. For an idle OS upgrade, every registered
+  adapter must explicitly prove boot safety. The running v1 dispatcher can relay
+  the placement adapter's proof through structured dry admission. Never retry a
+  veto. The incoming pre-switch check repeats admission across profile
+  promotion. A loader refresh after a live switch still requires all three paths
+  to agree.
 - [Durable jobs](../../pkgs/az-agent/src/job.rs) keep the wakeup until the queue
   drains. Preserve the last progress if the worker exits. A failed switch
   command after dispatch can mean a lost reply or a partially changed fleet.

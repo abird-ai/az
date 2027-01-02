@@ -427,6 +427,9 @@ impl NativeFleetEffects<'_> {
                 Recovery::RetryAfterRejection => {
                     bail!("{id}: reviewed pre-switch veto; request a new admitted deployment")
                 }
+                Recovery::PendingReboot => bail!(
+                    "{id}: pending reboot; cannot verify the staged system while its predecessor is running"
+                ),
                 Recovery::Blocked => bail!(
                     "{id}: unsafe to resume phase {}; no activation replayed",
                     receipt.phase

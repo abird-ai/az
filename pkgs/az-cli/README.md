@@ -960,6 +960,27 @@ blocks admission in either direction, even if identical or dangling. Use the
 original release for pre-AZ recovery. A broken dispatcher or agent is not
 evidence that the host is unmanaged.
 
+### Stage an OS upgrade for reboot
+
+Use direct `az fleet prepare --goal=boot --host HOST` first, then
+`az fleet deploy --goal=boot --host HOST` on the same source. Prepare only
+acquires artifacts. Deploy promotes the profile and updates the physical
+bootloader without switching running services or rebooting. CI forwarding does
+not carry this goal.
+
+- `serviceMoves` must already be registered, with unchanged placement, no moves,
+  empty desired states and idle agent storage. Only the configuration revision
+  and store paths of the rsync and tar tools may differ in the resource
+  manifest. An older dispatcher needs `jq` on the running system and an incoming
+  adapter that proves these conditions. A missing proof or rejected check stops
+  staging.
+- Keep the host free of new jobs, moves and deployments until reboot. Review
+  `az fleet status --host HOST --verbose` before reboot. Expect the new profile
+  and the previous running system. If promotion or loader installation failed,
+  inspect both before rebooting; there is no automatic live rollback for boot.
+- After reboot, verify the booted, running and persistent paths and check
+  service health. A successful boot deployment verifies staging, not startup.
+
 ### Controller repository sync
 
 When the AZ controller repository matches a managed Nixbot mirror, the
