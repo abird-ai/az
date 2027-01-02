@@ -1,6 +1,8 @@
 #![allow(dead_code)]
 
-use az_cli::fleet::{ci_runtime, cli, inventory, inventory_routing, repository};
+use az_cli::fleet::{
+    ci_runtime, cli, environment::Environment, inventory, inventory_routing, repository,
+};
 #[path = "../src/test_support.rs"]
 mod test_support;
 
@@ -108,6 +110,32 @@ fn prepare_ci_is_rejected_before_any_repository_observation() {
     assert!(error.to_string().contains("prepare is not supported"));
     assert!(source.resolve_calls.is_empty());
     assert_eq!(source.captures, 0);
+}
+
+#[test]
+fn ci_deployments_reject_boot_from_cli_or_environment_before_revision_lookup() {
+    let inventory = inventory();
+    let mut source = FakeRepository::default();
+    let deploy = cli::Invocation::parse_legacy(["deploy", "--ci-trigger", "--goal=boot"]).unwrap();
+    let environment = Environment::from_map(BTreeMap::from([
+        ("NIXBOT_CI_TRIGGER".into(), "1".into()),
+        ("NIXBOT_GOAL".into(), "boot".into()),
+    ]));
+    let run = cli::Invocation::parse_legacy_with_environment(["run"], &environment).unwrap();
+
+    for (action, invocation) in [("deploy", deploy), ("run", run)] {
+        assert!(invocation.options.ci_trigger);
+        let mut input = request_input(&invocation.options, &inventory, Path::new("/unobserved"));
+        input.action = action;
+        let error = prepare_ci_trigger(&input, &mut source).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("--ci-trigger supports only --goal=switch"),
+            "{error}"
+        );
+    }
+    assert!(source.resolve_calls.is_empty());
 }
 
 #[test]

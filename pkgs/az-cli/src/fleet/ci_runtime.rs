@@ -16,7 +16,7 @@ use tempfile::{Builder as TempBuilder, TempDir};
 
 use crate::programs::age::Age;
 
-use super::cli::{LogFormat, Options};
+use super::cli::{ActivationGoal, LogFormat, Options};
 use super::inventory::Inventory;
 use super::repository::{
     CiCleanMode, CiHostSelection, CiLogFormat, CiTriggerPlan, CiTriggerRequest, CommandOutput,
@@ -121,8 +121,14 @@ pub fn prepare_ci_trigger<R: CiRepositorySource>(
     input: &CiRequestInput<'_>,
     repository: &mut R,
 ) -> Result<PreparedCiTrigger> {
-    // Reject unsupported actions before resolving Git or reading a staged patch.
     super::repository::validate_ci_action(input.action)?;
+    // The CI request leaves the activation goal to the controller.
+    if matches!(input.action, "run" | "deploy") && input.options.goal != ActivationGoal::Switch {
+        bail!(
+            "--ci-trigger supports only --goal=switch for {}; refusing to ignore --goal or NIXBOT_GOAL",
+            input.action
+        );
+    }
     let clean = input.action == "clean";
     let (sha, revision_source) = if clean {
         (None, CiRevisionSource::NotRequired)
